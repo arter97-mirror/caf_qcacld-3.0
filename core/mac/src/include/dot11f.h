@@ -9475,7 +9475,8 @@ typedef struct sDot11fIEeht_op {
 	uint8_t eht_default_pe_duration:1;
 	uint8_t group_addr_bu_indication_limit:1;
 	uint8_t group_addr_bu_indication_exponent:2;
-	uint8_t             reserved:2;
+	uint8_t        mcs15_disable:1;
+	uint8_t             reserved:1;
 	uint32_t basic_rx_max_nss_for_mcs_0_to_7:4;
 	uint32_t basic_tx_max_nss_for_mcs_0_to_7:4;
 	uint32_t basic_rx_max_nss_for_mcs_8_and_9:4;
