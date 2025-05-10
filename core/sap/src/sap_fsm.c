@@ -3449,6 +3449,47 @@ wlansap_is_power_change_required(struct mac_context *mac_ctx,
 	return state & CHANNEL_STATE_ENABLE;
 }
 
+
+#ifdef WLAN_FEATURE_DNW
+static QDF_STATUS
+sap_dnw_request_handler(void *ctx, enum phy_ch_width ori_ch_width,
+			enum phy_ch_width dg_ch_width,
+			enum wlan_dnw_request dnw_request)
+{
+	uint8_t vdev_id;
+	struct sap_context *sap_ctx = ctx;
+	enum policy_mgr_conn_update_reason reason;
+
+	if (!sap_ctx || !sap_ctx->vdev) {
+		sap_err("NULL vdev");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	vdev_id = wlan_vdev_get_id(sap_ctx->vdev);
+	sap_debug("dnw request vdev %d bw ori %d down %d, request %d",
+		  vdev_id, ori_ch_width, dg_ch_width, dnw_request);
+
+	if (dnw_request == DNW_REQ_UPGRADE_BW) {
+		reason = POLICY_MGR_UPDATE_REASON_CHANNEL_SWITCH_SAP;
+		sme_sap_update_ch_width(wlan_vdev_get_psoc(sap_ctx->vdev),
+					vdev_id, ori_ch_width, reason, 0, 0);
+	} else if (dnw_request == DNW_REQ_DOWNGRADE_BW) {
+		sap_dnw_downgrade_channel_width(sap_ctx, dg_ch_width);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+sap_dnw_request_handler(void *ctx, enum phy_ch_width ori_ch_width,
+			enum phy_ch_width dg_ch_width,
+			enum wlan_dnw_request dnw_request)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+
 /**
  * sap_goto_starting() - Trigger softap start
  * @sap_ctx: SAP context
@@ -4212,11 +4253,12 @@ static QDF_STATUS sap_fsm_state_started(struct sap_context *sap_ctx,
 				/*
 				 * Handle DFS No Wait in progress
 				 */
-				if (wlan_is_dnw_in_progress(mac_ctx->pdev,
-							    sap_ctx->vdev_id)) {
+				if (wlan_is_dnw_in_progress(
+						mac_ctx->pdev,
+						temp_sap_ctx->vdev_id)) {
 					wlan_dnw_handle_radar_found(
 							mac_ctx->pdev,
-							sap_ctx->vdev_id);
+							temp_sap_ctx->vdev_id);
 					continue;
 				}
 				/*
