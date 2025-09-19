@@ -1766,7 +1766,7 @@ void hdd_indicate_mgmt_frame_to_user(struct wlan_hdd_link_info *link_info,
 	osif_vdev_sync_op_stop(vdev_sync);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
 /**
  * wlan_hdd_p2p_is_wfd_r2_twt_enable() - This function checks TWT enable for
  * WFD R2 mode or not
@@ -1780,23 +1780,15 @@ static bool wlan_hdd_p2p_is_wfd_r2_twt_enable(struct hdd_adapter *adapter,
 					      struct wlan_objmgr_psoc *psoc,
 					      uint8_t vdev_id)
 {
+	uint8_t twt_resp_cfg;
+
 	if (!wlan_vdev_p2p_is_wfd_r2_mode(psoc, vdev_id))
 		return false;
 
-	if (adapter->device_mode == QDF_P2P_GO_MODE) {
-		uint8_t twt_resp_cfg;
-
-		ucfg_twt_cfg_get_responder(psoc, &twt_resp_cfg);
-		if (!ucfg_twt_resp_check_bit(psoc, vdev_id, QDF_P2P_GO_MODE,
-					     twt_resp_cfg))
-			return false;
-	} else if (adapter->device_mode == QDF_P2P_CLIENT_MODE) {
-		bool twt_req;
-
-		hdd_get_twt_requestor(psoc, &twt_req);
-		if (!twt_req)
-			return false;
-	}
+	ucfg_twt_cfg_get_responder(psoc, &twt_resp_cfg);
+	if (!ucfg_twt_resp_check_bit(psoc, vdev_id, QDF_P2P_GO_MODE,
+				     twt_resp_cfg))
+		return false;
 
 	return true;
 }
@@ -1805,6 +1797,42 @@ static inline bool
 wlan_hdd_p2p_is_wfd_r2_twt_enable(struct hdd_adapter *adapter,
 				  struct wlan_objmgr_psoc *psoc,
 				  uint8_t vdev_id)
+{
+	return false;
+}
+#endif
+
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+/**
+ * wlan_hdd_p2p_is_pcc_twt_enable() - This function checks TWT enable for
+ * PCC mode or not
+ * @adapter: pointer to adapter
+ * @psoc: pointer to PSOC object
+ * @vdev_id: VDEV ID
+ *
+ * Return: true if P2P is in PCC mode and TWT is enable otherwise false
+ */
+static bool wlan_hdd_p2p_is_pcc_twt_enable(struct hdd_adapter *adapter,
+					   struct wlan_objmgr_psoc *psoc,
+					   uint8_t vdev_id)
+{
+	uint8_t twt_resp_cfg;
+
+	if (!wlan_vdev_p2p_is_pcc_mode(psoc, vdev_id))
+		return false;
+
+	ucfg_twt_cfg_get_responder(psoc, &twt_resp_cfg);
+	if (!ucfg_twt_resp_check_bit(psoc, vdev_id, QDF_P2P_GO_MODE,
+				     twt_resp_cfg))
+		return false;
+
+	return true;
+}
+#else
+static inline bool
+wlan_hdd_p2p_is_pcc_twt_enable(struct hdd_adapter *adapter,
+			       struct wlan_objmgr_psoc *psoc,
+			       uint8_t vdev_id)
 {
 	return false;
 }
@@ -1845,6 +1873,12 @@ int wlan_hdd_set_power_save(struct hdd_adapter *adapter,
 
 	status = ucfg_p2p_set_ps(psoc, ps_config);
 	hdd_debug("p2p set power save, status:%d", status);
+
+	if (wlan_hdd_p2p_is_pcc_twt_enable(adapter, psoc,
+					   ps_config->vdev_id)) {
+		hdd_debug("PCC mode enabled");
+		return 0;
+	}
 
 	/* P2P-GO-NOA and TWT do not go hand in hand */
 	if (ps_config->duration) {

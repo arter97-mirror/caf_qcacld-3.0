@@ -8229,7 +8229,8 @@ populate_dot11f_twt_he_cap(struct mac_context *mac,
 	he_cap->twt_responder = 0;
 	switch (session->opmode) {
 	case QDF_P2P_CLIENT_MODE:
-		if (!wlan_vdev_p2p_is_wfd_r2_mode(mac->psoc, session->vdev_id))
+		if (!(wlan_vdev_p2p_is_wfd_r2_mode(mac->psoc, session->vdev_id) ||
+		      wlan_vdev_p2p_is_pcc_mode(mac->psoc, session->vdev_id)))
 			break;
 		fallthrough;
 	case QDF_STA_MODE:
@@ -8239,7 +8240,8 @@ populate_dot11f_twt_he_cap(struct mac_context *mac,
 		he_cap->broadcast_twt = bcast_requestor;
 		break;
 	case QDF_P2P_GO_MODE:
-		if (!wlan_vdev_p2p_is_wfd_r2_mode(mac->psoc, session->vdev_id))
+		if (!(wlan_vdev_p2p_is_wfd_r2_mode(mac->psoc, session->vdev_id) ||
+		      wlan_vdev_p2p_is_pcc_mode(mac->psoc, session->vdev_id)))
 			break;
 		fallthrough;
 	case QDF_SAP_MODE:
@@ -12964,8 +12966,8 @@ QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
 
 	switch (pe_session->opmode) {
 	case QDF_P2P_CLIENT_MODE:
-		if (!wlan_vdev_p2p_is_wfd_r2_mode(mac_ctx->psoc,
-						  pe_session->vdev_id))
+		if (!(wlan_vdev_p2p_is_wfd_r2_mode(mac_ctx->psoc, pe_session->vdev_id) ||
+		      wlan_vdev_p2p_is_pcc_mode(mac_ctx->psoc, pe_session->vdev_id)))
 			break;
 		fallthrough;
 	case QDF_STA_MODE:
@@ -12974,8 +12976,8 @@ QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
 			twt_requestor && twt_get_requestor_flag(mac_ctx);
 		break;
 	case QDF_P2P_GO_MODE:
-		if (!wlan_vdev_p2p_is_wfd_r2_mode(mac_ctx->psoc,
-						  pe_session->vdev_id))
+		if (!(wlan_vdev_p2p_is_wfd_r2_mode(mac_ctx->psoc, pe_session->vdev_id) ||
+		      wlan_vdev_p2p_is_pcc_mode(mac_ctx->psoc, pe_session->vdev_id)))
 			break;
 		fallthrough;
 	case QDF_SAP_MODE:
@@ -12987,6 +12989,8 @@ QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
 							twt_resp_cfg);
 		p_ext_cap->twt_responder_support =
 			twt_responder && twt_get_responder_flag(mac_ctx);
+		break;
+	default:
 		break;
 	}
 
