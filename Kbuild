@@ -423,6 +423,10 @@ ifeq ($(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS),y)
 HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_host_txrx_stats.o
 endif
 
+ifeq ($(CONFIG_FEATURE_IPA_RING_STATS),y)
+HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_ipa_ring_stats.o
+endif
+
 ###### OSIF_SYNC ########
 SYNC_DIR := os_if/sync
 SYNC_INC_DIR := $(SYNC_DIR)/inc
@@ -998,6 +1002,18 @@ ifeq ($(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS), y)
 
 WLAN_HOST_TXRX_STATS_OBJS := \
 	$(WLAN_COMMON_ROOT)/os_if/linux/host_txrx_stats/src/wlan_cfg80211_host_txrx_stats.o
+
+endif
+
+############# IPA_RING_STATS ############
+IPA_RING_STATS_OS_IF_INC      := -I$(WLAN_COMMON_INC)/os_if/linux/ipa_ring_stats/inc
+
+IPA_RING_STATS_INC := \
+	$(IPA_RING_STATS_OS_IF_INC) \
+
+ifeq ($(CONFIG_FEATURE_IPA_RING_STATS), y)
+IPA_RING_STATS_OBJS := \
+	$(WLAN_COMMON_ROOT)/os_if/linux/ipa_ring_stats/src/wlan_cfg80211_ipa_ring_stats.o \
 
 endif
 
@@ -2465,6 +2481,7 @@ INCS +=		$(COEX_TGT_INC)
 INCS +=		$(COEX_DISPATCHER_INC)
 INCS +=		$(COEX_CORE_INC)
 INCS +=		$(WLAN_HOST_TXRX_STATS_INC)
+INCS +=		$(IPA_RING_STATS_INC)
 
 OBJS :=		$(HDD_OBJS) \
 		$(SYNC_OBJS) \
@@ -2527,6 +2544,7 @@ OBJS +=		$(WLAN_NAN_OBJS)
 OBJS +=		$(UMAC_MGMT_TXRX_OBJS)
 OBJS +=		$(TDLS_OBJS)
 OBJS +=		$(WLAN_HOST_TXRX_STATS_OBJS)
+OBJS +=		$(IPA_RING_STATS_OBJS)
 OBJS +=		$(PMO_OBJS)
 OBJS +=		$(P2P_OBJS)
 OBJS +=		$(POLICY_MGR_OBJS)
@@ -2685,6 +2703,7 @@ cppflags-$(CONFIG_PLD_SDIO_CNSS_FLAG) += -DCONFIG_PLD_SDIO_CNSS
 cppflags-$(CONFIG_WLAN_RESIDENT_DRIVER) += -DFEATURE_WLAN_RESIDENT_DRIVER
 cppflags-$(CONFIG_FEATURE_GPIO_CFG) += -DWLAN_FEATURE_GPIO_CFG
 ccflags-$(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS) += -DFEATURE_WLAN_HOST_TXRX_STATS
+ccflags-$(CONFIG_FEATURE_IPA_RING_STATS) += -DWLAN_FEATURE_IPA_RING_STATS
 
 ifeq ($(CONFIG_IPCIE_FW_SIM), y)
 cppflags-y += -DCONFIG_PLD_IPCIE_FW_SIM
