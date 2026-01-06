@@ -419,6 +419,10 @@ ifeq ($(CONFIG_WLAN_FEATURE_MEDIUM_ASSESS), y)
 HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_medium_assess.o
 endif
 
+ifeq ($(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS),y)
+HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_host_txrx_stats.o
+endif
+
 ###### OSIF_SYNC ########
 SYNC_DIR := os_if/sync
 SYNC_INC_DIR := $(SYNC_DIR)/inc
@@ -984,6 +988,19 @@ UMAC_GPIO_OBJS := $(UMAC_GPIO_DISP_DIR)/wlan_gpio_tgt_api.o \
 		$(WLAN_COMMON_ROOT)/os_if/linux/gpio/src/wlan_cfg80211_gpio.o \
 		$(WLAN_COMMON_ROOT)/target_if/gpio/target_if_gpio.o
 endif
+############# WLAN_HOST_TXRX_STATA ############
+WLAN_HOST_TXRX_STATS_OS_IF_INC := -I$(WLAN_COMMON_INC)/os_if/linux/host_txrx_stats/inc
+
+WLAN_HOST_TXRX_STATS_INC := \
+	$(WLAN_HOST_TXRX_STATS_OS_IF_INC)
+
+ifeq ($(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS), y)
+
+WLAN_HOST_TXRX_STATS_OBJS := \
+	$(WLAN_COMMON_ROOT)/os_if/linux/host_txrx_stats/src/wlan_cfg80211_host_txrx_stats.o
+
+endif
+
 ############# UMAC_GREEN_AP ############
 UMAC_GREEN_AP_DIR := umac/green_ap
 UMAC_GREEN_AP_DISP_INC_DIR := $(UMAC_GREEN_AP_DIR)/dispatcher/inc
@@ -2447,6 +2464,7 @@ INCS +=		$(COEX_OS_IF_INC)
 INCS +=		$(COEX_TGT_INC)
 INCS +=		$(COEX_DISPATCHER_INC)
 INCS +=		$(COEX_CORE_INC)
+INCS +=		$(WLAN_HOST_TXRX_STATS_INC)
 
 OBJS :=		$(HDD_OBJS) \
 		$(SYNC_OBJS) \
@@ -2508,6 +2526,7 @@ OBJS +=		$(INTEROP_ISSUES_AP_OBJS)
 OBJS +=		$(WLAN_NAN_OBJS)
 OBJS +=		$(UMAC_MGMT_TXRX_OBJS)
 OBJS +=		$(TDLS_OBJS)
+OBJS +=		$(WLAN_HOST_TXRX_STATS_OBJS)
 OBJS +=		$(PMO_OBJS)
 OBJS +=		$(P2P_OBJS)
 OBJS +=		$(POLICY_MGR_OBJS)
@@ -2665,6 +2684,7 @@ cppflags-$(CONFIG_PLD_IPCI_ICNSS_FLAG) += -DCONFIG_PLD_IPCI_ICNSS
 cppflags-$(CONFIG_PLD_SDIO_CNSS_FLAG) += -DCONFIG_PLD_SDIO_CNSS
 cppflags-$(CONFIG_WLAN_RESIDENT_DRIVER) += -DFEATURE_WLAN_RESIDENT_DRIVER
 cppflags-$(CONFIG_FEATURE_GPIO_CFG) += -DWLAN_FEATURE_GPIO_CFG
+ccflags-$(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS) += -DFEATURE_WLAN_HOST_TXRX_STATS
 
 ifeq ($(CONFIG_IPCIE_FW_SIM), y)
 cppflags-y += -DCONFIG_PLD_IPCIE_FW_SIM
