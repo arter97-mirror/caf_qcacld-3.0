@@ -5215,14 +5215,16 @@ static void hdd_check_and_update_nss(struct hdd_context *hdd_ctx,
 {
 	if ((*tx_nss > 1) &&
 	    policy_mgr_is_current_hwmode_dbs(hdd_ctx->psoc) &&
-	    !policy_mgr_is_hw_dbs_2x2_capable(hdd_ctx->psoc)) {
+	    !policy_mgr_is_hw_dbs_2x2_capable(hdd_ctx->psoc) &&
+	    !policy_mgr_is_2x2_1x1_dbs_capable(hdd_ctx->psoc)) {
 		hdd_debug("Hw mode is DBS, Reduce tx nss(%d) to 1", *tx_nss);
 		(*tx_nss)--;
 	}
 
 	if ((*rx_nss > 1) &&
 	    policy_mgr_is_current_hwmode_dbs(hdd_ctx->psoc) &&
-	    !policy_mgr_is_hw_dbs_2x2_capable(hdd_ctx->psoc)) {
+	    !policy_mgr_is_hw_dbs_2x2_capable(hdd_ctx->psoc) &&
+            !policy_mgr_is_2x2_1x1_dbs_capable(hdd_ctx->psoc)) {
 		hdd_debug("Hw mode is DBS, Reduce tx nss(%d) to 1", *rx_nss);
 		(*rx_nss)--;
 	}
