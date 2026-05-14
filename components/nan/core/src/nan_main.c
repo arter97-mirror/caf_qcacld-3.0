@@ -3088,9 +3088,36 @@ static QDF_STATUS nan_discovery_generic_req(struct nan_generic_req *req)
 	return tx_ops->nan_discovery_req_tx(req, NAN_GENERIC_REQ);
 }
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * nan_discovery_flush_func_req() - Get psoc from a queued func req msg and
+ *				     free its heap-allocated fields
+ * @msg: scheduler message of type NAN_ADD_FUNC_REQ
+ * @psoc: out parameter, psoc pointer embedded in the request
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
+ */
+static QDF_STATUS
+nan_discovery_flush_func_req(struct scheduler_msg *msg,
+			      struct wlan_objmgr_psoc **psoc)
+{
+	*psoc = ((struct nan_add_func_params *)msg->bodyptr)->psoc;
+	nan_free_func_params((struct nan_add_func_params *)msg->bodyptr);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+nan_discovery_flush_func_req(struct scheduler_msg *msg,
+			      struct wlan_objmgr_psoc **psoc)
+{
+	return QDF_STATUS_E_INVAL;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 QDF_STATUS nan_discovery_flush_callback(struct scheduler_msg *msg)
 {
-	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_psoc *psoc = NULL;
 
 	if (!msg || !msg->bodyptr) {
 		nan_err("Null pointer for NAN Discovery message");
@@ -3110,6 +3137,14 @@ QDF_STATUS nan_discovery_flush_callback(struct scheduler_msg *msg)
 	case NAN_GENERIC_REQ:
 		psoc = ((struct nan_generic_req *)msg->bodyptr)->psoc;
 		break;
+	case NAN_ADD_FUNC_REQ:
+		if (QDF_IS_STATUS_ERROR(nan_discovery_flush_func_req(msg,
+								      &psoc))) {
+			nan_err("Unsupported request type: %d", msg->type);
+			qdf_mem_free(msg->bodyptr);
+			return QDF_STATUS_E_INVAL;
+		}
+		break;
 	default:
 		nan_err("Unsupported request type: %d", msg->type);
 		qdf_mem_free(msg->bodyptr);
@@ -3121,6 +3156,149 @@ QDF_STATUS nan_discovery_flush_callback(struct scheduler_msg *msg)
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * nan_discovery_add_func_handler() - Handler for NAN add function request
+ * @req: NAN function parameters to be offloaded to firmware
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+nan_discovery_add_func_handler(struct nan_add_func_params *req)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_nan_tx_ops *tx_ops;
+	QDF_STATUS status;
+
+	if (!req) {
+		nan_err("Invalid request buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = req->psoc;
+
+	if (!psoc) {
+		nan_err("psoc is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto cleanup;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, req->vdev_id,
+						    WLAN_NAN_ID);
+	if (!vdev) {
+		nan_err("vdev not found for vdev_id %d", req->vdev_id);
+		status = QDF_STATUS_E_INVAL;
+		goto cleanup;
+	}
+
+	tx_ops = nan_psoc_get_tx_ops(psoc);
+	if (!tx_ops || !tx_ops->nan_discovery_req_tx) {
+		nan_err("tx_ops or nan_discovery_req_tx is NULL");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+		status = QDF_STATUS_E_INVAL;
+		goto cleanup;
+	}
+
+	status = tx_ops->nan_discovery_req_tx(req, NAN_ADD_FUNC_REQ);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		nan_err("Failed to send add func request: %d", status);
+	else
+		nan_debug("NAN add func request sent: instance_id=%d, type=%d",
+			  req->instance_id, req->type);
+
+cleanup:
+	nan_free_func_params(req);
+	return status;
+}
+
+void nan_free_func_params(struct nan_add_func_params *params)
+{
+	qdf_mem_free(params->serv_spec_info);
+	params->serv_spec_info = NULL;
+	qdf_mem_free(params->srf_bf);
+	params->srf_bf = NULL;
+	qdf_mem_free(params->srf_macs);
+	params->srf_macs = NULL;
+	qdf_mem_free(params->rx_filters);
+	params->rx_filters = NULL;
+	qdf_mem_free(params->tx_filters);
+	params->tx_filters = NULL;
+	qdf_mem_free(params->cipher_suites);
+	params->cipher_suites = NULL;
+	qdf_mem_free(params->extra_nan_attrs);
+	params->extra_nan_attrs = NULL;
+	qdf_mem_zero(params->nd_pmk, NDP_PMK_LEN);
+}
+
+QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_add_func_params *params)
+{
+	struct scheduler_msg msg = {0};
+	struct nan_add_func_params *msg_params;
+	QDF_STATUS status;
+
+	if (!psoc || !params) {
+		nan_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	msg_params = qdf_mem_malloc(sizeof(*msg_params));
+	if (!msg_params) {
+		nan_err("Failed to allocate message parameters");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	qdf_mem_copy(msg_params, params, sizeof(*msg_params));
+
+	params->serv_spec_info = NULL;
+	params->srf_bf = NULL;
+	params->srf_macs = NULL;
+	params->rx_filters = NULL;
+	params->tx_filters = NULL;
+	params->cipher_suites = NULL;
+	params->extra_nan_attrs = NULL;
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Failed to get psoc reference");
+		nan_free_func_params(msg_params);
+		qdf_mem_free(msg_params);
+		return status;
+	}
+
+	msg_params->psoc = psoc;
+
+	msg.type = NAN_ADD_FUNC_REQ;
+	msg.bodyptr = msg_params;
+	msg.callback = nan_discovery_scheduled_handler;
+	msg.flush_callback = nan_discovery_flush_callback;
+
+	status = scheduler_post_message(QDF_MODULE_ID_NAN, QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Failed to post message to scheduler: %d", status);
+		wlan_objmgr_psoc_release_ref(psoc, WLAN_NAN_ID);
+		nan_free_func_params(msg_params);
+		qdf_mem_free(msg_params);
+		return status;
+	}
+
+	nan_debug("NAN add func request posted to scheduler: instance_id=%d",
+		  params->instance_id);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+nan_discovery_add_func_handler(struct nan_add_func_params *req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 
 QDF_STATUS nan_discovery_scheduled_handler(struct scheduler_msg *msg)
 {
@@ -3143,6 +3321,9 @@ QDF_STATUS nan_discovery_scheduled_handler(struct scheduler_msg *msg)
 		break;
 	case NAN_CHANGE_CONF_REQ:
 		status = nan_discovery_change_conf_req(msg->bodyptr);
+		break;
+	case NAN_ADD_FUNC_REQ:
+		status = nan_discovery_add_func_handler(msg->bodyptr);
 		break;
 	default:
 		nan_err("Unsupported request type: %d", msg->type);

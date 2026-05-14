@@ -1578,6 +1578,40 @@ static QDF_STATUS target_if_nan_disable_req(struct nan_disable_req *nan_req)
 		return wmi_unified_nan_disable_req_cmd(wmi_handle, nan_req);
 }
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+static QDF_STATUS target_if_nan_add_func_req(void *req)
+{
+	struct nan_add_func_params *nan_req = req;
+	struct wmi_unified *wmi_handle;
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!nan_req) {
+		target_if_err("Invalid req.");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!nan_req->psoc) {
+		target_if_err("psoc is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = nan_req->psoc;
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_unified_nan_add_func_cmd(wmi_handle, nan_req);
+}
+#else
+static inline QDF_STATUS target_if_nan_add_func_req(void *req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 static QDF_STATUS target_if_nan_discovery_req(void *req, uint32_t req_type)
 {
 	QDF_STATUS status;
@@ -1612,6 +1646,9 @@ static QDF_STATUS target_if_nan_discovery_req(void *req, uint32_t req_type)
 		}
 	case NAN_CHANGE_CONF_REQ:
 		status = target_if_nan_change_conf_req(req);
+		break;
+	case NAN_ADD_FUNC_REQ:
+		status = target_if_nan_add_func_req(req);
 		break;
 	default:
 		target_if_err("Invalid NAN req type");

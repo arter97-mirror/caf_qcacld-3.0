@@ -292,6 +292,26 @@ int os_if_nan_process_del_sta(uint8_t vdev_id,
  */
 int os_if_process_nan_req(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
 			  const void *data, int data_len);
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * os_if_nan_add_func() - OS IF API to add a NAN discovery service function
+ * @psoc: Pointer to PSOC object
+ * @vdev_id: VDEV ID of the NAN discovery interface
+ * @nan_func: Pointer to NAN function parameters from cfg80211
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+int os_if_nan_add_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       struct cfg80211_nan_func *nan_func);
+#else
+static inline
+int os_if_nan_add_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       struct cfg80211_nan_func *nan_func)
+{
+	return -EOPNOTSUPP;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 #else
 
 static inline void os_if_nan_post_ndi_create_rsp(struct wlan_objmgr_psoc *psoc,

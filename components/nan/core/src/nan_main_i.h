@@ -163,6 +163,7 @@ struct nan_cfg_params {
  * @nan_pairing_create_ctx: NAN Pairing create context
  * @nan_pairing_delete_ctx: NAN Pairing delete context
  * @nan_delete_all_peer_ctx: Delete all peer context
+ * @nan_add_func_req_ctx: NAN add function request context (OFFLOAD_MODE only)
  * @fw_nan_addr: NAN MAC address which is randomized by target
  * @ndp_peer_mac_addr: array of NDP peer MAC address
  * @num_ndp_peers: Num of existing NDP peers
@@ -190,6 +191,9 @@ struct nan_psoc_priv_obj {
 	void *nan_pairing_create_ctx;
 	void *nan_pairing_delete_ctx;
 	void *nan_delete_all_peer_ctx;
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+	void *nan_add_func_req_ctx;
+#endif
 	struct qdf_mac_addr fw_nan_addr;
 	struct qdf_mac_addr ndp_peer_mac_addr[MAX_NDP_PEERS];
 	uint8_t num_ndp_peers;
@@ -227,6 +231,12 @@ struct nan_psoc_priv_obj {
  * @local_sched_rsp_status: status of the most recent NAN local schedule rsp
  * @peer_sched_rsp_status: status of the most recent NAN peer schedule rsp
  * @peer_params_rsp_status: status of the most recent NAN peer params rsp
+ * @nan_disc_func_instance_id: FW-assigned instance ID of the active NAN
+ * discovery function on this vdev
+ * @nan_disc_func_cookie: cfg80211 cookie of the active NAN discovery
+ * function on this vdev, cached against @nan_disc_func_instance_id so that
+ * os_if_nan_followup_send_event() can resolve the cookie for a Follow-up
+ * match event by instance ID D
  */
 struct nan_vdev_priv_obj {
 	qdf_spinlock_t lock;
@@ -249,6 +259,10 @@ struct nan_vdev_priv_obj {
 	uint32_t local_sched_rsp_status;
 	uint32_t peer_sched_rsp_status;
 	uint32_t peer_params_rsp_status;
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+	uint8_t nan_disc_func_instance_id;
+	uint64_t nan_disc_func_cookie;
+#endif
 };
 
 /**
