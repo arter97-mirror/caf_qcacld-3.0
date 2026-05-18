@@ -783,6 +783,8 @@ struct nan_datapath_update_config {
  * @nan_event_id_disable_rsp: NAN Disable Response event ID
  * @nan_event_id_cluster_started: NAN started new cluster event ID
  * @nan_event_id_cluster_joined: NAN joined existing cluster event ID
+ * @nan_event_id_disc_service_rsp: NAN event indicating service discovery
+ * @nan_event_id_disc_match: NAN event indicating service match
  */
 enum nan_event_id_types {
 	nan_event_id_error_rsp = 0,
@@ -793,6 +795,8 @@ enum nan_event_id_types {
 	nan_event_id_disable_rsp,
 	nan_event_id_cluster_started,
 	nan_event_id_cluster_joined,
+	nan_event_id_disc_service_rsp,
+	nan_event_id_disc_match,
 };
 
 /**
@@ -1428,6 +1432,84 @@ struct nan_del_func_params {
 };
 #endif
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * struct nan_disc_service_rsp_event - NAN discovery service response event
+ * @vdev_id: vdev ID
+ * @instance_id: FW-assigned instance ID (1-255)
+ * @status: Response status (0 = success)
+ * @cookie: Unique identifier for the function
+ *
+ * This structure is populated by WMI layer and used by NAN core layer.
+ * NAN core layer should NEVER access WMI structures directly.
+ */
+struct nan_disc_service_rsp_event {
+	uint32_t vdev_id;
+	uint32_t instance_id;
+	uint32_t status;
+	uint64_t cookie;
+};
+
+/**
+ * struct nan_disc_match_event - NAN discovery match event
+ * @vdev_id: vdev ID
+ * @cookie: Cookie from service response
+ * @inst_id: Local instance ID
+ * @peer_inst_id: Peer instance ID
+ * @type: Match type (PUBLISH/SUBSCRIBE/FOLLOW_UP)
+ * @sdea_ctrl: SDEA control field
+ * @bootstrap_methods: Pairing bootstrap methods bitmap
+ * @num_cipher_suites: Number of cipher suites
+ * @data_path: Data path required flag
+ * @gtk_required: GTK protection required flag
+ * @pairing_setup: Pairing setup support flag
+ * @pairing_cache: Pairing cache support flag
+ * @pairing_verify: Pairing verify support flag
+ * @rssi: RSSI in dBm
+ * @rssi_valid: RSSI validity flag
+ * @peer_addr: Peer NMI MAC address
+ * @service_id: Service ID (6 bytes)
+ * @serv_spec_info_len: Service specific info length
+ * @serv_spec_info: Service specific info
+ * @cipher_suites: Array of cipher suite IDs
+ * @scid_len: SCID length
+ * @scid: Secure context ID
+ * @extra_info_len: Extended SSI length
+ * @extra_info: Extended service specific info
+ * @ies_len: IEs blob length
+ * @ies: Raw IEs blob
+ *
+ */
+struct nan_disc_match_event {
+	uint32_t vdev_id;
+	uint64_t cookie;
+	uint32_t inst_id;
+	uint32_t peer_inst_id;
+	uint32_t type;
+	uint32_t sdea_ctrl;
+	uint32_t bootstrap_methods;
+	uint32_t num_cipher_suites;
+	uint32_t data_path;
+	uint32_t gtk_required;
+	uint32_t pairing_setup;
+	uint32_t pairing_cache;
+	uint32_t pairing_verify;
+	int32_t  rssi;
+	uint32_t rssi_valid;
+	struct qdf_mac_addr peer_addr;
+	uint8_t service_id[NDP_SERVICE_ID_LEN];
+	uint32_t serv_spec_info_len;
+	uint8_t *serv_spec_info;
+	uint32_t *cipher_suites;
+	uint32_t scid_len;
+	uint8_t *scid;
+	uint32_t extra_info_len;
+	uint8_t *extra_info;
+	uint32_t ies_len;
+	uint8_t *ies;
+};
+#endif
+
 /**
  * struct nan_pasn_peer_ops - structure of pasn peer for nan component
  * @nan_pasn_peer_create_cb: callback to send pasn peer create request
@@ -1482,6 +1564,7 @@ struct nan_pasn_peer_ops {
  * @pasn_peer_ops: structure contains the callbacks for pasn peer
  * concurrency
  * @ndp_update_peer_bw: HDD callback to update peer bandwidth
+ * @os_if_nan_disc_match_ind: Callback to send match event to userspace
  */
 struct nan_callbacks {
 	/* callback to os_if layer from umac */
@@ -1530,6 +1613,10 @@ struct nan_callbacks {
 #ifdef NDP_TX_BW_FLOW_CTRL
 	void (*ndp_update_peer_bw)(uint8_t, struct qdf_mac_addr *,
 				   enum phy_ch_width);
+#endif
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+	void (*os_if_nan_disc_match_ind)(struct wlan_objmgr_vdev *vdev,
+					 struct nan_disc_match_event *match);
 #endif
 };
 

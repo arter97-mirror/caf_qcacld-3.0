@@ -3442,11 +3442,98 @@ void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
 {}
 #endif
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * os_if_nan_disc_match_indication() - Send NAN discovery match to userspace
+ * @vdev: vdev object
+ * @match: Match event parameters
+ *
+ * Return: None
+ */
+static void os_if_nan_disc_match_indication(struct wlan_objmgr_vdev *vdev,
+					    struct nan_disc_match_event *match)
+{
+	struct vdev_osif_priv *osif_priv;
+	struct wireless_dev *wdev;
+	struct cfg80211_nan_match_params params = {};
+
+	if (!vdev || !match) {
+		osif_err("Invalid parameters");
+		return;
+	}
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	if (!osif_priv || !osif_priv->wdev) {
+		osif_err("osif_priv or wdev is NULL");
+		return;
+	}
+
+	wdev = osif_priv->wdev;
+
+	osif_debug("NAN Match: inst_id=%u, peer_inst_id=%u, type=%u, peer=" QDF_MAC_ADDR_FMT,
+		   match->inst_id, match->peer_inst_id,
+		   match->type, QDF_MAC_ADDR_REF(match->peer_addr.bytes));
+
+	params.addr = match->peer_addr.bytes;
+	params.inst_id = (uint8_t)match->inst_id;
+	params.peer_inst_id = (uint8_t)match->peer_inst_id;
+	params.info_len = match->serv_spec_info_len;
+	params.info = match->serv_spec_info;
+	params.extra_info_len = (uint8_t)match->extra_info_len;
+	params.extra_info = match->extra_info;
+	params.ies_len = (uint16_t)match->ies_len;
+	params.ies = match->ies;
+	params.sdea_ctrl = (uint16_t)match->sdea_ctrl;
+	params.bootstrap_methods = (uint16_t)match->bootstrap_methods;
+	params.cipher_suites = match->cipher_suites;
+	params.num_cipher_suites = (uint8_t)match->num_cipher_suites;
+	params.pairing_setup = match->pairing_setup;
+	params.pairing_cache = match->pairing_cache;
+	params.pairing_verify = match->pairing_verify;
+	params.rssi = match->rssi;
+	params.rssi_valid = match->rssi_valid;
+	params.cookie = match->cookie;
+
+	switch (match->type) {
+	case NAN_FUNC_TYPE_PUBLISH:
+		params.type = NL80211_NAN_FUNC_PUBLISH;
+		break;
+	case NAN_FUNC_TYPE_SUBSCRIBE:
+		params.type = NL80211_NAN_FUNC_SUBSCRIBE;
+		break;
+	case NAN_FUNC_TYPE_FOLLOW_UP:
+		params.type = NL80211_NAN_FUNC_FOLLOW_UP;
+		break;
+	default:
+		osif_err("Unknown NAN disc match type: %u", match->type);
+		return;
+	}
+	cfg80211_nan_match(wdev, &params, GFP_KERNEL);
+
+	osif_debug("NAN match indication sent to userspace");
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+static
+void osif_nan_register_disc_match_cb(struct wlan_objmgr_psoc *psoc,
+				     struct nan_callbacks *cb_obj)
+{
+	cb_obj->os_if_nan_disc_match_ind = os_if_nan_disc_match_indication;
+}
+#else
+static inline
+void osif_nan_register_disc_match_cb(struct wlan_objmgr_psoc *psoc,
+				     struct nan_callbacks *cb_obj)
+{}
+#endif
+
 int os_if_nan_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 				     struct nan_callbacks *cb_obj)
 {
 	cb_obj->os_if_ndp_event_handler = os_if_nan_datapath_event_handler;
 	cb_obj->os_if_nan_event_handler = os_if_nan_discovery_event_handler;
+	osif_nan_register_disc_match_cb(psoc, cb_obj);
 	osif_nan_register_dw_notif_cb(psoc, cb_obj);
 	osif_nan_register_cluster_event_cb(psoc, cb_obj);
 	return ucfg_nan_register_hdd_callbacks(psoc, cb_obj);

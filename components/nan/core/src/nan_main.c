@@ -2484,6 +2484,128 @@ static QDF_STATUS nan_handle_disable_ind(struct nan_event_params *nan_event,
 	return nan_disable_cleanup(nan_event->psoc);
 }
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * nan_disc_service_rsp_handler() - Handle NAN discovery service response
+ * @msg: Scheduler message containing event
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS nan_disc_service_rsp_handler(struct scheduler_msg *msg)
+{
+	struct nan_event_params *event_params;
+	struct nan_disc_service_rsp_event *rsp;
+	struct nan_psoc_priv_obj *psoc_nan_obj;
+	struct osif_request *request;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!msg || !msg->bodyptr) {
+		nan_err("Invalid message");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	event_params = (struct nan_event_params *)msg->bodyptr;
+	rsp = (struct nan_disc_service_rsp_event *)event_params->buf;
+
+	nan_debug("Received disc service rsp: instance_id=%u, status=%u",
+		  rsp->instance_id, rsp->status);
+
+	psoc_nan_obj = nan_get_psoc_priv_obj(event_params->psoc);
+	if (!psoc_nan_obj) {
+		nan_err("NAN private object is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto free_event;
+	}
+
+	request = osif_request_get(psoc_nan_obj->nan_add_func_req_ctx);
+	if (!request) {
+		nan_err("Obsolete request");
+		status = QDF_STATUS_E_INVAL;
+		goto free_event;
+	}
+
+	osif_request_complete(request);
+	osif_request_put(request);
+
+	nan_debug("Discovery service response handled, instance_id: %u",
+		  rsp->instance_id);
+
+free_event:
+	wlan_objmgr_psoc_release_ref(event_params->psoc, WLAN_NAN_ID);
+	qdf_mem_free(msg->bodyptr);
+	msg->bodyptr = NULL;
+	return status;
+}
+
+/**
+ * nan_disc_match_handler() - Handle NAN discovery match event
+ * @msg: Scheduler message containing event
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS nan_disc_match_handler(struct scheduler_msg *msg)
+{
+	struct nan_event_params *event_params;
+	struct nan_disc_match_event *match_params;
+	struct nan_psoc_priv_obj *psoc_nan_obj;
+	struct wlan_objmgr_vdev *vdev;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!msg || !msg->bodyptr) {
+		nan_err("Invalid message");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	event_params = (struct nan_event_params *)msg->bodyptr;
+	match_params = (struct nan_disc_match_event *)event_params->buf;
+
+	nan_debug("Received disc match: inst_id=%u, peer_inst_id=%u, type=%u",
+		  match_params->inst_id, match_params->peer_inst_id, match_params->type);
+
+	psoc_nan_obj = nan_get_psoc_priv_obj(event_params->psoc);
+	if (!psoc_nan_obj) {
+		nan_err("NAN private object is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto free_event;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(event_params->psoc,
+						    match_params->vdev_id,
+						    WLAN_NAN_ID);
+	if (!vdev) {
+		nan_err("vdev is NULL for vdev_id %d", match_params->vdev_id);
+		status = QDF_STATUS_E_INVAL;
+		goto free_event;
+	}
+
+	/* Call os_if callback to send match indication to userspace */
+	if (psoc_nan_obj->cb_obj.os_if_nan_disc_match_ind) {
+		psoc_nan_obj->cb_obj.os_if_nan_disc_match_ind(vdev, match_params);
+	} else {
+		nan_err("os_if match callback is not registered");
+		status = QDF_STATUS_E_FAILURE;
+	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+free_event:
+	wlan_objmgr_psoc_release_ref(event_params->psoc, WLAN_NAN_ID);
+	qdf_mem_free(msg->bodyptr);
+	msg->bodyptr = NULL;
+	return status;
+}
+#else
+static QDF_STATUS nan_disc_service_rsp_handler(struct scheduler_msg *msg)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static QDF_STATUS nan_disc_match_handler(struct scheduler_msg *msg)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
 static QDF_STATUS nan_handle_schedule_update(
 				struct nan_datapath_sch_update_event *ind)
 {
@@ -2692,6 +2814,12 @@ QDF_STATUS nan_discovery_event_handler(struct scheduler_msg *msg)
 	case nan_event_id_cluster_started:
 	case nan_event_id_cluster_joined:
 		return nan_handle_cluster_event(nan_event);
+	case nan_event_id_disc_service_rsp:
+		status = nan_disc_service_rsp_handler(msg);
+		return status;
+	case nan_event_id_disc_match:
+		status = nan_disc_match_handler(msg);
+		return status;
 	default:
 		nan_err("Unknown event ID type - %d", msg->type);
 		break;

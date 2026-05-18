@@ -1427,6 +1427,209 @@ static inline QDF_STATUS target_if_nan_peer_params_req(
 }
 #endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+static int target_if_nan_disc_service_rsp_handler(ol_scn_t scn, uint8_t *data,
+						  uint32_t len)
+{
+	struct nan_event_params *nan_rsp;
+	struct scheduler_msg msg = {0};
+	struct wmi_unified *wmi_handle;
+	struct wlan_objmgr_psoc *psoc;
+	struct nan_disc_service_rsp_event evt_params;
+	QDF_STATUS status;
+
+	psoc = target_if_get_psoc_from_scn_hdl(scn);
+	if (!psoc) {
+		target_if_err("psoc is null");
+		return -EINVAL;
+	}
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return -EINVAL;
+	}
+
+	status = wmi_extract_nan_disc_service_rsp_event(wmi_handle, data,
+							&evt_params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("parsing of event failed, %d", status);
+		return -EINVAL;
+	}
+
+	nan_rsp = qdf_mem_malloc(sizeof(*nan_rsp) + sizeof(evt_params));
+	if (!nan_rsp)
+		return -ENOMEM;
+
+	nan_rsp->buf_len = sizeof(evt_params);
+	qdf_mem_copy(nan_rsp->buf, &evt_params, sizeof(evt_params));
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Failed to obtain psoc ref");
+		qdf_mem_free(nan_rsp);
+		return -EACCES;
+	}
+	nan_rsp->psoc = psoc;
+
+	msg.bodyptr = nan_rsp;
+	msg.type = nan_event_id_disc_service_rsp;
+	msg.callback = target_if_nan_event_dispatcher;
+	msg.flush_callback = target_if_nan_event_flush_cb;
+
+	target_if_debug("NAN Event sent: %d", msg.type);
+	status = scheduler_post_message(QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("failed to post msg, status: %d", status);
+		target_if_nan_event_flush_cb(&msg);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int target_if_nan_disc_match_handler(ol_scn_t scn, uint8_t *data,
+					    uint32_t len)
+{
+	struct nan_event_params *nan_evt;
+	struct nan_disc_match_event *match;
+	struct scheduler_msg msg = {0};
+	struct wmi_unified *wmi_handle;
+	struct wlan_objmgr_psoc *psoc;
+	struct nan_disc_match_event evt_params;
+	size_t var_len, total_size;
+	uint8_t *ptr;
+	QDF_STATUS status;
+
+	psoc = target_if_get_psoc_from_scn_hdl(scn);
+	if (!psoc) {
+		target_if_err("psoc is null");
+		return -EINVAL;
+	}
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return -EINVAL;
+	}
+
+	status = wmi_extract_nan_disc_match_event(wmi_handle, data,
+						  &evt_params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("parsing of event failed, %d", status);
+		return -EINVAL;
+	}
+
+	/*
+	 * Allocate a single contiguous block: nan_event_params header +
+	 * nan_disc_match_event + all variable-length arrays. Pointer fields
+	 * in the embedded struct are fixed up to point into this block so
+	 * a single qdf_mem_free(msg->bodyptr) is sufficient.
+	 */
+	var_len = evt_params.serv_spec_info_len +
+		  evt_params.num_cipher_suites * sizeof(*evt_params.cipher_suites) +
+		  evt_params.scid_len +
+		  evt_params.extra_info_len +
+		  evt_params.ies_len;
+	total_size = sizeof(*nan_evt) + sizeof(evt_params) + var_len;
+
+	nan_evt = qdf_mem_malloc(total_size);
+	if (!nan_evt)
+		return -ENOMEM;
+
+	nan_evt->buf_len = sizeof(evt_params) + var_len;
+	match = (struct nan_disc_match_event *)nan_evt->buf;
+	qdf_mem_copy(match, &evt_params, sizeof(evt_params));
+
+	/* Fix up pointer fields to point into the contiguous tail. */
+	ptr = (uint8_t *)match + sizeof(*match);
+
+	if (evt_params.serv_spec_info_len && evt_params.serv_spec_info) {
+		qdf_mem_copy(ptr, evt_params.serv_spec_info,
+			     evt_params.serv_spec_info_len);
+		match->serv_spec_info = ptr;
+		ptr += evt_params.serv_spec_info_len;
+	} else {
+		match->serv_spec_info = NULL;
+	}
+
+	if (evt_params.num_cipher_suites && evt_params.cipher_suites) {
+		qdf_mem_copy(ptr, evt_params.cipher_suites,
+			     evt_params.num_cipher_suites *
+			     sizeof(*evt_params.cipher_suites));
+		match->cipher_suites = (uint32_t *)ptr;
+		ptr += evt_params.num_cipher_suites *
+		       sizeof(*evt_params.cipher_suites);
+	} else {
+		match->cipher_suites = NULL;
+	}
+
+	if (evt_params.scid_len && evt_params.scid) {
+		qdf_mem_copy(ptr, evt_params.scid, evt_params.scid_len);
+		match->scid = ptr;
+		ptr += evt_params.scid_len;
+	} else {
+		match->scid = NULL;
+	}
+
+	if (evt_params.extra_info_len && evt_params.extra_info) {
+		qdf_mem_copy(ptr, evt_params.extra_info, evt_params.extra_info_len);
+		match->extra_info = ptr;
+		ptr += evt_params.extra_info_len;
+	} else {
+		match->extra_info = NULL;
+	}
+
+	if (evt_params.ies_len && evt_params.ies) {
+		qdf_mem_copy(ptr, evt_params.ies, evt_params.ies_len);
+		match->ies = ptr;
+	} else {
+		match->ies = NULL;
+	}
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Failed to obtain psoc ref");
+		qdf_mem_free(nan_evt);
+		return -EACCES;
+	}
+	nan_evt->psoc = psoc;
+
+	msg.bodyptr = nan_evt;
+	msg.type = nan_event_id_disc_match;
+	msg.callback = target_if_nan_event_dispatcher;
+	msg.flush_callback = target_if_nan_event_flush_cb;
+
+	target_if_debug("NAN Match Event sent: %d", msg.type);
+
+	status = scheduler_post_message(QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("failed to post msg, status: %d", status);
+		target_if_nan_event_flush_cb(&msg);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+#else
+static inline int
+target_if_nan_disc_service_rsp_handler(ol_scn_t scn, uint8_t *data,
+					uint32_t len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline int
+target_if_nan_disc_match_handler(ol_scn_t scn, uint8_t *data, uint32_t len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 static QDF_STATUS target_if_nan_datapath_req(void *req, uint32_t req_type)
 {
 	/* send cmd to fw */
@@ -2468,6 +2671,98 @@ target_if_deregister_nan_std_mode_event_handler(struct wlan_objmgr_psoc *psoc)
 }
 #endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * target_if_register_nan_disc_offload_event_handler() - Register NAN
+ *						disc offload events
+ * @psoc: psoc pointer
+ *
+ * This function registers nan disc offload mode events.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
+ */
+static QDF_STATUS
+target_if_register_nan_disc_offload_event_handler(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret;
+	wmi_unified_t handle = get_wmi_unified_hdl_from_psoc(psoc);
+
+	if (!handle) {
+		target_if_err("handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler
+			(handle, wmi_nan_disc_service_rsp_event_id,
+			 target_if_nan_disc_service_rsp_handler,
+			 WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("Failed to register disc service rsp handler: %d",
+			      ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler
+			(handle, wmi_nan_disc_match_event_id,
+			 target_if_nan_disc_match_handler, WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("Failed to register disc match handler: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_deregister_nan_disc_offload_event_handler() - Deregister NAN
+ *						disc offload events
+ * @psoc: psoc pointer
+ *
+ * This function deregisters nan disc offload mode events.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
+ */
+static QDF_STATUS
+target_if_deregister_nan_disc_offload_event_handler(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret, status = QDF_STATUS_SUCCESS;
+	wmi_unified_t handle = get_wmi_unified_hdl_from_psoc(psoc);
+
+	if (!handle) {
+		target_if_err("handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_unregister_event_handler(handle,
+				wmi_nan_disc_match_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	ret = wmi_unified_unregister_event_handler(handle,
+				wmi_nan_disc_service_rsp_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	return status;
+}
+#else
+static inline QDF_STATUS
+target_if_register_nan_disc_offload_event_handler(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+target_if_deregister_nan_disc_offload_event_handler(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 QDF_STATUS target_if_nan_register_events(struct wlan_objmgr_psoc *psoc)
 {
 	QDF_STATUS ret;
@@ -2586,6 +2881,13 @@ QDF_STATUS target_if_nan_register_events(struct wlan_objmgr_psoc *psoc)
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	ret = target_if_register_nan_disc_offload_event_handler(psoc);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("NAN disc offload event registration failed, ret: %d",
+			      ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -2598,6 +2900,12 @@ QDF_STATUS target_if_nan_deregister_events(struct wlan_objmgr_psoc *psoc)
 		target_if_err("handle is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
+	ret = target_if_deregister_nan_disc_offload_event_handler(psoc);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
 	ret = wmi_unified_unregister_event_handler(handle,
 				wmi_ndl_schedule_update_event_id);
 	if (QDF_IS_STATUS_ERROR(ret)) {
