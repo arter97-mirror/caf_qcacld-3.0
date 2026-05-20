@@ -2594,6 +2594,53 @@ free_event:
 	msg->bodyptr = NULL;
 	return status;
 }
+
+static QDF_STATUS
+nan_disc_req_terminated_handler(struct scheduler_msg *msg)
+{
+	struct nan_event_params *event_params;
+	struct nan_disc_req_terminated_event *evt;
+	struct nan_psoc_priv_obj *psoc_nan_obj;
+	struct osif_request *request;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!msg || !msg->bodyptr) {
+		nan_err("Invalid message");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	event_params = (struct nan_event_params *)msg->bodyptr;
+	evt = (struct nan_disc_req_terminated_event *)event_params->buf;
+
+	nan_debug("disc service req terminated: inst_id=%u, type=%u, reason=%u, cookie=0x%llx",
+		  evt->instance_id, evt->service_req_type, evt->reason, evt->cookie);
+
+	psoc_nan_obj = nan_get_psoc_priv_obj(event_params->psoc);
+	if (!psoc_nan_obj) {
+		nan_err("NAN private object is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto free_event;
+	}
+
+	if (evt->reason == NAN_DISC_SVC_REQ_TERM_REASON_USER_REQUEST) {
+		request = osif_request_get(psoc_nan_obj->nan_del_func_req_ctx);
+		if (request) {
+			osif_request_complete(request);
+			osif_request_put(request);
+		} else {
+			nan_debug("No pending del_func request context");
+		}
+	} else {
+		nan_debug("Firmware-initiated termination: reason=%u, inst_id=%u",
+			  evt->reason, evt->instance_id);
+	}
+
+free_event:
+	wlan_objmgr_psoc_release_ref(event_params->psoc, WLAN_NAN_ID);
+	qdf_mem_free(msg->bodyptr);
+	msg->bodyptr = NULL;
+	return status;
+}
 #else
 static QDF_STATUS nan_disc_service_rsp_handler(struct scheduler_msg *msg)
 {
@@ -2601,6 +2648,12 @@ static QDF_STATUS nan_disc_service_rsp_handler(struct scheduler_msg *msg)
 }
 
 static QDF_STATUS nan_disc_match_handler(struct scheduler_msg *msg)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static QDF_STATUS
+nan_disc_req_terminated_handler(struct scheduler_msg *msg)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -2819,6 +2872,9 @@ QDF_STATUS nan_discovery_event_handler(struct scheduler_msg *msg)
 		return status;
 	case nan_event_id_disc_match:
 		status = nan_disc_match_handler(msg);
+		return status;
+	case nan_event_id_disc_service_req_terminated:
+		status = nan_disc_req_terminated_handler(msg);
 		return status;
 	default:
 		nan_err("Unknown event ID type - %d", msg->type);

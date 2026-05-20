@@ -785,6 +785,7 @@ struct nan_datapath_update_config {
  * @nan_event_id_cluster_joined: NAN joined existing cluster event ID
  * @nan_event_id_disc_service_rsp: NAN event indicating service discovery
  * @nan_event_id_disc_match: NAN event indicating service match
+ * @nan_event_id_disc_service_req_terminated: NAN function delete event ID
  */
 enum nan_event_id_types {
 	nan_event_id_error_rsp = 0,
@@ -797,6 +798,7 @@ enum nan_event_id_types {
 	nan_event_id_cluster_joined,
 	nan_event_id_disc_service_rsp,
 	nan_event_id_disc_match,
+	nan_event_id_disc_service_req_terminated,
 };
 
 /**
@@ -1507,6 +1509,36 @@ struct nan_disc_match_event {
 	uint8_t *extra_info;
 	uint32_t ies_len;
 	uint8_t *ies;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * enum nan_disc_svc_req_term_reason - termination reason for a NAN disc service
+ * @NAN_DISC_SVC_REQ_TERM_REASON_USER_REQUEST: cancelled by user
+ * @NAN_DISC_SVC_REQ_TERM_REASON_TTL_EXPIRED:  TTL timer fired
+ * @NAN_DISC_SVC_REQ_TERM_REASON_ERROR:        firmware error
+ */
+enum nan_disc_svc_req_term_reason {
+	NAN_DISC_SVC_REQ_TERM_REASON_USER_REQUEST = 0,
+	NAN_DISC_SVC_REQ_TERM_REASON_TTL_EXPIRED  = 1,
+	NAN_DISC_SVC_REQ_TERM_REASON_ERROR        = 2,
+};
+
+/**
+ * struct nan_disc_req_terminated_event
+ * @vdev_id: vdev the service was registered on
+ * @cookie: opaque cookie assigned by FW in service response
+ * @instance_id: instance ID of the terminated function (1-255)
+ * @service_req_type: request type (publish=1, subscribe=2)
+ * @reason: termination reason
+ */
+struct nan_disc_req_terminated_event {
+	uint32_t vdev_id;
+	uint64_t cookie;
+	uint32_t instance_id;
+	uint32_t service_req_type;
+	enum nan_disc_svc_req_term_reason reason;
 };
 #endif
 
