@@ -674,6 +674,7 @@ static inline uint32_t wlan_get_nan_config(struct wlan_objmgr_psoc *psoc)
 }
 
 struct nan_add_func_params;
+struct nan_del_func_params;
 
 /**
  * nan_discovery_add_func_req() - Process NAN discovery add function request
@@ -699,6 +700,16 @@ QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
  * making it safe to call more than once.
  */
 void nan_free_func_params(struct nan_add_func_params *params);
+
+/**
+ * nan_discovery_del_func_req() - Post NAN del function request to scheduler
+ * @psoc: psoc object
+ * @params: del function parameters
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_discovery_del_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_del_func_params *params);
 #else
 static inline
 QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
@@ -710,6 +721,13 @@ QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
 static inline
 void nan_free_func_params(struct nan_add_func_params *params)
 {
+}
+
+static inline
+QDF_STATUS nan_discovery_del_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_del_func_params *params)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 

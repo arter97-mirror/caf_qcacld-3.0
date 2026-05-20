@@ -40692,6 +40692,44 @@ static int wlan_hdd_cfg80211_add_nan_func(struct wiphy *wiphy,
 
 	return errno;
 }
+
+static void wlan_hdd_cfg80211_del_nan_func(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   u64 cookie)
+{
+	struct net_device *dev = hdd_wdev_get_netdev(wdev);
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	int ret = 0;
+
+	hdd_enter_dev(dev);
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		goto out;
+
+	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
+		HDD_LOG_FTM_MODE_CHECK();
+		goto out;
+	}
+
+	if (adapter->device_mode != QDF_NAN_DISC_MODE) {
+		hdd_err("Invalid device mode: %d", adapter->device_mode);
+		goto out;
+	}
+
+	if (!adapter->deflink) {
+		hdd_err("deflink is NULL");
+		goto out;
+	}
+
+	ret = os_if_nan_del_func(hdd_ctx->psoc,
+				 adapter->deflink->vdev_id, cookie);
+	if (ret)
+		hdd_err("os_if_nan_del_func failed: %d", ret);
+out:
+	hdd_exit();
+}
 #else
 static int wlan_hdd_cfg80211_add_nan_func(struct wiphy *wiphy,
 					  struct wireless_dev *wdev,
@@ -40699,13 +40737,13 @@ static int wlan_hdd_cfg80211_add_nan_func(struct wiphy *wiphy,
 {
 	return -EOPNOTSUPP;
 }
-#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 
 static void wlan_hdd_cfg80211_del_nan_func(struct wiphy *wiphy,
 					   struct wireless_dev *wdev,
 					   u64 cookie)
 {
 }
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 #endif
 
 #if defined(CFG80211_PD_SUPPORT) && defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)

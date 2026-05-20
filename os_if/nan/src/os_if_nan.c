@@ -5109,6 +5109,84 @@ cleanup:
 	nan_free_func_params(&params);
 	return ret;
 }
+
+int os_if_nan_del_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       u64 cookie)
+{
+	struct nan_del_func_params params = {0};
+	struct osif_request *request;
+	struct nan_psoc_priv_obj *psoc_obj;
+	struct nan_vdev_priv_obj *vdev_nan_obj;
+	struct wlan_objmgr_vdev *vdev;
+	QDF_STATUS status;
+	int ret;
+
+	static const struct osif_request_params request_params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_SER_CMD_TIMEOUT,
+	};
+
+	if (!psoc) {
+		osif_err("psoc is NULL");
+		return -EINVAL;
+	}
+
+	psoc_obj = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_obj) {
+		osif_err("psoc_nan_obj is null");
+		return -EINVAL;
+	}
+
+	request = osif_request_alloc(&request_params);
+	if (!request) {
+		osif_err("Failed to allocate osif_request");
+		return -ENOMEM;
+	}
+
+	params.psoc = psoc;
+	params.vdev_id = vdev_id;
+	params.cookie = cookie;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_NAN_ID);
+	if (!vdev) {
+		osif_err("vdev is NULL for vdev_id %u", vdev_id);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	vdev_nan_obj = nan_get_vdev_priv_obj(vdev);
+	if (!vdev_nan_obj) {
+		osif_err("vdev nan priv obj NULL for vdev_id %u", vdev_id);
+		ret = -EINVAL;
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+		goto cleanup;
+	}
+
+	params.instance_id = vdev_nan_obj->nan_disc_func_instance_id;
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	psoc_obj->nan_del_func_req_ctx = osif_request_cookie(request);
+
+	status = nan_discovery_del_func_req(psoc, &params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Failed to send del func request: %d", status);
+		ret = qdf_status_to_os_return(status);
+		goto cleanup;
+	}
+
+	osif_debug("NAN del_func: vdev_id=%u cookie=0x%llx instance_id=%u",
+		   params.vdev_id, params.cookie, params.instance_id);
+
+	ret = osif_request_wait_for_response(request);
+	if (ret)
+		osif_err("Wait for response failed: %d", ret);
+
+cleanup:
+	osif_request_put(request);
+	psoc_obj->nan_del_func_req_ctx = NULL;
+	return ret;
+}
 #endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 
 #ifdef WLAN_CHIPSET_STATS

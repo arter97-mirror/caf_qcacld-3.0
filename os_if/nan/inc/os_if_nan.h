@@ -304,10 +304,28 @@ int os_if_process_nan_req(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
  */
 int os_if_nan_add_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		       struct cfg80211_nan_func *nan_func);
+
+/**
+ * os_if_nan_del_func() - OS IF API to delete a NAN discovery function
+ * @psoc: Pointer to PSOC object
+ * @vdev_id: VDEV ID of the NAN discovery interface
+ * @cookie: kernel cookie identifying the function to delete
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+int os_if_nan_del_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       u64 cookie);
 #else
 static inline
 int os_if_nan_add_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		       struct cfg80211_nan_func *nan_func)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline
+int os_if_nan_del_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       u64 cookie)
 {
 	return -EOPNOTSUPP;
 }

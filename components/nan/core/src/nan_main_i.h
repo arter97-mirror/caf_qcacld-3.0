@@ -164,6 +164,7 @@ struct nan_cfg_params {
  * @nan_pairing_delete_ctx: NAN Pairing delete context
  * @nan_delete_all_peer_ctx: Delete all peer context
  * @nan_add_func_req_ctx: NAN add function request context (OFFLOAD_MODE only)
+ * @nan_del_func_req_ctx: NAN delete function request context
  * @fw_nan_addr: NAN MAC address which is randomized by target
  * @ndp_peer_mac_addr: array of NDP peer MAC address
  * @num_ndp_peers: Num of existing NDP peers
@@ -193,6 +194,7 @@ struct nan_psoc_priv_obj {
 	void *nan_delete_all_peer_ctx;
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
 	void *nan_add_func_req_ctx;
+	void *nan_del_func_req_ctx;
 #endif
 	struct qdf_mac_addr fw_nan_addr;
 	struct qdf_mac_addr ndp_peer_mac_addr[MAX_NDP_PEERS];

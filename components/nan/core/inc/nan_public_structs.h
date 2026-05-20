@@ -205,6 +205,7 @@ enum nan_disable_req_type {
  * @NAN_DISABLE_REQ: Request type for disabling the NAN Discovery
  * @NAN_CHANGE_CONF_REQ: Request type for changing NAN configuration
  * @NAN_ADD_FUNC_REQ: NAN add function request
+ * @NAN_DEL_FUNC_REQ: NAN delete function request (OFFLOAD_MODE only)
  */
 enum nan_discovery_msg_type {
 	NAN_GENERIC_REQ = 0,
@@ -212,6 +213,7 @@ enum nan_discovery_msg_type {
 	NAN_DISABLE_REQ = 2,
 	NAN_CHANGE_CONF_REQ = 3,
 	NAN_ADD_FUNC_REQ = 4,
+	NAN_DEL_FUNC_REQ = 5,
 };
 
 /**
@@ -1405,6 +1407,24 @@ struct nan_add_func_params {
 	struct wlan_objmgr_psoc *psoc;
 	uint8_t *extra_nan_attrs;
 	uint32_t extra_nan_attrs_len;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * struct nan_del_func_params - Parameters for deleting a NAN discovery function
+ * @psoc: PSOC object reference
+ * @cookie: kernel cookie identifying the function (for logging)
+ * @instance_id: firmware-assigned instance ID to cancel
+ * @type: function type (NAN_FUNC_TYPE_PUBLISH or NAN_FUNC_TYPE_SUBSCRIBE)
+ * @vdev_id: vdev ID
+ */
+struct nan_del_func_params {
+	struct wlan_objmgr_psoc *psoc;
+	uint64_t cookie;
+	uint8_t instance_id;
+	enum nan_function_type type;
+	uint8_t vdev_id;
 };
 #endif
 

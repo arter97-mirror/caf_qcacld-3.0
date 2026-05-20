@@ -3092,7 +3092,7 @@ static QDF_STATUS nan_discovery_generic_req(struct nan_generic_req *req)
 /**
  * nan_discovery_flush_func_req() - Get psoc from a queued func req msg and
  *				     free its heap-allocated fields
- * @msg: scheduler message of type NAN_ADD_FUNC_REQ
+ * @msg: scheduler message of type NAN_ADD_FUNC_REQ or NAN_DEL_FUNC_REQ
  * @psoc: out parameter, psoc pointer embedded in the request
  *
  * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
@@ -3101,8 +3101,13 @@ static QDF_STATUS
 nan_discovery_flush_func_req(struct scheduler_msg *msg,
 			      struct wlan_objmgr_psoc **psoc)
 {
-	*psoc = ((struct nan_add_func_params *)msg->bodyptr)->psoc;
-	nan_free_func_params((struct nan_add_func_params *)msg->bodyptr);
+	if (msg->type == NAN_ADD_FUNC_REQ) {
+		*psoc = ((struct nan_add_func_params *)msg->bodyptr)->psoc;
+		nan_free_func_params((struct nan_add_func_params *)
+				      msg->bodyptr);
+	} else {
+		*psoc = ((struct nan_del_func_params *)msg->bodyptr)->psoc;
+	}
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -3138,6 +3143,7 @@ QDF_STATUS nan_discovery_flush_callback(struct scheduler_msg *msg)
 		psoc = ((struct nan_generic_req *)msg->bodyptr)->psoc;
 		break;
 	case NAN_ADD_FUNC_REQ:
+	case NAN_DEL_FUNC_REQ:
 		if (QDF_IS_STATUS_ERROR(nan_discovery_flush_func_req(msg,
 								      &psoc))) {
 			nan_err("Unsupported request type: %d", msg->type);
@@ -3292,9 +3298,85 @@ QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+static QDF_STATUS
+nan_discovery_del_func_handler(struct nan_del_func_params *req)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_nan_tx_ops *tx_ops;
+	QDF_STATUS status;
+
+	psoc = req->psoc;
+	if (!psoc) {
+		nan_err("psoc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	tx_ops = nan_psoc_get_tx_ops(psoc);
+	if (!tx_ops || !tx_ops->nan_discovery_req_tx) {
+		nan_err("tx_ops or nan_discovery_req_tx is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	status = tx_ops->nan_discovery_req_tx(req, NAN_DEL_FUNC_REQ);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		nan_err("Failed to send del func request: %d", status);
+
+	return status;
+}
+
+QDF_STATUS nan_discovery_del_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_del_func_params *params)
+{
+	struct scheduler_msg msg = {0};
+	struct nan_del_func_params *msg_params;
+	QDF_STATUS status;
+
+	if (!psoc || !params) {
+		nan_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	msg_params = qdf_mem_malloc(sizeof(*msg_params));
+	if (!msg_params)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(msg_params, params, sizeof(*msg_params));
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Failed to get psoc reference");
+		qdf_mem_free(msg_params);
+		return status;
+	}
+
+	msg_params->psoc = psoc;
+
+	msg.type = NAN_DEL_FUNC_REQ;
+	msg.bodyptr = msg_params;
+	msg.callback = nan_discovery_scheduled_handler;
+	msg.flush_callback = nan_discovery_flush_callback;
+
+	status = scheduler_post_message(QDF_MODULE_ID_NAN, QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Failed to post message: %d", status);
+		wlan_objmgr_psoc_release_ref(psoc, WLAN_NAN_ID);
+		qdf_mem_free(msg_params);
+	}
+
+	return status;
+}
 #else
 static inline QDF_STATUS
 nan_discovery_add_func_handler(struct nan_add_func_params *req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+nan_discovery_del_func_handler(struct nan_del_func_params *req)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -3324,6 +3406,9 @@ QDF_STATUS nan_discovery_scheduled_handler(struct scheduler_msg *msg)
 		break;
 	case NAN_ADD_FUNC_REQ:
 		status = nan_discovery_add_func_handler(msg->bodyptr);
+		break;
+	case NAN_DEL_FUNC_REQ:
+		status = nan_discovery_del_func_handler(msg->bodyptr);
 		break;
 	default:
 		nan_err("Unsupported request type: %d", msg->type);
