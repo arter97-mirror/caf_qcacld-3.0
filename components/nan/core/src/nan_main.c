@@ -2603,6 +2603,46 @@ static void nan_handle_de_ind(struct nan_event_params *nan_event)
 		  QDF_MAC_ADDR_REF(psoc_nan_obj->fw_nan_addr.bytes));
 }
 
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+static QDF_STATUS nan_handle_cluster_event(struct nan_event_params *nan_event)
+{
+	struct nan_psoc_priv_obj *psoc_nan_obj;
+	struct wlan_objmgr_vdev *vdev;
+
+	psoc_nan_obj = nan_get_psoc_priv_obj(nan_event->psoc);
+	if (!psoc_nan_obj) {
+		nan_err("psoc_nan_obj is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!psoc_nan_obj->cb_obj.os_if_nan_cluster_event_handler)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(nan_event->psoc,
+						    nan_event->vdev_id,
+						    WLAN_NAN_ID);
+	if (!vdev) {
+		nan_err("vdev is null for vdev_id: %d", nan_event->vdev_id);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc_nan_obj->cb_obj.os_if_nan_cluster_event_handler
+			(vdev, (struct nan_cluster_event *)nan_event->buf);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+nan_handle_cluster_event(struct nan_event_params *nan_event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 QDF_STATUS nan_discovery_event_handler(struct scheduler_msg *msg)
 {
 	struct nan_event_params *nan_event;
@@ -2649,6 +2689,9 @@ QDF_STATUS nan_discovery_event_handler(struct scheduler_msg *msg)
 	case nan_event_id_de_ind:
 		nan_handle_de_ind(nan_event);
 		break;
+	case nan_event_id_cluster_started:
+	case nan_event_id_cluster_joined:
+		return nan_handle_cluster_event(nan_event);
 	default:
 		nan_err("Unknown event ID type - %d", msg->type);
 		break;

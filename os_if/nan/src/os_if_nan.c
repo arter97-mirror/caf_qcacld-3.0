@@ -2931,7 +2931,9 @@ static void os_if_nan_datapath_event_handler(struct wlan_objmgr_psoc *psoc,
 	}
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * os_if_nan_process_cluster_event() - Process NAN cluster event
  * @vdev: vdev object
@@ -2997,7 +2999,10 @@ os_if_nan_process_cluster_event(struct wlan_objmgr_vdev *vdev,
 
 	return;
 }
+#endif
 
+#if defined(WLAN_FEATURE_NAN) && \
+	defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
  * os_if_nan_next_dw_notif_handler() - Handler for NAN next DW notification
  * @vdev: VDEV object
@@ -3413,21 +3418,25 @@ void osif_nan_register_dw_notif_cb(struct wlan_objmgr_psoc *psoc,
 	cb_obj->os_if_nan_dfs_channel_availability_handler =
 			os_if_nan_dfs_channel_availability_handler;
 }
-
-static
-void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
-					struct nan_callbacks *cb_obj)
-{
-	cb_obj->os_if_nan_process_cluster_event =
-					os_if_nan_process_cluster_event;
-}
 #else
 static inline
 void osif_nan_register_dw_notif_cb(struct wlan_objmgr_psoc *psoc,
 				   struct nan_callbacks *cb_obj)
 {}
+#endif
 
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 static
+void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
+					struct nan_callbacks *cb_obj)
+{
+	cb_obj->os_if_nan_cluster_event_handler =
+					os_if_nan_process_cluster_event;
+}
+#else
+static inline
 void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
 					struct nan_callbacks *cb_obj)
 {}

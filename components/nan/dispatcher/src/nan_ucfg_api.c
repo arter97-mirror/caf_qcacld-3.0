@@ -523,16 +523,8 @@ static
 void nan_regiser_dw_notif_cb(struct nan_psoc_priv_obj *psoc_obj,
 			     struct nan_callbacks *cb_obj)
 {
-
 	psoc_obj->cb_obj.os_if_nan_next_dw_notif_handler =
 				cb_obj->os_if_nan_next_dw_notif_handler;
-}
-
-void nan_regiser_cluster_event_cb(struct nan_psoc_priv_obj *psoc_obj,
-				  struct nan_callbacks *cb_obj)
-{
-	psoc_obj->cb_obj.os_if_nan_process_cluster_event =
-				cb_obj->os_if_nan_process_cluster_event;
 }
 
 static inline
@@ -549,14 +541,26 @@ void nan_regiser_dw_notif_cb(struct nan_psoc_priv_obj *psoc_obj,
 }
 
 static inline
+void nan_register_nan_vdev_destroy_cb(struct nan_psoc_priv_obj *psoc_obj,
+				      struct nan_callbacks *cb_obj)
+{
+}
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+static
 void nan_regiser_cluster_event_cb(struct nan_psoc_priv_obj *psoc_obj,
 				  struct nan_callbacks *cb_obj)
 {
+	psoc_obj->cb_obj.os_if_nan_cluster_event_handler =
+				cb_obj->os_if_nan_cluster_event_handler;
 }
-
+#else
 static inline
-void nan_register_nan_vdev_destroy_cb(struct nan_psoc_priv_obj *psoc_obj,
-				      struct nan_callbacks *cb_obj)
+void nan_regiser_cluster_event_cb(struct nan_psoc_priv_obj *psoc_obj,
+				  struct nan_callbacks *cb_obj)
 {
 }
 #endif
