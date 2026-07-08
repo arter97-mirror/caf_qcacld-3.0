@@ -134,6 +134,13 @@ QDF_STATUS hdd_rx_flush_packet_cbk(void *adapter_context, uint8_t vdev_id);
  */
 QDF_STATUS hdd_rx_packet_cbk(void *adapter_context, qdf_nbuf_t rxBuf);
 
+/**
+ * hdd_rx_replay_cached_eapol() - Replay cached EAPOL after association
+ * @adapter: HDD adapter handle
+ * Return: None
+ */
+void hdd_rx_replay_cached_eapol(struct hdd_adapter *adapter);
+
 #if defined(WLAN_SUPPORT_RX_FISA)
 /**
  * hdd_rx_fisa_cbk() - Entry function to FISA to handle aggregation

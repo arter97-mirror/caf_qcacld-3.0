@@ -42,6 +42,7 @@
 #include <wlan_hdd_green_ap.h>
 #include <wlan_hdd_ipa.h>
 #include "wlan_hdd_lpass.h"
+#include "wlan_hdd_tx_rx.h"
 #include <wlan_logging_sock_svc.h>
 #include <cds_sched.h>
 #include "wlan_policy_mgr_api.h"
@@ -3436,6 +3437,11 @@ hdd_association_completion_handler(struct hdd_adapter *adapter,
 			/* Inform FTM TIME SYNC about the connection with AP */
 			hdd_ftm_time_sync_sta_state_notify(
 					adapter, FTM_TIME_SYNC_STA_CONNECTED);
+
+			hdd_info("Triggering cached EAPOL replay check after" 
+				 "connect success for vdev %d",
+				 adapter->vdev_id);
+			hdd_rx_replay_cached_eapol(adapter);
 		}
 		/*
 		 * Following code will be cleaned once the interface manager

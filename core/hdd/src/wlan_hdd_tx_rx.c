@@ -2632,6 +2632,34 @@ QDF_STATUS hdd_rx_packet_cbk(void *adapter_context,
 						eapol_m3_count;
 				is_eapol = true;
 			}
+			if (adapter->device_mode == QDF_STA_MODE) {
+				struct hdd_station_ctx *sta_ctx_eapol =
+					WLAN_HDD_GET_STATION_CTX_PTR(adapter);
+
+				if (sta_ctx_eapol->conn_info.conn_state !=
+				    eConnectionState_Associated) {
+					hdd_info("EAPOL subtype=%d arrived"
+						 "before vdev connected"
+						 "(conn_state=%d), caching for"
+						 "replay after assoc complete",
+						 subtype,
+						 sta_ctx_eapol->conn_info.conn_state);
+					qdf_spin_lock_bh(
+						&adapter->eapol_cache_lock);
+					if (adapter->cached_eapol_skb) {
+						hdd_info("Replacing prev"
+							 "cached EAPOL");
+						qdf_nbuf_free(
+							adapter->cached_eapol_skb);
+					}
+					adapter->cached_eapol_skb = skb;
+					qdf_spin_unlock_bh(
+						&adapter->eapol_cache_lock);
+					continue;
+				}
+				hdd_debug("EAPOL subtype=%d, vdev"
+					  "connected, normal RX path", subtype);
+			}
 		} else if (qdf_nbuf_is_ipv4_dhcp_pkt(skb)) {
 			subtype = qdf_nbuf_get_dhcp_subtype(skb);
 			if (subtype == QDF_PROTO_DHCP_OFFER) {
@@ -2867,6 +2895,35 @@ static void wlan_hdd_update_queue_oper_stats(struct hdd_adapter *adapter,
 	default:
 		break;
 	}
+}
+
+void hdd_rx_replay_cached_eapol(struct hdd_adapter *adapter)
+{
+	struct sk_buff *cached_skb = NULL;
+
+	if (!adapter) {
+		hdd_err("adapter is NULL");
+		return;
+	}
+
+	qdf_spin_lock_bh(&adapter->eapol_cache_lock);
+	cached_skb = adapter->cached_eapol_skb;
+	adapter->cached_eapol_skb = NULL;
+	qdf_spin_unlock_bh(&adapter->eapol_cache_lock);
+
+	if (!cached_skb) {
+		hdd_debug("No cached EAPOL to replay");
+		return;
+	}
+
+	hdd_info("Replaying cached EAPOL after association complete"
+		 "for vdev %d", adapter->vdev_id);
+
+	/*
+	 * Re-inject the cached skb through the normal RX callback.
+	 * The vdev is now connected so it will be delivered to the stack.
+	 */
+	hdd_rx_packet_cbk(adapter, cached_skb);
 }
 
 /**

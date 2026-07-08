@@ -4821,6 +4821,12 @@ static void __hdd_set_multicast_list(struct net_device *dev)
 		return;
 	}
 
+	if (hdd_is_connecting(WLAN_HDD_GET_STATION_CTX_PTR(adapter))) {
+		hdd_info("Deferring MC list update: vdev is connecting,"
+			 "avoiding PE thread preemption during assoc-rsp window");
+		return;
+	}
+
 	mc_list_request = qdf_mem_malloc(sizeof(*mc_list_request));
 	if (!mc_list_request)
 		return;
@@ -5245,6 +5251,8 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 	qdf_nbuf_queue_init(&adapter->skb_hi_queue_head);
 	qdf_atomic_init(&adapter->tx_hi_enq_num);
 	adapter->sta_allocated = true;
+	qdf_spinlock_create(&adapter->eapol_cache_lock);
+	adapter->cached_eapol_skb = NULL;
 
 	return adapter;
 
@@ -7112,6 +7120,15 @@ QDF_STATUS hdd_stop_adapter(struct hdd_context *hdd_ctx,
 			qdf_nbuf_queue_free(&adapter->skb_hi_queue_head);
 			qdf_destroy_work(0, &adapter->skb_work);
 			adapter->sta_allocated = false;
+
+			qdf_spin_lock_bh(&adapter->eapol_cache_lock);
+			if (adapter->cached_eapol_skb) {
+				hdd_info("Freeing cached EAPOL on adapter deinit");
+				qdf_nbuf_free(adapter->cached_eapol_skb);
+				adapter->cached_eapol_skb = NULL;
+			}
+			qdf_spin_unlock_bh(&adapter->eapol_cache_lock);
+			qdf_spinlock_destroy(&adapter->eapol_cache_lock);
 		}
 		if (adapter->device_mode == QDF_STA_MODE) {
 			struct wlan_objmgr_vdev *vdev;

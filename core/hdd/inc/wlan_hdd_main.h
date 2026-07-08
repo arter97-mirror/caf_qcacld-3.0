@@ -1453,6 +1453,8 @@ struct hdd_adapter {
 	qdf_work_t skb_work;
 	qdf_nbuf_queue_t skb_hi_queue_head;
 	atomic_t tx_hi_enq_num;
+	qdf_spinlock_t eapol_cache_lock;
+	struct sk_buff *cached_eapol_skb;
 };
 
 #define WLAN_HDD_GET_STATION_CTX_PTR(adapter) (&(adapter)->session.station)
