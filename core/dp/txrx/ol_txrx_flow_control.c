@@ -488,6 +488,47 @@ void ol_tx_dump_flow_pool_info(struct cdp_soc_t *soc_hdl)
 }
 
 /**
+ * ol_tx_get_vdev_flow_pool_stats() - get a vdev's flow pool desc stats
+ * @soc_hdl: cdp_soc context
+ * @vdev_id: vdev_id whose flow pool stats are needed
+ * @flow_pool_size: out param, total descriptors in the vdev's flow pool
+ * @avail_desc: out param, descriptors currently available in the pool
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error status otherwise
+ */
+QDF_STATUS ol_tx_get_vdev_flow_pool_stats(struct cdp_soc_t *soc_hdl,
+					  uint8_t vdev_id,
+					  uint16_t *flow_pool_size,
+					  uint16_t *avail_desc)
+{
+	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
+	struct ol_txrx_vdev_t *vdev;
+
+	if (qdf_unlikely(!soc)) {
+		ol_txrx_err("soc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	vdev = ol_txrx_get_vdev_from_soc_vdev_id(soc, vdev_id);
+	if (!vdev) {
+		ol_txrx_err("vdev is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!vdev->pool) {
+		ol_txrx_err("flow pool not attached for vdev_id %d", vdev_id);
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	qdf_spin_lock_bh(&vdev->pool->flow_pool_lock);
+	*flow_pool_size = vdev->pool->flow_pool_size;
+	*avail_desc = vdev->pool->avail_desc;
+	qdf_spin_unlock_bh(&vdev->pool->flow_pool_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
  * ol_tx_clear_flow_pool_stats() - clear flow pool statistics
  *
  * Return: none

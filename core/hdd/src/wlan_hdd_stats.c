@@ -44,6 +44,7 @@
 #include "wlan_hdd_sta_info.h"
 #include "cdp_txrx_misc.h"
 #include "cdp_txrx_host_stats.h"
+#include "cdp_txrx_flow_ctrl_v2.h"
 #include "wlan_hdd_object_manager.h"
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)) && !defined(WITH_BACKPORTS)
@@ -66,6 +67,7 @@
 #define HDD_INFO_STA_FLAGS              0
 #define HDD_INFO_RX_MPDUS               0
 #define HDD_INFO_FCS_ERROR_COUNT        0
+#define HDD_INFO_PENDING_MPDU_MSDUS     0
 #else
 #define HDD_INFO_SIGNAL                 BIT(NL80211_STA_INFO_SIGNAL)
 #define HDD_INFO_SIGNAL_AVG             BIT(NL80211_STA_INFO_SIGNAL_AVG)
@@ -86,6 +88,7 @@
 #define HDD_INFO_STA_FLAGS              BIT(NL80211_STA_INFO_STA_FLAGS)
 #define HDD_INFO_RX_MPDUS             BIT_ULL(NL80211_STA_INFO_RX_MPDUS)
 #define HDD_INFO_FCS_ERROR_COUNT      BIT_ULL(NL80211_STA_INFO_FCS_ERROR_COUNT)
+#define HDD_INFO_PENDING_MPDU_MSDUS   BIT_ULL(NL80211_STA_INFO_PENDING_MPDU_MSDUS)
 #endif /* kernel version less than 4.0.0 && no_backport */
 
 #define HDD_LINK_STATS_MAX		5
@@ -4442,6 +4445,8 @@ static void wlan_hdd_fill_station_info(struct wlan_objmgr_psoc *psoc,
 	sinfo->tx_failed = stats->tx_failed;
 	sinfo->filled |= HDD_INFO_TX_FAILED;
 	sinfo->tx_retries = stats->tx_retries;
+	sinfo->pending_mpdu_msdus = stats->pending_mpdu_msdus;
+	sinfo->filled |= HDD_INFO_PENDING_MPDU_MSDUS;
 
 	/* sta flags */
 	hdd_fill_sta_flags(sinfo, stainfo);
@@ -4681,6 +4686,8 @@ static int wlan_hdd_get_station_remote(struct wiphy *wiphy,
 	struct hdd_context *hddctx = wiphy_priv(wiphy);
 	struct stats_event *stats;
 	struct hdd_fw_txrx_stats txrx_stats;
+	uint16_t flow_pool_size = 0, avail_desc = 0;
+	void *soc;
 	int i, status;
 
 	stats = wlan_cfg80211_mc_cp_stats_get_peer_stats(adapter->vdev,
@@ -4706,6 +4713,13 @@ static int wlan_hdd_get_station_remote(struct wiphy *wiphy,
 	txrx_stats.tx_succeed = stats->peer_stats_info_ext->tx_succeed;
 	txrx_stats.rssi = stats->peer_stats_info_ext->rssi
 			+ WLAN_HDD_TGT_NOISE_FLOOR_DBM;
+
+	soc = cds_get_context(QDF_MODULE_ID_SOC);
+	if (cdp_get_vdev_flow_pool_stats(soc, adapter->vdev_id,
+					 &flow_pool_size,
+					 &avail_desc) == QDF_STATUS_SUCCESS)
+		txrx_stats.pending_mpdu_msdus = flow_pool_size - avail_desc;
+
 	wlan_hdd_fill_rate_info(&txrx_stats, stats->peer_stats_info_ext);
 	wlan_hdd_fill_station_info(hddctx->psoc, sinfo, stainfo, &txrx_stats);
 	wlan_cfg80211_mc_cp_stats_free_stats_event(stats);
@@ -5180,6 +5194,33 @@ static void hdd_fill_fcs_and_mpdu_count(struct hdd_adapter *adapter,
 #endif
 
 /**
+ * hdd_fill_pending_mpdu_msdus() - fill pending mpdu/msdu count
+ * @adapter: adapter for the vdev being queried
+ * @sinfo: kernel station_info struct to populate
+ *
+ * Fills sinfo->pending_mpdu_msdus with the tx flow pool backlog
+ * (flow_pool_size - avail_desc) for the adapter's vdev. For a SAP vdev
+ * this pool is shared by all associated clients, so the value reported
+ * is the vdev-wide (i.e. all-clients) pending count.
+ *
+ * Return: None
+ */
+static void hdd_fill_pending_mpdu_msdus(struct hdd_adapter *adapter,
+					struct station_info *sinfo)
+{
+	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
+	uint16_t flow_pool_size = 0, avail_desc = 0;
+
+	if (cdp_get_vdev_flow_pool_stats(soc, adapter->vdev_id,
+					 &flow_pool_size,
+					 &avail_desc) != QDF_STATUS_SUCCESS)
+		return;
+
+	sinfo->pending_mpdu_msdus = flow_pool_size - avail_desc;
+	sinfo->filled |= HDD_INFO_PENDING_MPDU_MSDUS;
+}
+
+/**
  * hdd_check_and_update_nss() - Check and update NSS as per DBS capability
  * @hdd_ctx: HDD Context pointer
  * @tx_nss: pointer to variable storing the tx_nss
@@ -5430,6 +5471,7 @@ static int wlan_hdd_get_sta_stats(struct wiphy *wiphy,
 	sinfo->rx_packets = adapter->stats.rx_packets;
 
 	hdd_fill_fcs_and_mpdu_count(adapter, sinfo);
+	hdd_fill_pending_mpdu_msdus(adapter, sinfo);
 
 	qdf_mem_copy(&sta_ctx->conn_info.txrate,
 		     &sinfo->txrate, sizeof(sinfo->txrate));

@@ -499,6 +499,10 @@ void ol_tx_deregister_flow_control(struct ol_txrx_pdev_t *pdev);
 void ol_tx_dump_flow_pool_info(struct cdp_soc_t *soc_hdl);
 void ol_tx_dump_flow_pool_info_compact(struct ol_txrx_pdev_t *pdev);
 void ol_tx_clear_flow_pool_stats(void);
+QDF_STATUS ol_tx_get_vdev_flow_pool_stats(struct cdp_soc_t *soc_hdl,
+					  uint8_t vdev_id,
+					  uint16_t *flow_pool_size,
+					  uint16_t *avail_desc);
 void ol_tx_flow_pool_map_handler(uint8_t flow_id, uint8_t flow_type,
 				 uint8_t flow_pool_id, uint16_t flow_pool_size);
 void ol_tx_flow_pool_unmap_handler(uint8_t flow_id, uint8_t flow_type,
@@ -558,6 +562,12 @@ void ol_tx_dump_flow_pool_info_compact(struct ol_txrx_pdev_t *pdev)
 
 static inline void ol_tx_clear_flow_pool_stats(void)
 {
+}
+static inline QDF_STATUS
+ol_tx_get_vdev_flow_pool_stats(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			       uint16_t *flow_pool_size, uint16_t *avail_desc)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 static inline void ol_tx_flow_pool_map_handler(uint8_t flow_id,
 	uint8_t flow_type, uint8_t flow_pool_id, uint16_t flow_pool_size)

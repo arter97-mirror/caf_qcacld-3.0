@@ -941,6 +941,8 @@ struct hdd_mic_work {
  * @rssi: The signal strength (dbm)
  * @tx_rate: last used tx rate info
  * @rx_rate: last used rx rate info
+ * @pending_mpdu_msdus: MPDUs/MSDUs pending in the tx flow pool for this
+ *                       station's vdev
  *
  * fw txrx status in HDD
  */
@@ -955,6 +957,7 @@ struct hdd_fw_txrx_stats {
 	int8_t rssi;
 	struct hdd_rate_info tx_rate;
 	struct hdd_rate_info rx_rate;
+	uint32_t pending_mpdu_msdus;
 };
 
 /**

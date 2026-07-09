@@ -6189,6 +6189,7 @@ static struct cdp_flowctl_ops ol_ops_flowctl = {
 	.set_desc_global_pool_size = ol_tx_set_desc_global_pool_size,
 	.dump_flow_pool_info = ol_tx_dump_flow_pool_info,
 	.tx_desc_thresh_reached = ol_tx_desc_thresh_reached,
+	.get_vdev_flow_pool_stats = ol_tx_get_vdev_flow_pool_stats,
 #endif /* QCA_LL_TX_FLOW_CONTROL_V2 */
 };
 
