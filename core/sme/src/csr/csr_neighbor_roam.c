@@ -71,6 +71,7 @@ uint8_t *csr_neighbor_roam_state_to_string(uint8_t state)
 		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_INIT);
 		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_CONNECTED);
 		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_REASSOCIATING);
+		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_REASSOCIATED);
 		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_PREAUTHENTICATING);
 		CASE_RETURN_STRING(eCSR_NEIGHBOR_ROAM_STATE_PREAUTH_DONE);
 	default:
@@ -979,6 +980,7 @@ QDF_STATUS csr_neighbor_roam_indicate_connect(
 		/* if the status is SUCCESS */
 		/* fallthrough */
 	case eCSR_NEIGHBOR_ROAM_STATE_INIT:
+	case eCSR_NEIGHBOR_ROAM_STATE_REASSOCIATED:
 		/* Reset all the data structures here */
 		csr_neighbor_roam_reset_init_state_control_info(mac,
 			session_id);
