@@ -178,6 +178,8 @@ fwol_init_thermal_temp_in_cfg(struct wlan_objmgr_psoc *psoc,
 				cfg_get(psoc, CFG_THROTTLE_DUTY_CYCLE_LEVEL4);
 	thermal_temp->throttle_dutycycle_level[5] =
 				cfg_get(psoc, CFG_THROTTLE_DUTY_CYCLE_LEVEL5);
+	thermal_temp->throttle_dutycycle_level[6] =
+				cfg_get(psoc, CFG_THROTTLE_DUTY_CYCLE_LEVEL6);
 	thermal_temp->priority_apps =
 				cfg_get(psoc, CFG_THERMAL_APPS_PRIORITY);
 	thermal_temp->priority_wpps =

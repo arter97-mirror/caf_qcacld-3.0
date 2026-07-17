@@ -9630,6 +9630,8 @@ QDF_STATUS sme_init_thermal_info(mac_handle_t mac_handle)
 				thermal_temp.throttle_dutycycle_level[4];
 	pWmaParam->throttle_duty_cycle_tbl[5] =
 				thermal_temp.throttle_dutycycle_level[5];
+	pWmaParam->throttle_duty_cycle_tbl[6] =
+				thermal_temp.throttle_dutycycle_level[6];
 
 	pWmaParam->thermalLevels[0].minTempThreshold =
 				thermal_temp.thermal_temp_min_level[0];

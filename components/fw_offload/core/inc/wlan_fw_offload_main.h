@@ -117,7 +117,8 @@ struct wlan_fwol_coex_config {
 };
 
 #define FWOL_THERMAL_LEVEL_MAX 6
-#define FWOL_THERMAL_THROTTLE_LEVEL_MAX 6
+#define FWOL_THERMAL_THROTTLE_LEVEL_MAX 7
+#define FWOL_BWM_THROTTLE_LEVEL_MAX 6
 /**
  * struct wlan_fwol_thermal_temp - Thermal temperature config items
  * @thermal_temp_min_level: Array of temperature minimum levels
@@ -158,7 +159,7 @@ struct wlan_fwol_thermal_temp {
  */
 struct wlan_fwol_bwm_params {
 	bool bw_mitigation_enable;
-	uint32_t throttle_dutycycle_level[FWOL_THERMAL_THROTTLE_LEVEL_MAX];
+	uint32_t throttle_dutycycle_level[FWOL_BWM_THROTTLE_LEVEL_MAX];
 	uint16_t bw_sampling_time;
 	uint8_t priority_bwm;
 };

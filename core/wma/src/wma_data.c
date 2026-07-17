@@ -1711,13 +1711,15 @@ QDF_STATUS wma_process_init_thermal_info(tp_wma_handle wma,
 		 "2 %d\n"
 		 "3 %d\n"
 		 "4 %d\n"
-		 "5 %d",
+		 "5 %d\n"
+		 "6 %d",
 		 pThermalParams->throttle_duty_cycle_tbl[0],
 		 pThermalParams->throttle_duty_cycle_tbl[1],
 		 pThermalParams->throttle_duty_cycle_tbl[2],
 		 pThermalParams->throttle_duty_cycle_tbl[3],
 		 pThermalParams->throttle_duty_cycle_tbl[4],
-		 pThermalParams->throttle_duty_cycle_tbl[5]);
+		 pThermalParams->throttle_duty_cycle_tbl[5],
+		 pThermalParams->throttle_duty_cycle_tbl[6]);
 
 	wma->thermal_mgmt_info.thermalMgmtEnabled =
 		pThermalParams->thermalMgmtEnabled;
