@@ -363,6 +363,7 @@ QDF_STATUS ucfg_policy_mgr_get_sap_mandt_chnl(struct wlan_objmgr_psoc *psoc,
  * ucfg_policy_mgr_get_sap_force_20mhz_for_specific_country() - to find out
  * if SAP forec 20Mhz is enabled and country is ID
  * @psoc: pointer to psoc
+ * @vdev: vdev object pointer to check device mode
  * @freq: freq
  *
  * This API is used to find out whether SAP's force 20Mhz support
@@ -371,8 +372,9 @@ QDF_STATUS ucfg_policy_mgr_get_sap_mandt_chnl(struct wlan_objmgr_psoc *psoc,
  * Return: bool
  */
 bool ucfg_policy_mgr_get_sap_force_20mhz_for_country_id(
-					struct wlan_objmgr_psoc *psoc,
-					qdf_freq_t freq);
+						struct wlan_objmgr_psoc *psoc,
+						struct wlan_objmgr_vdev *vdev,
+						qdf_freq_t freq);
 
 /**
  * ucfg_policy_mgr_get_indoor_chnl_marking() - to get if indoor channel can be

@@ -1401,6 +1401,7 @@ wlansap_get_csa_chanwidth_from_phymode(struct sap_context *sap_context,
 		    !channel_bonding_mode) ||
 		    policy_mgr_get_sap_force_20mhz_for_country_id(
 							mac->psoc,
+							sap_context->vdev,
 							(qdf_freq_t)chan_freq))
 			ch_width = CH_WIDTH_20MHZ;
 		else
