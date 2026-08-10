@@ -4212,9 +4212,13 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * Advertise the STA's true maximum HE/EHT bandwidth capability (see
 	 * lim_save_and_advertise_max_he_bw() kernel-doc) instead of the
 	 * value that was clamped to the current operating bandwidth at join
-	 * time.
+	 * time. Skip this in UHR testbed mode so the testbed-forced
+	 * capabilities are advertised as-is, without being overridden by
+	 * the DUT's true max BW.
 	 */
-	lim_save_and_advertise_max_he_bw(mac_ctx, pe_session, &saved_he_bw);
+	if (!mac_ctx->usr_uhr_testbed_cfg)
+		lim_save_and_advertise_max_he_bw(mac_ctx, pe_session,
+						  &saved_he_bw);
 
 	if (lim_is_session_he_capable(pe_session)) {
 		populate_dot11f_he_caps(mac_ctx, pe_session, pe_session->opmode,
@@ -4249,7 +4253,8 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	 */
 	pe_session->ch_width = saved_ch_width;
 	pe_session->htSupportedChannelWidthSet = saved_ht_supported_ch_width;
-	lim_restore_he_bw(pe_session, &saved_he_bw);
+	if (!mac_ctx->usr_uhr_testbed_cfg)
+		lim_restore_he_bw(pe_session, &saved_he_bw);
 
 	pe_debug("Restored operating bandwidth: ch_width=%d ht_width=%d",
 		 saved_ch_width, saved_ht_supported_ch_width);

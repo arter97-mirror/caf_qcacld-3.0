@@ -738,6 +738,7 @@ struct mac_context {
 	uint8_t is_usr_cfg_pmf_wep;
 	uint8_t usr_cfg_ru_242_tone_tx;
 	bool usr_eht_testbed_cfg;
+	bool usr_uhr_testbed_cfg;
 #ifdef WLAN_FEATURE_11AX
 	tDot11fIEhe_cap he_cap_2g;
 	tDot11fIEhe_cap he_cap_5g;
