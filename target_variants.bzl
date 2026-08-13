@@ -9,6 +9,7 @@ targets = [
     "vienna",
     "pineapple",
     "seraph",
+    "shikra_auto",
 ]
 
 la_variants = [
