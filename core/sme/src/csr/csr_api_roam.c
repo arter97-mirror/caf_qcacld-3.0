@@ -11205,7 +11205,8 @@ csr_roam_get_scan_filter_from_profile(struct mac_context *mac_ctx,
 	if (profile->bWPSAssociation || profile->bOSENAssociation)
 		filter->ignore_auth_enc_type = true;
 
-	filter->mobility_domain = profile->mdid.mobility_domain;
+	if (csr_is_profile11r(mac_ctx, profile))
+		filter->mobility_domain = profile->mdid.mobility_domain;
 	qdf_mem_copy(filter->bssid_hint.bytes, profile->bssid_hint.bytes,
 		     QDF_MAC_ADDR_SIZE);
 
