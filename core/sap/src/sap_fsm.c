@@ -69,6 +69,7 @@
 #include <wlan_cfg80211_scan.h>
 #include "wlan_if_mgr_public_struct.h"
 #include "wlan_if_mgr_ucfg_api.h"
+#include <wlan_dnw_api.h>
 
 /*----------------------------------------------------------------------------
  * Preprocessor Definitions and Constants
@@ -3467,14 +3468,20 @@ sap_dnw_request_handler(void *ctx, enum phy_ch_width ori_ch_width,
 
 	vdev_id = wlan_vdev_get_id(sap_ctx->vdev);
 	sap_debug("dnw request vdev %d bw ori %d down %d, request %d",
-		  vdev_id, ori_ch_width, dg_ch_width, dnw_request);
+		  vdev_id, dg_ch_width, ori_ch_width, dnw_request);
 
 	if (dnw_request == DNW_REQ_UPGRADE_BW) {
+                sap_ctx->isCacEndNotified = true;
+		sap_ctx->sap_radar_found_status = false;
+
 		reason = POLICY_MGR_UPDATE_REASON_CHANNEL_SWITCH_SAP;
 		sme_sap_update_ch_width(wlan_vdev_get_psoc(sap_ctx->vdev),
 					vdev_id, ori_ch_width, reason, 0, 0);
 	} else if (dnw_request == DNW_REQ_DOWNGRADE_BW) {
-		sap_dnw_downgrade_channel_width(sap_ctx, dg_ch_width);
+		wlansap_set_channel_change_with_csa(
+				sap_ctx, sap_ctx->chan_freq,
+				0, dg_ch_width, NO_SCHANS_PUNC, true);
+
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -3571,8 +3578,8 @@ static QDF_STATUS sap_goto_starting(struct sap_context *sap_ctx,
 				   &sap_ctx->ch_params);
 
 	/* Verify if DFS No Wait is applicable */
-	qdf_status = wlan_dnw_set_info(mac_ctx->pdev, sap_ctx->vdev_id,
-				       sap_ctx->chan_freq,
+	qdf_status = wlan_dnw_set_info(sap_ctx->vdev, sap_ctx->chan_freq,
+
 				       sap_ctx->ch_params.ch_width,
 				       sap_ctx->sap_bss_cfg.cac_duration_ms,
 				       mac_ctx->sap.SapDfsInfo.ignore_cac,
@@ -4114,8 +4121,8 @@ static QDF_STATUS sap_fsm_state_starting(struct sap_context *sap_ctx,
 			if ((false == sap_dfs_info->ignore_cac) &&
 			    (cac_state == eSAP_DFS_DO_NOT_SKIP_CAC) &&
 			    !wlan_pre_cac_complete_get(sap_ctx->vdev) &&
-			    !wlan_is_dnw_in_progress(mac_ctx->pdev,
-						     sap_ctx->vdev_id) &&
+		    !wlan_is_dnw_in_progress(mac_ctx->pdev,
+					     sap_ctx->vdev_id) &&
 
 			    policy_mgr_get_dfs_master_dynamic_enabled(
 					mac_ctx->psoc,
@@ -4144,9 +4151,8 @@ static QDF_STATUS sap_fsm_state_starting(struct sap_context *sap_ctx,
 		}
 	} else if (msg == eSAP_MAC_START_FAILS ||
 		   msg == eSAP_HDD_STOP_INFRA_BSS) {
-			wlan_dnw_handle_bss_stop(mac_ctx->pdev,
-						 sap_ctx->vdev_id);
-
+		wlan_dnw_handle_bss_stop(mac_ctx->pdev,
+					 sap_ctx->vdev_id);
 			qdf_status = sap_fsm_handle_start_failure(sap_ctx, msg,
 								  mac_handle);
 	} else if (msg == eSAP_OPERATING_CHANNEL_CHANGED) {
@@ -4225,7 +4231,6 @@ static QDF_STATUS sap_fsm_state_started(struct sap_context *sap_ctx,
 		/* DFS No Wait handle bss stop event */
 		wlan_dnw_handle_bss_stop(mac_ctx->pdev, sap_ctx->vdev_id);
 
-
 		qdf_status = sap_goto_stopping(sap_ctx);
 	} else if (eSAP_DFS_CHNL_SWITCH_ANNOUNCEMENT_START == msg) {
 		uint8_t intf;
@@ -4254,11 +4259,12 @@ static QDF_STATUS sap_fsm_state_started(struct sap_context *sap_ctx,
 				 * Handle DFS No Wait in progress
 				 */
 				if (wlan_is_dnw_in_progress(
-						mac_ctx->pdev,
-						temp_sap_ctx->vdev_id)) {
+							mac_ctx->pdev,
+							temp_sap_ctx->vdev_id)) {
 					wlan_dnw_handle_radar_found(
 							mac_ctx->pdev,
 							temp_sap_ctx->vdev_id);
+
 					continue;
 				}
 				/*
