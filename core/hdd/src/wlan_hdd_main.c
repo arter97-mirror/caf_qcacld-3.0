@@ -15349,6 +15349,9 @@ static void hdd_set_trace_level_for_each(struct hdd_context *hdd_ctx)
 	uint32_t bitmask;
 	uint32_t i;
 
+	/* gHostModuleLoglevel has a higher priority than enable_mtrace */
+	hdd_set_mtrace_for_each(hdd_ctx);
+
 	qdf_uint8_array_parse(cfg_get(hdd_ctx->psoc,
 				      CFG_ENABLE_HOST_MODULE_LOG_LEVEL),
 			      host_module_log,
@@ -15362,8 +15365,6 @@ static void hdd_set_trace_level_for_each(struct hdd_context *hdd_ctx)
 		    module_id >= QDF_MODULE_ID_MIN)
 			hdd_qdf_trace_enable(module_id, bitmask);
 	}
-
-	hdd_set_mtrace_for_each(hdd_ctx);
 }
 
 /**
