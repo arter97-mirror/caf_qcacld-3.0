@@ -88,6 +88,7 @@
 #include "wlan_epcs_api.h"
 #include "wlan_nan_api_i.h"
 #include "wlan_mlme_api.h"
+#include "wlan_dnw_api.h"
 
 /** -------------------------------------------------------------
    \fn lim_delete_dialogue_token_list
