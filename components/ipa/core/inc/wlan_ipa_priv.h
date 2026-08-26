@@ -711,6 +711,8 @@ struct wlan_ipa_priv {
 	qdf_event_t ipa_resource_comp;
 	qdf_event_t ipa_assoc_comp;
 	bool ipa_eapol_wait;
+	struct ipa_uc_fw_stats last_fw_stats;
+	qdf_event_t fw_stats_comp;
 
 	uint32_t wdi_version;
 	bool is_smmu_enabled;	/* IPA caps returned from ipa_wdi_init */
@@ -744,6 +746,7 @@ struct wlan_ipa_priv {
 #define BW_GET_DIFF(_x, _y) (unsigned long)((ULONG_MAX - (_y)) + (_x) + 1)
 
 #define IPA_RESOURCE_COMP_WAIT_TIME	500
+#define IPA_UC_FW_STATS_WAIT_TIME	500
 
 #ifdef FEATURE_METERING
 #define IPA_UC_SHARING_STATES_WAIT_TIME	500

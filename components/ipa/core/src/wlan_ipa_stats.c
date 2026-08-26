@@ -475,6 +475,38 @@ void wlan_ipa_uc_stat_request(struct wlan_ipa_priv *ipa_ctx, uint8_t reason)
 	}
 }
 
+QDF_STATUS wlan_ipa_uc_fw_stats_get(struct wlan_ipa_priv *ipa_ctx,
+				    struct ipa_uc_fw_stats *stats)
+{
+	QDF_STATUS status;
+	bool fw_wdi_active;
+
+	qdf_mutex_acquire(&ipa_ctx->ipa_lock);
+	fw_wdi_active = wlan_ipa_is_fw_wdi_activated(ipa_ctx) &&
+			!ipa_ctx->resource_loading;
+	qdf_mutex_release(&ipa_ctx->ipa_lock);
+
+	if (!fw_wdi_active) {
+		ipa_err("FW WDI not active, returning last cached fw stats");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_event_reset(&ipa_ctx->fw_stats_comp);
+	wlan_ipa_uc_stat_request(ipa_ctx, WLAN_IPA_UC_STAT_REASON_DEBUG);
+
+	status = qdf_wait_for_event_completion(&ipa_ctx->fw_stats_comp,
+					       IPA_UC_FW_STATS_WAIT_TIME);
+	qdf_mem_copy(stats, &ipa_ctx->last_fw_stats, sizeof(*stats));
+
+	if (!QDF_IS_STATUS_SUCCESS(status)) {
+		ipa_err("IPA uC fw stats request timed out");
+		return QDF_STATUS_E_TIMEOUT;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+
 /**
  * wlan_ipa_print_session_info - Print IPA session info
  * @ipa_ctx: IPA context

@@ -73,6 +73,12 @@ void ucfg_ipa_uc_stat(struct wlan_objmgr_pdev *pdev)
 	return ipa_uc_stat(pdev);
 }
 
+QDF_STATUS ucfg_ipa_uc_fw_stats_get(struct wlan_objmgr_pdev *pdev,
+				    struct ipa_uc_fw_stats *stats)
+{
+	return ipa_uc_fw_stats_get(pdev, stats);
+}
+
 void ucfg_ipa_uc_rt_debug_host_dump(struct wlan_objmgr_pdev *pdev)
 {
 	return ipa_uc_rt_debug_host_dump(pdev);

@@ -212,6 +212,18 @@ void ipa_uc_info(struct wlan_objmgr_pdev *pdev);
 void ipa_uc_stat(struct wlan_objmgr_pdev *pdev);
 
 /**
+ * ipa_uc_fw_stats_get() - Synchronously fetch a fresh ipa_uc_fw_stats
+ *			   snapshot from firmware
+ * @pdev: pdev obj
+ * @stats: output: copy of the most recent ipa_uc_fw_stats snapshot
+ *
+ * Return: QDF_STATUS_SUCCESS if a fresh snapshot was received,
+ *         QDF_STATUS_E_TIMEOUT/QDF_STATUS_E_INVAL otherwise
+ */
+QDF_STATUS ipa_uc_fw_stats_get(struct wlan_objmgr_pdev *pdev,
+			       struct ipa_uc_fw_stats *stats);
+
+/**
  * ipa_uc_rt_debug_host_dump() - IPA rt debug host dump
  * @pdev: pdev obj
  *

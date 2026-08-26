@@ -466,6 +466,21 @@ void wlan_ipa_print_fw_wdi_stats(struct wlan_ipa_priv *ipa_ctx,
 void wlan_ipa_uc_stat_request(struct wlan_ipa_priv *ipa_ctx, uint8_t reason);
 
 /**
+ * wlan_ipa_uc_fw_stats_get() - Synchronously fetch a fresh ipa_uc_fw_stats
+ *				 snapshot from firmware
+ * @ipa_ctx: IPA context
+ * @stats: output: copy of the most recent ipa_uc_fw_stats snapshot
+ *
+ * Issues a WLAN_IPA_UC_STAT_REASON_DEBUG stats request and blocks (bounded
+ * by IPA_UC_FW_STATS_WAIT_TIME) for firmware's async reply.
+ *
+ * Return: QDF_STATUS_SUCCESS if a fresh snapshot was received,
+ *         QDF_STATUS_E_TIMEOUT/QDF_STATUS_E_INVAL otherwise
+ */
+QDF_STATUS wlan_ipa_uc_fw_stats_get(struct wlan_ipa_priv *ipa_ctx,
+				    struct ipa_uc_fw_stats *stats);
+
+/**
  * wlan_ipa_uc_stat_query() - Query the IPA stats
  * @ipa_ctx: IPA context
  * @ipa_tx_diff: tx packet count diff from previous tx packet count

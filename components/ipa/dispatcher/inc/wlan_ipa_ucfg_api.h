@@ -119,6 +119,18 @@ void ucfg_ipa_uc_info(struct wlan_objmgr_pdev *pdev);
  */
 void ucfg_ipa_uc_stat(struct wlan_objmgr_pdev *pdev);
 
+/**
+ * ucfg_ipa_uc_fw_stats_get() - Synchronously fetch a fresh ipa_uc_fw_stats
+ *				 snapshot from firmware
+ * @pdev: pdev obj
+ * @stats: output: copy of the most recent ipa_uc_fw_stats snapshot
+ *
+ * Return: QDF_STATUS_SUCCESS if a fresh snapshot was received,
+ *         QDF_STATUS_E_TIMEOUT/QDF_STATUS_E_INVAL otherwise
+ */
+QDF_STATUS ucfg_ipa_uc_fw_stats_get(struct wlan_objmgr_pdev *pdev,
+				    struct ipa_uc_fw_stats *stats);
+
 
 /**
  * ucfg_ipa_uc_rt_debug_host_dump() - IPA rt debug host dump
@@ -500,6 +512,13 @@ void ucfg_ipa_uc_info(struct wlan_objmgr_pdev *pdev)
 static inline
 void ucfg_ipa_uc_stat(struct wlan_objmgr_pdev *pdev)
 {
+}
+
+static inline
+QDF_STATUS ucfg_ipa_uc_fw_stats_get(struct wlan_objmgr_pdev *pdev,
+				    void *stats)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 
 static inline

@@ -3453,6 +3453,7 @@ QDF_STATUS wlan_ipa_setup(struct wlan_ipa_priv *ipa_ctx,
 
 	qdf_event_create(&ipa_ctx->ipa_resource_comp);
 	qdf_event_create(&ipa_ctx->ipa_assoc_comp);
+	qdf_event_create(&ipa_ctx->fw_stats_comp);
 
 	status = ipa_set_full_power_down_state(pdev, false);
 	if (status != QDF_STATUS_SUCCESS)
@@ -3772,6 +3773,10 @@ static void wlan_ipa_uc_op_cb(struct op_msg_type *op_msg,
 
 		/* WLAN FW WDI stats */
 		wlan_ipa_print_fw_wdi_stats(ipa_ctx, uc_fw_stat);
+
+		qdf_mem_copy(&ipa_ctx->last_fw_stats, uc_fw_stat,
+			    sizeof(ipa_ctx->last_fw_stats));
+		qdf_event_set(&ipa_ctx->fw_stats_comp);
 	} else if ((msg->op_code == WLAN_IPA_UC_OPCODE_STATS) &&
 		(ipa_ctx->stat_req_reason == WLAN_IPA_UC_STAT_REASON_BW_CAL)) {
 		/* STATs from FW */
