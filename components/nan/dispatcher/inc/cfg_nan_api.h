@@ -130,6 +130,16 @@ bool cfg_nan_is_roam_config_disabled(struct wlan_objmgr_psoc *psoc);
  */
 bool cfg_nan_is_eht_cap_enable(struct wlan_objmgr_psoc *psoc);
 
+#ifdef FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE
+/**
+ * cfg_nan_is_offload_enabled() - Get NAN offload enable status
+ * @psoc: pointer to psoc object
+ *
+ * Return: Boolean flag indicating whether NAN offload is enabled or not
+ */
+bool cfg_nan_is_offload_enabled(struct wlan_objmgr_psoc *psoc);
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 /**
  * cfg_nan_get_support_sta_sap_ndp()- get value of config support
  * STA + SAP + NDP
@@ -220,6 +230,13 @@ static inline bool cfg_nan_is_eht_cap_enable(struct wlan_objmgr_psoc *psoc)
 	return false;
 }
 
+#ifdef FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE
+static inline bool cfg_nan_is_offload_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 static inline
 bool cfg_nan_get_support_sta_sap_ndp(struct wlan_objmgr_psoc *psoc)
 {
@@ -240,4 +257,3 @@ bool cfg_nan_get_prefer_nan_chan_for_p2p(struct wlan_objmgr_psoc *psoc)
 #endif
 
 #endif
-

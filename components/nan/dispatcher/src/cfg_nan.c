@@ -178,6 +178,20 @@ bool cfg_nan_is_eht_cap_enable(struct wlan_objmgr_psoc *psoc)
 	return nan_obj->cfg_param.enable_nan_eht_cap;
 }
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+bool cfg_nan_is_offload_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	struct nan_psoc_priv_obj *nan_obj = cfg_nan_get_priv_obj(psoc);
+
+	if (!nan_obj) {
+		nan_err("nan psoc priv object is NULL");
+		return cfg_default(CFG_NAN_OFFLOAD);
+	}
+
+	return nan_obj->cfg_param.nan_offload;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
 bool cfg_nan_get_support_sta_sap_ndp(struct wlan_objmgr_psoc *psoc)
 {
 	struct nan_psoc_priv_obj *nan_obj = cfg_nan_get_priv_obj(psoc);
