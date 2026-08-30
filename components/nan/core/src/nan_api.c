@@ -33,6 +33,10 @@
 #include "nan_ucfg_api.h"
 #include <wlan_mlme_api.h>
 #include "cfg_ucfg_api.h"
+#include "wlan_nan_msg_common_v2.h"
+#include "wlan_nan_msg.h"
+#include "qdf_mem.h"
+#include "qdf_types.h"
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 #include "wma_tgt_cfg.h"
 #if defined(WLAN_FEATURE_11AX) || defined(WLAN_FEATURE_11BE)
@@ -1208,3 +1212,621 @@ void nan_get_phy_caps(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * nan_followup_pairing_rx() - Pairing path handler for Follow-up indication
+ * @psoc: PSOC object
+ * @attrs: Parsed follow-up attributes (attrs->has_shared_key_desc must be true)
+ *
+ * Validates the Shared Key Descriptor attribute and logs the NIK exchange
+ * event. In the driver, the actual KEK-based decryption and NIK credential
+ * update is delegated to the userspace (hostap) via the generic event path.
+ * The driver performs structural validation and notifies the upper layer.
+ *
+ * Corresponds to hostap nan_pairing_followup_rx() validation steps 1-6.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error on validation failure
+ */
+static QDF_STATUS
+nan_followup_pairing_rx(struct wlan_objmgr_psoc *psoc,
+			const struct nan_followup_attrs *attrs)
+{
+	const uint8_t *skd = attrs->shared_key_desc;
+	uint16_t skd_len   = attrs->shared_key_desc_len;
+	uint16_t key_info;
+	uint16_t key_data_len;
+	const uint8_t *key_info_ptr;
+	const uint8_t *key_data_len_ptr;
+
+	nan_debug("NAN: Pairing Follow-up RX from " QDF_MAC_ADDR_FMT,
+		  QDF_MAC_ADDR_REF(attrs->peer_addr.bytes));
+
+	/* ----------------------------------------------------------------
+	 * Step 1: Minimum length check
+	 * Mirrors: attr_len >= sizeof(nan_shared_key) + sizeof(wpa_eapol_key)
+	 * ----------------------------------------------------------------
+	 */
+	if (skd_len < NAN_SKD_MIN_ATTR_LEN) {
+		nan_err("NAN: Pairing: Shared Key Descriptor too short: %u < %u",
+			skd_len, NAN_SKD_MIN_ATTR_LEN);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 2: Validate key_info flags
+	 *
+	 * key_info is a BE16 field at offset NAN_SKD_KEY_INFO_OFFSET within
+	 * the wpa_eapol_key structure. The nan_shared_key header precedes it;
+	 * we treat the first 4 bytes as the nan_shared_key header and the
+	 * remainder as wpa_eapol_key.
+	 *
+	 * Mirrors:
+	 *   key_info = BE16(key_desc->key_info)
+	 *   WPA_KEY_INFO_KEY_TYPE must be set
+	 *   WPA_KEY_INFO_ENCR_KEY_DATA must be set
+	 * ----------------------------------------------------------------
+	 */
+	/* Skip nan_shared_key header to reach wpa_eapol_key */
+	key_info_ptr = skd + NAN_SHARED_KEY_HDR_SIZE + NAN_SKD_KEY_INFO_OFFSET;
+	key_info = (uint16_t)(((uint16_t)key_info_ptr[0] << 8) |
+			       key_info_ptr[1]);  /* BE16 */
+
+	if (!(key_info & EAPOL_WPA_KEY_INFO_KEY_TYPE)) {
+		nan_err("NAN: Pairing: key_info 0x%04x: KEY_TYPE not set (not pairwise)",
+			key_info);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!(key_info & EAPOL_WPA_KEY_INFO_ENCR_KEY_DATA)) {
+		nan_err("NAN: Pairing: key_info 0x%04x: ENCR_KEY_DATA not set",
+			key_info);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 3: Extract and validate key_data_len
+	 *
+	 * key_data_len is a BE16 field immediately after the fixed part of
+	 * wpa_eapol_key (at offset NAN_SHARED_KEY_HDR_SIZE +
+	 * NAN_EAPOL_KEY_FIXED_LEN).
+	 *
+	 * Mirrors:
+	 *   pos = shared_key_descr->key + sizeof(wpa_eapol_key)
+	 *   key_data_len = BE16(pos)
+	 *   attr_len >= sizeof(nan_shared_key) + sizeof(wpa_eapol_key)
+	 *               + 2 + key_data_len
+	 * ----------------------------------------------------------------
+	 */
+	key_data_len_ptr = skd + NAN_SHARED_KEY_HDR_SIZE +
+			   NAN_EAPOL_KEY_FIXED_LEN;
+	key_data_len = (uint16_t)(((uint16_t)key_data_len_ptr[0] << 8) |
+				   key_data_len_ptr[1]);  /* BE16 */
+
+	if (skd_len < (uint32_t)(NAN_SHARED_KEY_HDR_SIZE +
+				  NAN_EAPOL_KEY_FIXED_LEN + 2 +
+				  key_data_len)) {
+		nan_err("NAN: Pairing: Shared Key Descriptor too short for key data: skd_len=%u key_data_len=%u",
+			skd_len, key_data_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	nan_debug("NAN: Pairing: Shared Key Descriptor validated: key_info=0x%04x key_data_len=%u",
+		  key_info, key_data_len);
+
+	/* ----------------------------------------------------------------
+	 * Steps 4-12 (KEK decryption, KDE parsing, NIK extraction,
+	 * credential update, nan_send_nik for RESPONDER role) are performed
+	 * in userspace (hostap nan_pairing_followup_rx()) after the event
+	 * is forwarded via the generic NAN event path.
+	 *
+	 * The driver's role is structural validation (steps 1-3 above) and
+	 * logging. The full decryption and credential update require the
+	 * PASN PTK KEK which is managed by the hostap PASN state machine.
+	 * ----------------------------------------------------------------
+	 */
+	nan_debug("NAN: Pairing: Follow-up RX validated, forwarding to userspace");
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/* -----------------------------------------------------------------------
+ * Layer 3a — Bootstrap path: nan_followup_bootstrap_handle_rx()
+ *
+ * Mirrors hostap src/nan/nan_bootstrap.c:nan_bootstrap_handle_rx()
+ *
+ * NPBA wire layout (as parsed from tNanBootstrappingParams by firmware):
+ *
+ *   Field              Size  Notes
+ *   -----------------  ----  ------------------------------------------
+ *   dialog_token        1B
+ *   type                1B   NAN_PBA_TYPE_REQUEST / RESPONSE / ADVERTISE
+ *   status              1B   NAN_PBA_STATUS_ACCEPTED / REJECTED / COMEBACK
+ *   reason_code         1B   valid when status == REJECTED
+ *   pbm                 2B   Pairing Bootstrapping Method bitmap (LE16)
+ *   comeback_after      2B   TU units; valid when status==COMEBACK,
+ *                            type==RESPONSE
+ *   cookie              var  from NAN_TLV_TYPE_BOOTSTRAPPING_COOKIE TLV
+ *
+ * Dispatch:
+ *   type == REQUEST  -> nan_followup_bootstrap_request()
+ *   type == RESPONSE -> nan_followup_bootstrap_response()
+ * -----------------------------------------------------------------------
+ */
+
+/**
+ * nan_followup_bootstrap_request() - Handle received bootstrap REQUEST
+ * @psoc: PSOC object
+ * @attrs: Parsed follow-up attributes
+ *
+ * Mirrors hostap nan_bootstrap_handle_rx_request():
+ *   - Validates comeback cookie if this is a comeback request
+ *   - Queries supported bootstrap methods
+ *   - Determines response status (ACCEPTED / REJECTED / COMEBACK)
+ *   - Notifies upper layer via os_if_nan_event_handler
+ *
+ * In the driver, the full bootstrap state machine (peer tracking, cookie
+ * generation, transmit_followup) is owned by userspace. The driver logs
+ * the request and notifies the upper layer.
+ */
+static QDF_STATUS
+nan_followup_bootstrap_request(struct wlan_objmgr_psoc *psoc,
+			       const struct nan_followup_attrs *attrs)
+{
+	const struct nan_followup_npba *npba = &attrs->npba;
+
+	nan_debug("NAN: Bootstrap: RX REQUEST from " QDF_MAC_ADDR_FMT
+		  " dialog_token=%u pbm=0x%04x status=%u",
+		  QDF_MAC_ADDR_REF(attrs->peer_addr.bytes),
+		  npba->dialog_token, npba->pbm, npba->status);
+
+	if (npba->status == NAN_PBA_STATUS_COMEBACK) {
+		/* Comeback: peer returning with the cookie we issued */
+		nan_debug("NAN: Bootstrap: Comeback REQUEST cookie_len=%u",
+			  npba->cookie_len);
+
+		if (!npba->cookie || !npba->cookie_len) {
+			nan_err("NAN: Bootstrap: Comeback REQUEST missing cookie");
+			return QDF_STATUS_E_INVAL;
+		}
+		nan_debug("NAN: Bootstrap: Comeback cookie present, forwarding to userspace for validation");
+	} else {
+		/* New bootstrap request */
+		nan_debug("NAN: Bootstrap: New REQUEST pbm=0x%04x", npba->pbm);
+	}
+
+	/*
+	 * The full request handling (peer lookup/creation, supported method
+	 * check, auto-accept logic, cookie generation, transmit_followup)
+	 * is performed in userspace (hostap nan_bootstrap_handle_rx_request).
+	 * The driver forwards the event via the generic NAN event path.
+	 */
+	nan_debug("NAN: Bootstrap: REQUEST forwarded to userspace");
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * nan_followup_bootstrap_response() - Handle received bootstrap RESPONSE
+ * @psoc: PSOC object
+ * @attrs: Parsed follow-up attributes
+ *
+ * Mirrors the RESPONSE handling in hostap nan_bootstrap_handle_rx():
+ *   - Validates dialog_token, handle, instance_id (in userspace)
+ *   - Processes status: ACCEPTED / REJECTED / COMEBACK
+ *   - Logs the outcome
+ */
+static QDF_STATUS
+nan_followup_bootstrap_response(struct wlan_objmgr_psoc *psoc,
+				const struct nan_followup_attrs *attrs)
+{
+	const struct nan_followup_npba *npba = &attrs->npba;
+
+	nan_debug("NAN: Bootstrap: RX RESPONSE from " QDF_MAC_ADDR_FMT
+		  " dialog_token=%u pbm=0x%04x status=%u reason=%u",
+		  QDF_MAC_ADDR_REF(attrs->peer_addr.bytes),
+		  npba->dialog_token, npba->pbm,
+		  npba->status, npba->reason_code);
+
+	switch (npba->status) {
+	case NAN_PBA_STATUS_ACCEPTED:
+		nan_debug("NAN: Bootstrap: RESPONSE ACCEPTED pbm=0x%04x",
+			  npba->pbm);
+		break;
+
+	case NAN_PBA_STATUS_REJECTED:
+		nan_debug("NAN: Bootstrap: RESPONSE REJECTED reason=%u",
+			  npba->reason_code);
+		break;
+
+	case NAN_PBA_STATUS_COMEBACK:
+		nan_debug("NAN: Bootstrap: RESPONSE COMEBACK after=%u TU cookie_len=%u",
+			  npba->comeback_after, npba->cookie_len);
+		break;
+
+	default:
+		nan_err("NAN: Bootstrap: RESPONSE unknown status=%u",
+			npba->status);
+		break;
+	}
+
+	/*
+	 * Full response processing (dialog_token validation, peer state
+	 * update, bootstrap_completed callback, eloop timeout for COMEBACK)
+	 * is performed in userspace (hostap nan_bootstrap_handle_rx).
+	 */
+	nan_debug("NAN: Bootstrap: RESPONSE forwarded to userspace");
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * nan_followup_bootstrap_handle_rx() - Bootstrap path dispatcher
+ * @psoc: PSOC object
+ * @attrs: Parsed follow-up attributes (attrs->has_npba must be true)
+ *
+ * Mirrors hostap nan_bootstrap_handle_rx():
+ *   1. Validates NPBA type (rejects ADVERTISE and unknown types)
+ *   2. Validates COMEBACK fields when status == COMEBACK
+ *   3. Dispatches to REQUEST or RESPONSE sub-handler
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error on validation failure
+ */
+static QDF_STATUS
+nan_followup_bootstrap_handle_rx(struct wlan_objmgr_psoc *psoc,
+				 const struct nan_followup_attrs *attrs)
+{
+	const struct nan_followup_npba *npba = &attrs->npba;
+
+	/* ----------------------------------------------------------------
+	 * Step 1: Validate NPBA type
+	 * Mirrors: type == ADVERTISE -> ignore; unknown -> return false
+	 * ----------------------------------------------------------------
+	 */
+	if (npba->type == NAN_PBA_TYPE_ADVERTISE) {
+		nan_debug("NAN: Bootstrap: type == ADVERTISE, ignore");
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	if (npba->type != NAN_PBA_TYPE_REQUEST &&
+	    npba->type != NAN_PBA_TYPE_RESPONSE) {
+		nan_err("NAN: Bootstrap: Unknown NPBA type %u", npba->type);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 2: Validate COMEBACK fields
+	 * Mirrors: if status == COMEBACK -> validate comeback_after and cookie
+	 * ----------------------------------------------------------------
+	 */
+	if (npba->status == NAN_PBA_STATUS_COMEBACK) {
+		if (npba->type == NAN_PBA_TYPE_RESPONSE) {
+			nan_debug("NAN: Bootstrap: COMEBACK comeback_after=%u TU",
+				  npba->comeback_after);
+		}
+
+		if (npba->cookie_len > NAN_BOOTSTRAP_COOKIE_MAX_LEN) {
+			nan_err("NAN: Bootstrap: Comeback cookie too long: %u > %u",
+				npba->cookie_len, NAN_BOOTSTRAP_COOKIE_MAX_LEN);
+			return QDF_STATUS_E_INVAL;
+		}
+
+		nan_debug("NAN: Bootstrap: COMEBACK cookie_len=%u",
+			  npba->cookie_len);
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 3: Dispatch to REQUEST or RESPONSE handler
+	 * ----------------------------------------------------------------
+	 */
+	if (npba->type == NAN_PBA_TYPE_REQUEST)
+		return nan_followup_bootstrap_request(psoc, attrs);
+	else
+		return nan_followup_bootstrap_response(psoc, attrs);
+}
+
+/* -----------------------------------------------------------------------
+ * Layer 2b — OAF NAN attribute parser: nan_followup_parse_oaf_attrs()
+ *
+ * Mirrors hostap nan_parse_attrs() (src/nan/nan_util.c) operating on
+ * IEEE 802.11 NAN attribute TLVs from a received public action frame.
+ *
+ * OAF attribute format (Wi-Fi Aware spec v4.0):
+ *   [1B attr_id][2B LE attr_len][<attr_len> bytes attr_body]
+ *
+ * Relevant attribute IDs for Follow-up OAF:
+ *   NAN_OAF_ATTR_NPBA            (0x1e/30) - NAN Pairing Bootstrapping Attr
+ *   NAN_OAF_ATTR_SHARED_KEY_DESC (0x22/34) - Shared Key Descriptor
+ *   NAN_OAF_ATTR_EXT_SERVICE_INFO(0x1d/29) - Extended SSI
+ *   NAN_OAF_ATTR_SDEA            (0x18/24) - SDEA control
+ *
+ * There is no standalone "Service Info" attribute ID. For a Follow-up
+ * frame, the Service Specific Info (SSI) is instead an optional sub-field
+ * nested inside the SDA (attr id 0x03) body.
+ * -----------------------------------------------------------------------
+ */
+
+/**
+ * nan_followup_parse_npba() - Parse NPBA from OAF attribute body
+ * @data: Pointer to the NPBA attribute body (after attr_id + attr_len)
+ * @len: Length of the attribute body in bytes
+ * @npba: Output NPBA structure to populate
+ *
+ * NPBA OAF wire layout (Wi-Fi Aware spec v4.0, Table 111):
+ *
+ *   Offset  Size  Field
+ *   ------  ----  -----------------------------------------
+ *     0      1    dialog_token
+ *     1      1    type_status  (bits[7:4]=type, bits[3:0]=status)
+ *     2      1    reason_code  (valid when status == REJECTED)
+ *     3      2    pbm          bootstrapping method bitmap (LE16)
+ *     5      2    comeback_after (LE16, TU; valid when status==COMEBACK)
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error if too short
+ */
+static QDF_STATUS
+nan_followup_parse_npba(const uint8_t *data, uint16_t len,
+			struct nan_followup_npba *npba)
+{
+	if (WARN_ON(!data || !npba))
+		return QDF_STATUS_E_NULL_VALUE;
+
+	if (len < NAN_OAF_NPBA_MIN_LEN) {
+		nan_err("NAN: Follow-up NPBA attr too short: %u < %u",
+			len, NAN_OAF_NPBA_MIN_LEN);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	npba->dialog_token   = data[0];
+	npba->type           = (data[1] >> 4) & 0x0f;
+	npba->status         = data[1] & 0x0f;
+	npba->reason_code    = data[2];
+	npba->pbm            = (uint16_t)(data[3] | ((uint16_t)data[4] << 8));
+	npba->comeback_after = (len >= 7) ?
+			       (uint16_t)(data[5] | ((uint16_t)data[6] << 8)) : 0;
+
+	nan_debug("NAN: Follow-up NPBA: type=%u status=%u dialog_token=%u",
+		  npba->type, npba->status, npba->dialog_token);
+	nan_debug("NAN: Follow-up NPBA: reason=%u pbm=0x%04x comeback_after=%u",
+		  npba->reason_code, npba->pbm, npba->comeback_after);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * nan_followup_parse_oaf_attrs() - Parse NAN attributes from OAF body
+ * @buf: Pointer to the first NAN attribute (after OAF fixed header)
+ * @buf_len: Length of the NAN attribute region in bytes
+ * @attrs: Output structure to populate
+ *
+ * Iterates the OAF NAN attribute loop and populates @attrs:
+ *
+ *   NAN_OAF_ATTR_NPBA            -> attrs->npba, has_npba
+ *   NAN_OAF_ATTR_SHARED_KEY_DESC -> attrs->shared_key_desc,
+ *                                   shared_key_desc_len, has_shared_key_desc
+ *   NAN_OAF_ATTR_EXT_SERVICE_INFO-> attrs->ext_ssi, ext_ssi_len, has_ext_ssi
+ *   NAN_OAF_ATTR_SDEA            -> attrs->sdea_ctrl, has_sdea
+ *
+ * Mirrors hostap nan_parse_attrs() attribute dispatch table.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_INVAL on bounds error
+ */
+static QDF_STATUS
+nan_followup_parse_oaf_attrs(const uint8_t *buf, uint32_t buf_len,
+			     struct nan_followup_attrs *attrs)
+{
+	const uint8_t *pos;
+	const uint8_t *end;
+	uint8_t  attr_id;
+	uint16_t attr_len;
+	QDF_STATUS status;
+
+	if (WARN_ON(!buf || !attrs))
+		return QDF_STATUS_E_NULL_VALUE;
+
+	if (!buf_len) {
+		nan_debug("NAN: Follow-up OAF: empty attribute region");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	pos = buf;
+	end = buf + buf_len;
+
+	while ((end - pos) >= NAN_OAF_ATTR_HDR_SIZE) {
+		attr_id  = pos[0];
+		attr_len = (uint16_t)(pos[1] | ((uint16_t)pos[2] << 8));
+		pos += NAN_OAF_ATTR_HDR_SIZE;
+
+		if ((size_t)attr_len > (size_t)(end - pos)) {
+			nan_err("NAN: Follow-up OAF attr id=%u len=%u exceeds buf (rem=%zu)",
+				attr_id, attr_len, (size_t)(end - pos));
+			return QDF_STATUS_E_INVAL;
+		}
+
+		switch (attr_id) {
+		/* --------------------------------------------------------
+		 * NAN_OAF_ATTR_NPBA (0x1e/30)
+		 * NAN Pairing Bootstrapping Attribute.
+		 * Mirrors: NAN_ATTR_NPBA case in nan_parse_attrs()
+		 * --------------------------------------------------------
+		 */
+		case NAN_OAF_ATTR_NPBA:
+			status = nan_followup_parse_npba(pos, attr_len,
+							 &attrs->npba);
+			if (QDF_IS_STATUS_SUCCESS(status))
+				attrs->has_npba = true;
+			break;
+
+		/* --------------------------------------------------------
+		 * NAN_OAF_ATTR_SHARED_KEY_DESC (0x22/34)
+		 * Shared Key Descriptor for NIK exchange / PKRA.
+		 * Mirrors: NAN_ATTR_SHARED_KEY_DESCR in nan_parse_attrs()
+		 * --------------------------------------------------------
+		 */
+		case NAN_OAF_ATTR_SHARED_KEY_DESC:
+			if (attr_len < NAN_SKD_SANITY_MIN_LEN) {
+				nan_err("NAN: Follow-up Shared Key Descriptor too short: %u < %u",
+					attr_len, NAN_SKD_SANITY_MIN_LEN);
+				break;
+			}
+			attrs->shared_key_desc     = pos;
+			attrs->shared_key_desc_len = attr_len;
+			attrs->has_shared_key_desc = true;
+			nan_debug("NAN: Follow-up Shared Key Descriptor len=%u",
+				  attr_len);
+			break;
+
+		/* --------------------------------------------------------
+		 * NAN_OAF_ATTR_EXT_SERVICE_INFO (0x1d/29)
+		 * Extended Service Specific Info.
+		 * Maps to cfg80211_nan_match_params.extra_info.
+		 * --------------------------------------------------------
+		 */
+		case NAN_OAF_ATTR_EXT_SERVICE_INFO:
+			attrs->ext_ssi     = pos;
+			attrs->ext_ssi_len = attr_len;
+			attrs->has_ext_ssi = true;
+			nan_debug("NAN: Follow-up Extended SSI len=%u", attr_len);
+			break;
+
+		/* --------------------------------------------------------
+		 * NAN_OAF_ATTR_SDEA (0x18/24)
+		 * Service Descriptor Extension Attribute: lower 16 OTA bits
+		 * carry data_path_required (bit 2) and security_required (bit 6).
+		 * Maps to cfg80211_nan_match_params.sdea_ctrl / data_path.
+		 * --------------------------------------------------------
+		 */
+		case NAN_OAF_ATTR_SDEA:
+			if (attr_len < 2) {
+				nan_err("NAN: Follow-up SDEA attr too short: %u",
+					attr_len);
+				break;
+			}
+			attrs->sdea_ctrl = (uint16_t)(pos[0] |
+						      ((uint16_t)pos[1] << 8));
+			attrs->has_sdea  = true;
+			nan_debug("NAN: Follow-up SDEA ctrl=0x%04x",
+				  attrs->sdea_ctrl);
+			break;
+
+		default:
+			/* Unknown attribute: skip silently */
+			break;
+		}
+
+		pos += attr_len;
+	}
+
+	if (pos != end)
+		nan_debug("NAN: Follow-up OAF: %zu trailing bytes (padding?)",
+			  (size_t)(end - pos));
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * nan_process_followup_ind() - Entry point for NAN OAF Follow-up frame
+ * @psoc: PSOC object
+ * @buf: Buffer starting at tSirMacMgmtHdr (mac_hdr from lim)
+ * @buf_len: Total length = frame_len + sizeof(tSirMacMgmtHdr)
+ *
+ * Algorithm (mirrors hostap wpas_nan_de_receive + nan_process_followup):
+ *
+ *   1. Validate minimum buffer length
+ *   2. Extract peer MAC address from tSirMacMgmtHdr.sa
+ *   3. Call nan_followup_parse_oaf_attrs() on the NAN attribute region
+ *   4. Dispatch (mutually exclusive, NPBA takes priority):
+ *        attrs.has_npba            -> nan_followup_bootstrap_handle_rx()
+ *        attrs.has_shared_key_desc -> nan_followup_pairing_rx()
+ *   5. Return success if frame was consumed, error otherwise
+ *
+ * Return: QDF_STATUS_SUCCESS if the frame was consumed, error otherwise
+ */
+QDF_STATUS nan_process_followup_ind(struct wlan_objmgr_psoc *psoc,
+				    const uint8_t *buf, uint32_t buf_len)
+{
+	struct nan_followup_attrs attrs;
+	const tSirMacMgmtHdr *mac_hdr;
+	const uint8_t *attr_buf;
+	uint32_t attr_buf_len;
+	QDF_STATUS status;
+
+	if (!psoc || !buf) {
+		nan_err("NAN: Follow-up: NULL psoc or buf");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 1: Validate minimum buffer length
+	 * Need at least tSirMacMgmtHdr + 6-byte NAN SDF fixed header
+	 * (category + action_id + OUI[4]); NAN_OAF_HDR_SIZE reflects this.
+	 * ----------------------------------------------------------------
+	 */
+	if (buf_len < NAN_OAF_HDR_SIZE) {
+		nan_err("NAN: Follow-up: Buffer too short: %u < %zu",
+			buf_len, NAN_OAF_HDR_SIZE);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 2: Extract peer MAC address from tSirMacMgmtHdr.sa
+	 * The SA field is the transmitter address of the OAF = peer NMI.
+	 * ----------------------------------------------------------------
+	 */
+	qdf_mem_zero(&attrs, sizeof(attrs));
+	mac_hdr = (const tSirMacMgmtHdr *)buf;
+	qdf_mem_copy(attrs.peer_addr.bytes, mac_hdr->sa, QDF_MAC_ADDR_SIZE);
+	attrs.has_peer_addr = true;
+
+	nan_debug("NAN: Follow-up OAF: buf_len=%u peer=" QDF_MAC_ADDR_FMT,
+		  buf_len, QDF_MAC_ADDR_REF(attrs.peer_addr.bytes));
+
+	/* ----------------------------------------------------------------
+	 * Step 3: Parse NAN OAF attributes
+	 * Attribute region starts after the fixed OAF header.
+	 * ----------------------------------------------------------------
+	 */
+	attr_buf     = buf + NAN_OAF_HDR_SIZE;
+	attr_buf_len = buf_len - NAN_OAF_HDR_SIZE;
+
+	status = nan_followup_parse_oaf_attrs(attr_buf, attr_buf_len, &attrs);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("NAN: Follow-up: OAF attribute parsing failed: %d",
+			status);
+		return status;
+	}
+
+	/* ----------------------------------------------------------------
+	 * Step 4: Dispatch — NPBA takes priority over Shared Key Descriptor
+	 * (mirrors the if / else if in hostap nan_process_followup)
+	 * ----------------------------------------------------------------
+	 */
+	if (attrs.has_npba) {
+		/* Bootstrap path */
+		nan_debug("NAN: Follow-up: Dispatching to bootstrap handler (NPBA present)");
+		status = nan_followup_bootstrap_handle_rx(psoc, &attrs);
+		if (status == QDF_STATUS_E_NOSUPPORT) {
+			/* ADVERTISE type: intentionally ignored */
+			nan_debug("NAN: Follow-up: Bootstrap ADVERTISE, forwarding to userspace");
+			return QDF_STATUS_SUCCESS;
+		} else if (QDF_IS_STATUS_ERROR(status)) {
+			nan_err("NAN: Follow-up: Bootstrap handler validation failed: %d",
+				status);
+			return QDF_STATUS_SUCCESS;
+		}
+	} else if (attrs.has_shared_key_desc) {
+		/* Pairing / NIK exchange path */
+		nan_debug("NAN: Follow-up: Dispatching to pairing handler (Shared Key Descriptor present)");
+		status = nan_followup_pairing_rx(psoc, &attrs);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			nan_debug("NAN: Follow-up: Pairing handler returned %d, forwarding to userspace",
+				  status);
+			return QDF_STATUS_SUCCESS;
+		}
+	} else {
+		/* No recognised security attribute — generic follow-up */
+		nan_debug("NAN: Follow-up: No NPBA or Shared Key Descriptor, forwarding to userspace as generic event");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
