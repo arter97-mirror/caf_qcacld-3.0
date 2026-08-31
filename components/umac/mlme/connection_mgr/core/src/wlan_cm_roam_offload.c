@@ -4146,7 +4146,7 @@ cm_roam_stop_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		 uint8_t reason, bool *send_resp, bool start_timer)
 {
 	struct wlan_roam_stop_config *stop_req;
-	QDF_STATUS status;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct rso_config *rso_cfg;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_pdev *pdev;
@@ -4259,6 +4259,7 @@ cm_roam_stop_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	status = wlan_cm_tgt_send_roam_stop_req(psoc, vdev_id, stop_req);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		mlme_debug("fail to send roam stop");
+		goto rel_vdev_ref;
 	}
 	if (send_resp)
 		*send_resp = stop_req->send_rso_stop_resp;
@@ -4267,7 +4268,7 @@ rel_vdev_ref:
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
 	qdf_mem_free(stop_req);
 
-	return QDF_STATUS_SUCCESS;
+	return status;
 }
 
 /**
@@ -4788,7 +4789,12 @@ cm_roam_switch_to_deinit(struct wlan_objmgr_pdev *pdev,
 	case WLAN_ROAM_RSO_ENABLED:
 	case WLAN_ROAMING_IN_PROG:
 	case WLAN_ROAM_SYNCH_IN_PROG:
-		cm_roam_switch_to_rso_stop(pdev, vdev_id, reason, NULL, false);
+		status = cm_roam_switch_to_rso_stop(pdev, vdev_id, reason,
+						    NULL, false);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlme_err("ROAM: skip deinit as RSO STOP failed");
+			return status;
+		}
 		break;
 	case WLAN_ROAM_RSO_STOPPED:
 		/*
@@ -4812,8 +4818,10 @@ cm_roam_switch_to_deinit(struct wlan_objmgr_pdev *pdev,
 			status = cm_roam_stop_req(psoc, vdev_id,
 						  REASON_DISCONNECTED,
 						  NULL, false);
-			if (QDF_IS_STATUS_ERROR(status))
+			if (QDF_IS_STATUS_ERROR(status)) {
 				mlme_err("ROAM: Unable to clear roam scan mode");
+				return status;
+			}
 		}
 		break;
 	case WLAN_ROAM_INIT:
