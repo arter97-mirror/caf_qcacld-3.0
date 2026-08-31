@@ -2791,6 +2791,19 @@ ifeq ($(CONFIG_FEATURE_DIRECT_LINK), y)
 WLAN_DP_COMP_OBJS += $(DP_COMP_CORE_DIR)/wlan_dp_wfds.o
 endif
 
+ifeq ($(CONFIG_FEATURE_WIFI_TRANSPORT), y)
+WT_AUX_HDR := $(WLAN_ROOT)/../qca-wifi-transport/include/wifi_transport_aux.h
+ifeq ($(wildcard $(WT_AUX_HDR)),)
+$(warning qca-wifi-transport repo not found — disabling CONFIG_FEATURE_WIFI_TRANSPORT)
+override CONFIG_FEATURE_WIFI_TRANSPORT :=
+else
+WLAN_DP_COMP_OBJS += $(DP_COMP_CORE_DIR)/wlan_dp_wifi_transport.o
+WLAN_DP_COMP_OBJS += $(DP_COMP_UCFG_DIR)/wlan_dp_wifi_transport_ucfg_api.o
+WLAN_DP_COMP_OBJS += $(DP_COMP_OS_IF_DIR)/os_if_dp_wifi_transport.o
+DP_COMP_INC += -I$(WLAN_ROOT)/../qca-wifi-transport/include
+endif
+endif
+
 ifeq ($(CONFIG_WLAN_SUPPORT_FLOW_PRIORTIZATION), y)
 WLAN_DP_COMP_OBJS += $(DP_COMP_UCFG_DIR)/wlan_dp_flow_ucfg_api.o
 WLAN_DP_COMP_OBJS += $(DP_COMP_CORE_DIR)/wlan_dp_fim.o
@@ -4017,6 +4030,11 @@ ccflags-$(CONFIG_WLAN_TX_FLOW_CONTROL_V2) += -DQCA_LL_TX_FLOW_GLOBAL_MGMT_POOL
 ccflags-$(CONFIG_WLAN_TX_FLOW_CONTROL_LEGACY) += -DQCA_LL_LEGACY_TX_FLOW_CONTROL
 ccflags-$(CONFIG_WLAN_PDEV_TX_FLOW_CONTROL) += -DQCA_LL_PDEV_TX_FLOW_CONTROL
 ccflags-$(CONFIG_FEATURE_DIRECT_LINK) += -DFEATURE_DIRECT_LINK
+ccflags-$(CONFIG_FEATURE_WIFI_TRANSPORT) += -DFEATURE_WIFI_TRANSPORT
+
+ifeq ($(CONFIG_FEATURE_WIFI_TRANSPORT)$(CONFIG_FEATURE_DIRECT_LINK), yy)
+$(error CONFIG_FEATURE_WIFI_TRANSPORT and CONFIG_FEATURE_DIRECT_LINK are mutually exclusive)
+endif
 
 ifeq ($(CONFIG_WLAN_DEBUG_VERSION), y)
 ccflags-y +=	-DWLAN_DEBUG
