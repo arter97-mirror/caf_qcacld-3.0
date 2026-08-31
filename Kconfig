@@ -2772,6 +2772,16 @@ config FEATURE_DIRECT_LINK
 	bool "enable FEATURE_DIRECT_LINK"
 	default n
 
+config FEATURE_WIFI_TRANSPORT
+	bool "Enable WiFi transport — HLOS audio via host CE0/CE5"
+	depends on !FEATURE_DIRECT_LINK
+	default n
+	help
+	  Route HLOS audio packets over CE0/CE5 directly from the
+	  host driver, replacing the ADSP-side WFDS CE driver used by
+	  FEATURE_DIRECT_LINK. Mutually exclusive with
+	  FEATURE_DIRECT_LINK.
+
 config DP_FTM_MODE_SKIP_WBM_RING_INIT
 	bool "Skip WBM ring init in FTM mode"
 	default n
