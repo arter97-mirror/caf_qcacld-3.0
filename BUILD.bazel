@@ -8,6 +8,13 @@ ddk_headers(
 )
 
 config_setting(
+    name = "wifi_transport_enabled",
+    define_values = {
+        "CONFIG_FEATURE_WIFI_TRANSPORT": "y",
+    },
+)
+
+config_setting(
     name = "wonder_enabled",
     define_values = {
         "CONFIG_WONDER_SUPPORT": "y",
