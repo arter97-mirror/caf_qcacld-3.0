@@ -3160,6 +3160,42 @@ static void lim_process_switch_channel_join_req(
 		}
 	}
 
+	sap_session =
+		lim_get_concurrent_session(mac_ctx, session_entry->vdev_id,
+					   session_entry->opmode);
+
+	/*
+	 * STA LPI + SAP VLP is supported. For this, STA should move to
+	 * VLP power.
+	 * If there is a concurrent SAP operating on VLP in the same channel,
+	 * then do not update the TPC if the connecting AP is in LPI.
+	 */
+	if (sap_session &&
+	    lim_is_power_change_required_for_sta(mac_ctx, session_entry,
+						 sap_session))
+		lim_update_tx_power(mac_ctx, sap_session, session_entry, false);
+
+	if (wlan_reg_is_ext_tpc_supported(mac_ctx->psoc) &&
+	    !session_entry->sta_follows_sap_power) {
+		tx_ops = wlan_reg_get_tx_ops(mac_ctx->psoc);
+
+		lim_process_tpe_ie_from_beacon(mac_ctx, session_entry, bss,
+					       &tpe_change);
+
+		mlme_obj = wlan_vdev_mlme_get_cmpt_obj(session_entry->vdev);
+		if (!mlme_obj) {
+			pe_err("vdev component object is NULL");
+			goto error;
+		}
+
+		lim_calculate_tpc(mac_ctx, session_entry);
+
+		if (tx_ops->set_tpc_power)
+			tx_ops->set_tpc_power(mac_ctx->psoc,
+					      session_entry->vdev_id,
+					      &mlme_obj->reg_tpc_obj);
+	}
+
 	/*
 	 * MBSSID: Non Tx BSS may or may not respond to unicast
 	 * probe request.So dont send unicast probe request
@@ -3215,40 +3251,6 @@ static void lim_process_switch_channel_join_req(
 		goto error;
 	}
 
-	sap_session =
-		lim_get_concurrent_session(mac_ctx, session_entry->vdev_id,
-					   session_entry->opmode);
-
-	/*
-	 * STA LPI + SAP VLP is supported. For this, STA should move to
-	 * VLP power.
-	 * If there is a concurrent SAP operating on VLP in the same channel,
-	 * then do not update the TPC if the connecting AP is in LPI.
-	 */
-	if (sap_session &&
-	    lim_is_power_change_required_for_sta(mac_ctx, session_entry, sap_session))
-		lim_update_tx_power(mac_ctx, sap_session, session_entry, false);
-
-	if (wlan_reg_is_ext_tpc_supported(mac_ctx->psoc) &&
-	    !session_entry->sta_follows_sap_power) {
-		tx_ops = wlan_reg_get_tx_ops(mac_ctx->psoc);
-
-		lim_process_tpe_ie_from_beacon(mac_ctx, session_entry, bss,
-					       &tpe_change);
-
-		mlme_obj = wlan_vdev_mlme_get_cmpt_obj(session_entry->vdev);
-		if (!mlme_obj) {
-			pe_err("vdev component object is NULL");
-			goto error;
-		}
-
-		lim_calculate_tpc(mac_ctx, session_entry);
-
-		if (tx_ops->set_tpc_power)
-			tx_ops->set_tpc_power(mac_ctx->psoc,
-					      session_entry->vdev_id,
-					      &mlme_obj->reg_tpc_obj);
-	}
 	/* include additional IE if there is */
 	lim_send_probe_req_mgmt_frame(mac_ctx, &ssId,
 		session_entry->pLimMlmJoinReq->bssDescription.bssId,
