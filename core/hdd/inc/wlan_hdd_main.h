@@ -52,6 +52,7 @@
 #include <qdf_delayed_work.h>
 #include <qdf_list.h>
 #include <qdf_types.h>
+#include <qdf_timer.h>
 #include "sir_mac_prot_def.h"
 #include "csr_api.h"
 #include "wlan_dsc.h"
@@ -921,6 +922,23 @@ struct hdd_fw_txrx_stats {
 };
 
 /**
+ * struct hdd_external_acs_timer_context - acs timer context
+ * @vdev_id: vdev id for acs
+ * @reason: reason for acs trigger
+ */
+struct hdd_external_acs_timer_context {
+	uint8_t vdev_id;
+	int8_t reason;
+};
+
+/* per-vdev ACS timer context table, indexed by vdev_id. Lives for the
+ * lifetime of the module so a Stage-2 MC-timer callback can never
+ * dereference it after the owning adapter has been freed.
+ */
+extern struct hdd_external_acs_timer_context
+				acs_timer_ctx[WLAN_UMAC_PSOC_MAX_VDEVS];
+
+/**
  * struct hdd_ap_ctx - SAP/P2PGO specific information
  * @hostapd_state: state control information
  * @dfs_cac_block_tx: Is data tramsmission blocked due to DFS CAC?
@@ -1535,7 +1553,7 @@ struct hdd_adapter {
 
 #if  defined(QCA_LL_LEGACY_TX_FLOW_CONTROL) || \
 				defined(QCA_HL_NETDEV_FLOW_CONTROL)
-	qdf_mc_timer_t tx_flow_control_timer;
+	qdf_timer_t tx_flow_control_timer;
 	bool tx_flow_timer_initialized;
 #endif /* QCA_LL_LEGACY_TX_FLOW_CONTROL || QCA_HL_NETDEV_FLOW_CONTROL */
 #ifdef QCA_LL_LEGACY_TX_FLOW_CONTROL
@@ -2622,16 +2640,6 @@ struct hdd_vendor_acs_chan_params {
 	uint32_t pcl_count;
 	uint32_t *vendor_pcl_list;
 	uint8_t *vendor_weight_list;
-};
-
-/**
- * struct hdd_external_acs_timer_context - acs timer context
- * @reason: reason for acs trigger
- * @adapter: hdd adapter for acs
- */
-struct hdd_external_acs_timer_context {
-	int8_t reason;
-	struct hdd_adapter *adapter;
 };
 
 /**

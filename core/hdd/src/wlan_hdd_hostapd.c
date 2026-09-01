@@ -8282,13 +8282,10 @@ int hdd_destroy_acs_timer(struct hdd_adapter *adapter)
 	qdf_atomic_clear_bit(VENDOR_ACS_RESPONSE_PENDING,
 			     adapter->deflink->link_flags);
 	if (QDF_TIMER_STATE_RUNNING == ap_ctx->vendor_acs_timer.state) {
-		qdf_status = qdf_mc_timer_stop(&ap_ctx->vendor_acs_timer);
+		qdf_status = qdf_mc_timer_stop_sync(&ap_ctx->vendor_acs_timer);
 		if (!QDF_IS_STATUS_SUCCESS(qdf_status))
 			hdd_err("Failed to stop ACS timer");
 	}
-
-	if (ap_ctx->vendor_acs_timer.user_data)
-		qdf_mem_free(ap_ctx->vendor_acs_timer.user_data);
 
 	qdf_mc_timer_destroy(&ap_ctx->vendor_acs_timer);
 

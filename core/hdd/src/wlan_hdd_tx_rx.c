@@ -211,11 +211,11 @@ const uint8_t hdd_qdisc_ac_to_tl_ac[] = {
 
 #ifdef QCA_HL_NETDEV_FLOW_CONTROL
 void hdd_register_hl_netdev_fc_timer(struct hdd_adapter *adapter,
-				     qdf_mc_timer_callback_t timer_callback)
+				     qdf_timer_func_t timer_callback)
 {
 	if (!adapter->tx_flow_timer_initialized) {
-		qdf_mc_timer_init(&adapter->tx_flow_control_timer,
-				  QDF_TIMER_TYPE_SW, timer_callback, adapter);
+		qdf_timer_init(NULL, &adapter->tx_flow_control_timer,
+			       timer_callback, adapter, QDF_TIMER_TYPE_SW);
 		adapter->tx_flow_timer_initialized = true;
 	}
 }
@@ -229,8 +229,8 @@ void hdd_register_hl_netdev_fc_timer(struct hdd_adapter *adapter,
 void hdd_deregister_hl_netdev_fc_timer(struct hdd_adapter *adapter)
 {
 	if (adapter->tx_flow_timer_initialized) {
-		qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
-		qdf_mc_timer_destroy(&adapter->tx_flow_control_timer);
+		qdf_timer_stop(&adapter->tx_flow_control_timer);
+		qdf_timer_free(&adapter->tx_flow_control_timer);
 		adapter->tx_flow_timer_initialized = false;
 	}
 }
@@ -317,8 +317,7 @@ void hdd_tx_resume_timer_expired_handler(void *adapter_context)
 static void
 hdd_tx_resume_false(struct hdd_adapter *adapter, bool tx_resume)
 {
-	QDF_STATUS status;
-	qdf_mc_timer_t *fc_timer;
+	qdf_timer_t *fc_timer;
 
 	if (true == tx_resume)
 		return;
@@ -329,16 +328,10 @@ hdd_tx_resume_false(struct hdd_adapter *adapter, bool tx_resume)
 				     WLAN_DATA_FLOW_CONTROL);
 
 	fc_timer = &adapter->tx_flow_control_timer;
-	if (QDF_TIMER_STATE_STOPPED != qdf_mc_timer_get_current_state(fc_timer))
+	if (!qdf_timer_is_initialized(fc_timer))
 		goto update_stats;
 
-
-	status = qdf_mc_timer_start(fc_timer,
-				    WLAN_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME);
-
-	if (QDF_IS_STATUS_ERROR(status))
-		hdd_err("Failed to start tx_flow_control_timer");
-	else
+	if (!qdf_timer_mod(fc_timer, WLAN_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME))
 		adapter->deflink->hdd_stats.tx_rx_stats.txflow_timer_cnt++;
 
 update_stats:
@@ -369,11 +362,9 @@ void hdd_tx_resume_cb(void *adapter_context, bool tx_resume)
 
 	/* Resume TX  */
 	if (true == tx_resume) {
-		if (QDF_TIMER_STATE_STOPPED !=
-		    qdf_mc_timer_get_current_state(&adapter->
-						   tx_flow_control_timer)) {
-			qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
-		}
+		if (qdf_timer_is_initialized(&adapter->tx_flow_control_timer) &&
+		    qdf_timer_is_pending(&adapter->tx_flow_control_timer))
+			qdf_timer_stop(&adapter->tx_flow_control_timer);
 		hdd_debug("vdev %d Enabling queues", adapter->deflink->vdev_id);
 		wlan_hdd_netif_queue_control(adapter,
 					     WLAN_WAKE_ALL_NETIF_QUEUE,
@@ -399,15 +390,13 @@ bool hdd_tx_flow_control_is_pause(void *adapter_context)
 }
 
 void hdd_register_tx_flow_control(struct hdd_adapter *adapter,
-		qdf_mc_timer_callback_t timer_callback,
+		qdf_timer_func_t timer_callback,
 		ol_txrx_tx_flow_control_fp flow_control_fp,
 		ol_txrx_tx_flow_control_is_pause_fp flow_control_is_pause_fp)
 {
 	if (adapter->tx_flow_timer_initialized == false) {
-		qdf_mc_timer_init(&adapter->tx_flow_control_timer,
-			  QDF_TIMER_TYPE_SW,
-			  timer_callback,
-			  adapter);
+		qdf_timer_init(NULL, &adapter->tx_flow_control_timer,
+			       timer_callback, adapter, QDF_TIMER_TYPE_SW);
 		adapter->tx_flow_timer_initialized = true;
 	}
 	cdp_fc_register(cds_get_context(QDF_MODULE_ID_SOC),
@@ -426,8 +415,8 @@ void hdd_deregister_tx_flow_control(struct hdd_adapter *adapter)
 	cdp_fc_deregister(cds_get_context(QDF_MODULE_ID_SOC),
 			adapter->deflink->vdev_id);
 	if (adapter->tx_flow_timer_initialized == true) {
-		qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
-		qdf_mc_timer_destroy(&adapter->tx_flow_control_timer);
+		qdf_timer_stop(&adapter->tx_flow_control_timer);
+		qdf_timer_free(&adapter->tx_flow_control_timer);
 		adapter->tx_flow_timer_initialized = false;
 	}
 }
@@ -439,7 +428,7 @@ void hdd_get_tx_resource(uint8_t vdev_id,
 	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
 	uint16_t timer_value = WLAN_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME;
 	struct wlan_hdd_link_info *link_info;
-	qdf_mc_timer_t *fc_timer;
+	qdf_timer_t *fc_timer;
 
 	link_info = hdd_get_link_info_by_vdev(hdd_ctx, vdev_id);
 	if (!link_info)
@@ -463,11 +452,9 @@ void hdd_get_tx_resource(uint8_t vdev_id,
 				     WLAN_DATA_FLOW_CONTROL);
 
 	fc_timer = &adapter->tx_flow_control_timer;
-	if ((adapter->tx_flow_timer_initialized == true) &&
-	    (QDF_TIMER_STATE_STOPPED ==
-	     qdf_mc_timer_get_current_state(fc_timer))) {
-		qdf_mc_timer_start(fc_timer, timer_value);
-		link_info->hdd_stats.tx_rx_stats.txflow_timer_cnt++;
+	if (adapter->tx_flow_timer_initialized == true) {
+		if (!qdf_timer_mod(fc_timer, timer_value))
+			link_info->hdd_stats.tx_rx_stats.txflow_timer_cnt++;
 		link_info->hdd_stats.tx_rx_stats.txflow_pause_cnt++;
 		link_info->hdd_stats.tx_rx_stats.is_txflow_paused = true;
 	}
