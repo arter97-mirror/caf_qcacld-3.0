@@ -1913,19 +1913,20 @@ got_chan:
 	}
 
 	/*
-	 * For 2.4GHz 40MHz upgrade operation, cf0 value is required. However,
-	 * the Wideband IE is not mandatory and may not be received, preventing
-	 * host from determining CF0. Consequently, STA must revert to 2.4GHz
-	 * 20MHz, which is redundant, hence reject CSA. Upon receiving beacons
-	 * corresponding to the new CSA, STA can transition to 2.4GHz 40MHz,
-	 * as cf0 info will then be available in the beacon for 40MHz channel.
+	 * For 2.4GHz 40MHz CSA without a Wide Bandwidth IE, the center
+	 * frequency (CF0) cannot be determined. Downgrade new_ch_width to
+	 * 20MHz so that lim_handle_sta_csa_param uses it as the authoritative
+	 * bandwidth when no WB IE or CSWRAP extended IE is present, ensuring
+	 * the vdev restart is issued at 20MHz instead of 40MHz. The STA can
+	 * subsequently upgrade to 40MHz upon receiving beacons on the new
+	 * channel, where CF0 will be available.
 	 */
 	if (WLAN_REG_IS_24GHZ_CH_FREQ(csa_offload_event->csa_chan_freq) &&
-	    (csa_offload_event->new_ch_width == CH_WIDTH_40MHZ)) {
-		wma_err("Defer BW upgrade to %d",
+	    (csa_offload_event->new_ch_width == CH_WIDTH_40MHZ) &&
+	    !csa_offload_event->new_ch_freq_seg1) {
+		csa_offload_event->new_ch_width = CH_WIDTH_20MHZ;
+		wma_err("Downgrade bw for 2.4GHz 40MHz CSA (no WB IE) to %d",
 			csa_offload_event->new_ch_width);
-		qdf_mem_free(csa_offload_event);
-		goto send_event;
 	}
 
 	wma_send_msg(wma, WMA_CSA_OFFLOAD_EVENT, (void *)csa_offload_event, 0);
