@@ -4774,6 +4774,20 @@ bool lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
 					   const uint8_t *sp_ie);
 
 /**
+ * lim_sec_profile_num_valid_for_smd() - Check if session Security Profile number
+ * is in the valid range [LIM_SMD_SP_NUM_MIN, LIM_SMD_SP_NUM_MAX]
+ * @session: PE session
+ *
+ * Return: true if sec_profile_num is valid, false otherwise
+ */
+static inline bool lim_sec_profile_num_valid_for_smd(struct pe_session *session)
+{
+	return session &&
+	       session->sec_profile_num >= LIM_SMD_SP_NUM_MIN &&
+	       session->sec_profile_num <= LIM_SMD_SP_NUM_MAX;
+}
+
+/**
  * lim_security_profile_has_smd_cap() - Check AP Security Profile SMD cap
  * @session: PE session
  *
@@ -4820,6 +4834,12 @@ lim_override_ap_rsnxe_from_security_profile(
 static inline bool
 lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
 				      const uint8_t *sp_ie)
+{
+	return false;
+}
+
+static inline bool
+lim_sec_profile_num_valid_for_smd(struct pe_session *session)
 {
 	return false;
 }

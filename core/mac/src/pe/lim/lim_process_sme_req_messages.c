@@ -4310,6 +4310,8 @@ static inline void lim_update_pmksa_to_profile(struct wlan_objmgr_vdev *vdev,
 
 #ifdef WLAN_FEATURE_11BN_SMD
 #define LIM_RSNXE_SMD_CAP BIT_ULL(37)
+#define LIM_RSNXE_SMD_CAP_OCTET_OFFSET 6
+#define LIM_RSNXE_SMD_CAP_BIT BIT(5)
 
 static uint64_t lim_get_known_rsnxe_caps(void)
 {
@@ -4318,6 +4320,7 @@ static uint64_t lim_get_known_rsnxe_caps(void)
 	       WLAN_CRYPTO_RSNX_CAP_SECURE_LTF |
 	       WLAN_CRYPTO_RSNX_CAP_SECURE_RTT |
 	       WLAN_CRYPTO_RSNX_CAP_URNM_MFPR |
+	       WLAN_CRYPTO_RSNX_CAP_KEK_IN_PASN |
 	       WLAN_CRYPTO_RSNX_CAP_ASSOC_FRM_ENCRYPTION |
 	       WLAN_CRYPTO_RSNX_CAP_DOT1X_OVER_AUTH_FRM |
 	       WLAN_CRYPTO_RSNX_CAP_PMKSA_PRIVACY |
@@ -4332,6 +4335,7 @@ static uint64_t lim_get_known_rsnxe_caps(void)
 	       WLAN_CRYPTO_RSNX_CAP_SECURE_LTF |
 	       WLAN_CRYPTO_RSNX_CAP_SECURE_RTT |
 	       WLAN_CRYPTO_RSNX_CAP_URNM_MFPR |
+	       WLAN_CRYPTO_RSNX_CAP_KEK_IN_PASN |
 	       WLAN_CRYPTO_RSNX_CAP_ASSOC_FRM_ENCRYPTION |
 	       WLAN_CRYPTO_RSNX_CAP_DOT1X_OVER_AUTH_FRM |
 	       WLAN_CRYPTO_RSNX_CAP_PMKSA_PRIVACY |
@@ -4435,6 +4439,27 @@ static inline void lim_mirror_11bi_rsnxe_caps(uint8_t *new_rsnxe,
 #endif /* WLAN_FEATURE_11BI_SECURITY */
 
 /*
+ * lim_set_smd_cap_in_rsnxe() - Set SMD cap bit in the rebuilt STA RSNXE
+ *
+ * @new_rsnxe: rebuilt STA RSNXE buffer (full IE, at least 5 cap bytes)
+ *
+ * Sets the SMD capability bit in the fifth cap octet of @new_rsnxe.
+ * Caller must have already invoked lim_mirror_11bi_rsnxe_caps().
+ */
+#ifdef WLAN_FEATURE_11BN_SMD
+static void lim_set_smd_cap_in_rsnxe(uint8_t *new_rsnxe)
+{
+	new_rsnxe[LIM_RSNXE_SMD_CAP_OCTET_OFFSET] |= LIM_RSNXE_SMD_CAP_BIT;
+	pe_debug("RSNXE rebuild len=5: set SMD bit, byte[%d]=0x%02x",
+		 LIM_RSNXE_SMD_CAP_OCTET_OFFSET,
+		 new_rsnxe[LIM_RSNXE_SMD_CAP_OCTET_OFFSET]);
+}
+#else
+static inline void lim_set_smd_cap_in_rsnxe(uint8_t *new_rsnxe)
+{}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
+/*
  * lim_rebuild_rsnxe_cap() - Rebuild the RSNXE CAP for STA
  *
  * @rsnx_ie: RSNX IE from userspace (full IE with EID+len header)
@@ -4477,9 +4502,11 @@ static inline uint8_t *lim_rebuild_rsnxe_cap(uint8_t *rsnx_ie, uint8_t length,
 	new_rsnxe[SIR_MAC_IE_LEN_OFFSET] = length;
 	qdf_mem_copy(&new_rsnxe[SIR_MAC_IE_TYPE_LEN_SIZE], rsnxe_cap, length);
 
-	if (length == 4)
+	if (length == 4 || length == 5)
 		lim_mirror_11bi_rsnxe_caps(new_rsnxe, ap_rsnxe, ap_rsnxe_len,
 					   auth);
+	if (length == 5)
+		lim_set_smd_cap_in_rsnxe(new_rsnxe);
 
 	/* Now update the new field length in octet 0 for the new length*/
 	new_rsnxe[SIR_MAC_IE_TYPE_LEN_SIZE] =
@@ -4527,6 +4554,45 @@ lim_append_rsnxe_to_assoc_ie(struct cm_vdev_join_req *req,
 	req->assoc_ie.len = assoc_ie_len;
 	return QDF_STATUS_SUCCESS;
 }
+
+/*
+ * lim_get_smd_rsnxe_rebuild_len() - Choose rebuild length for 5-byte AP RSNXE
+ *
+ * @session: PE session
+ * @ap_rsnxe: AP's full RSNXE IE (with EID+len header), or NULL
+ * @ap_rsnxe_len: length of AP RSNXE IE including type+len header
+ * @auth_mode: bitmask of negotiated auth modes
+ *
+ * Returns 5 when the STA should include the SMD cap bit (11bi connection,
+ * AP advertises the SMD bit, and the vdev has SMD enabled). Returns 0 if
+ * SMD conditions are not met, signalling the caller to fall back to the
+ * standard 11bi/non-11bi lengths.
+ */
+#ifdef WLAN_FEATURE_11BN_SMD
+static uint8_t lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
+					     const uint8_t *ap_rsnxe,
+					     uint8_t ap_rsnxe_len,
+					     int32_t auth_mode)
+{
+	if (lim_is_11bi_auth_mode(auth_mode) &&
+	    ap_rsnxe && ap_rsnxe_len == 5 &&
+	    (ap_rsnxe[LIM_RSNXE_SMD_CAP_OCTET_OFFSET] & LIM_RSNXE_SMD_CAP_BIT) &&
+	    wlan_vdev_is_smd_enabled(session->vdev)) {
+		pe_debug("AP RSNXE len 5: rebuilding STA RSNXE with len=5 (SMD)");
+		return 5;
+	}
+
+	return 0;
+}
+#else
+static inline uint8_t lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
+						    const uint8_t *ap_rsnxe,
+						    uint8_t ap_rsnxe_len,
+						    int32_t auth_mode)
+{
+	return 0;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 static inline QDF_STATUS
 lim_strip_rsnx_ie(struct mac_context *mac_ctx,
@@ -4600,7 +4666,7 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 	 * b) AP has zero length RSNXE.
 	 */
 
-	if ((ap_rsnxe_len > 1 && ap_rsnxe_len != 4) ||
+	if ((ap_rsnxe_len > 1 && ap_rsnxe_len != 4 && ap_rsnxe_len != 5) ||
 	    (ap_rsnxe && ap_rsnxe_len == 0)) {
 		return QDF_STATUS_SUCCESS;
 	}
@@ -4655,17 +4721,28 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 		len = 1;
 		goto rebuild_rsnxe;
 	case 4:
-		/*
-		 * 4-byte AP RSNXE: for 11bi connections rebuild with len=4 and
-		 * let lim_rebuild_rsnxe_cap() validate mandatory caps.
-		 * For non-11bi connections fall back to the userspace-provided
-		 * length so the STA RSNXE is not silently truncated or
-		 * extended.
-		 */
 		if (lim_is_11bi_auth_mode(auth_mode))
 			len = 4;
 		else
-			len = rsnxe[SIR_MAC_IE_LEN_OFFSET];
+			len = 2;
+		pe_debug("AP RSNXE len 4: 11bi=%d rebuild len=%d",
+			 lim_is_11bi_auth_mode(auth_mode), len);
+		goto rebuild_rsnxe;
+	case 5:
+		/*
+		 * 5-byte AP RSNXE with SMD cap: for 11bi+SMD connections,
+		 * rebuild with len=5 so the SMD bit is preserved. For 11bi
+		 * connections without SMD conditions, fall back to len=4.
+		 * For non-11bi connections, use len=2.
+		 */
+		len = lim_get_smd_rsnxe_rebuild_len(session, ap_rsnxe,
+						    ap_rsnxe_len, auth_mode);
+		if (!len) {
+			if (lim_is_11bi_auth_mode(auth_mode))
+				len = 4;
+			else
+				len = 2;
+		}
 		goto rebuild_rsnxe;
 	default:
 		break;
