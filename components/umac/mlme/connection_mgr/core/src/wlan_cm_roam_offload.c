@@ -3395,9 +3395,10 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 	uint8_t vdev_id = wlan_vdev_get_id(vdev);
 	uint8_t power_cap_ie_data[DOT11F_IE_POWERCAPS_MAX_LEN] = {
 		MIN_TX_PWR_CAP, MAX_TX_PWR_CAP};
-	uint8_t max_tx_pwr_cap = 0;
+	struct vdev_mlme_obj *vdev_mlme;
 	struct wlan_objmgr_pdev *pdev;
 	uint8_t supp_chan_ie[DOT11F_IE_SUPPCHANNELS_MAX_LEN], supp_chan_ie_len;
+	bool is_fw_pwr_valid = true;
 	static const uint8_t qcn_ie[] = {0x8C, 0xFD, 0xF0, 0x1,
 					 QCN_IE_VERSION_SUBATTR_ID,
 					 QCN_IE_VERSION_SUBATTR_DATA_LEN,
@@ -3407,6 +3408,12 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 	pdev = wlan_vdev_get_pdev(vdev);
 	if (!pdev)
 		return;
+
+	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(vdev);
+	if (!vdev_mlme) {
+		mlme_err("vdev object is NULL");
+		return;
+	}
 
 	/* Strip RSNO selector IE before sending to firmware */
 	wlan_strip_ie(rso_cfg->assoc_ie.ptr, (uint16_t *)&rso_cfg->assoc_ie.len,
@@ -3425,15 +3432,28 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 		rso_mode_cfg->assoc_ie_length = 0;
 	}
 
-	max_tx_pwr_cap = wlan_get_cfg_max_tx_power(psoc, pdev,
-					wlan_get_operation_chan_freq(vdev));
+	if (!vdev_mlme->mgmt.generic.tx_pwrlimit ||
+	    !vdev_mlme->mgmt.generic.minpower) {
+		/* Do not update power cap IE to the firmware, if the
+		 * firmware did not update the min/max power limit to host
+		 */
+		is_fw_pwr_valid = false;
+	} else {
+		/*
+		 * Prefer the Tx power limit values based on the target
+		 * capability. This ensures that the Power Capability IE
+		 * sent to firmware for roam-offload remains synchronized
+		 * with the host-reported power limit.
+		 */
+		power_cap_ie_data[1] = vdev_mlme->mgmt.generic.tx_pwrlimit;
+		power_cap_ie_data[0] = populate_decimal_min_power(
+					vdev_mlme->mgmt.generic.minpower);
 
-	if (max_tx_pwr_cap && max_tx_pwr_cap < MAX_TX_PWR_CAP)
-		power_cap_ie_data[1] = max_tx_pwr_cap;
-	else
-		power_cap_ie_data[1] = MAX_TX_PWR_CAP;
+		mlme_debug("POWER_CAP Min: %d Max: %d", power_cap_ie_data[0],
+			   power_cap_ie_data[1]);
+	}
 
-	if (mlme_obj->cfg.gen.enabled_11h) {
+	if (mlme_obj->cfg.gen.enabled_11h && is_fw_pwr_valid) {
 		/* Append power cap IE */
 		wlan_cm_append_assoc_ies(rso_mode_cfg, WLAN_ELEMID_PWRCAP,
 					 DOT11F_IE_POWERCAPS_MAX_LEN,
@@ -3459,7 +3479,7 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 						 rrm_cap_ie_data);
 
 		/* Append Power cap IE if not appended already */
-		if (!power_caps_populated)
+		if (!power_caps_populated && is_fw_pwr_valid)
 			wlan_cm_append_assoc_ies(rso_mode_cfg,
 						 WLAN_ELEMID_PWRCAP,
 						 DOT11F_IE_POWERCAPS_MAX_LEN,

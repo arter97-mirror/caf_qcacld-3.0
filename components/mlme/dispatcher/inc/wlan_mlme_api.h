@@ -169,6 +169,18 @@ uint8_t wlan_mlme_get_tx_power(struct wlan_objmgr_psoc *psoc,
 			       enum band_info band);
 
 /**
+ * populate_decimal_min_power() - Convert unsigned decimal
+ * power value to a signed power value
+ * @power: input unsigned decimal power value
+ *
+ * This function checks the sign bit and converts the power value
+ * to signed format.
+ *
+ * Return: Signed decimal power value
+ */
+int8_t populate_decimal_min_power(uint8_t power);
+
+/**
  * wlan_mlme_get_power_usage() - Get the power usage info
  * @psoc: pointer to psoc object
  *

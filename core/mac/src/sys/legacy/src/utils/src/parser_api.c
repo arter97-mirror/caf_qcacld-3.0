@@ -81,7 +81,6 @@
 #define WMM_OUI_TYPE_SIZE  5
 
 #define RSN_OUI_SIZE 4
-#define SIGN_BIT 7
 /* ////////////////////////////////////////////////////////////////////// */
 #ifdef WLAN_FEATURE_FILS_SK_SAP
 static void fils_convert_assoc_req_frame2_struct(tDot11fAssocRequest *ar,
@@ -2555,19 +2554,6 @@ populate_dot11f_measurement_report2(struct mac_context *mac,
 	return QDF_STATUS_SUCCESS;
 } /* End PopulatedDot11fMeasurementReport2. */
 #endif
-
-static
-int8_t populate_decimal_min_power(uint8_t power)
-{
-	int is_power_negative;
-
-	is_power_negative = (power & (1 << SIGN_BIT)) != 0;
-
-	if (is_power_negative)
-		return power | ~((1 << SIGN_BIT) - 1);
-	else
-		return power;
-}
 
 void
 populate_dot11f_power_caps(struct mac_context *mac,
