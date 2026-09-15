@@ -8287,12 +8287,6 @@ static int __wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
 	wlan_hdd_cleanup_actionframe(link_info);
 	wlan_hdd_cleanup_remain_on_channel_ctx(link_info);
 
-	/* Restore cfg TWT responder */
-	if (!policy_mgr_is_hw_dbs_capable(hdd_ctx->psoc) &&
-	    adapter->device_mode == QDF_SAP_MODE &&
-	    !policy_mgr_is_vdev_ll_lt_sap(hdd_ctx->psoc, link_info->vdev_id))
-		ucfg_twt_cfg_reset_responder(hdd_ctx->psoc);
-
 	mutex_lock(&hdd_ctx->sap_lock);
 	if (test_bit(SOFTAP_BSS_STARTED, &link_info->link_flags)) {
 		struct hdd_hostapd_state *hostapd_state =
@@ -8771,10 +8765,6 @@ void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 	 * twt_responder by sending WMI CMDin vdev level
 	 */
 	mode = wlan_get_opmode_from_vdev_id(hdd_ctx->pdev, vdev_id);
-	if (!policy_mgr_is_hw_dbs_capable(hdd_ctx->psoc) &&
-	    mode == QDF_SAP_MODE &&
-	    !policy_mgr_is_vdev_ll_lt_sap(hdd_ctx->psoc, vdev_id))
-		ucfg_twt_cfg_set_responder(hdd_ctx->psoc, false);
 
 	ucfg_twt_cfg_get_responder(hdd_ctx->psoc, &twt_res_cfg);
 	if (!twt_res_cfg && !twt_responder) {
