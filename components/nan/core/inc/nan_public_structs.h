@@ -79,10 +79,13 @@ enum phy_ch_width;
  * enum nan_flag_bit - NAN flag bit enumeration
  * @NAN_FLAGS_CONFIGURABLE_SYNC_BIT: Configurable SYNC bit
  * @NAN_FLAGS_USERSPACE_DE_BIT: USERSPACE DE bit
+ * @NAN_FLAGS_OFFLOAD_NDP_BIT: NDP offload bit - driver handles NAN Data Path
+ *     handshake frames and data path key installation autonomously
  */
 enum nan_flag_bit {
 	NAN_FLAGS_CONFIGURABLE_SYNC_BIT = 0,
 	NAN_FLAGS_USERSPACE_DE_BIT = 1,
+	NAN_FLAGS_OFFLOAD_NDP_BIT = 2,
 };
 
 /**

@@ -746,5 +746,20 @@ void nan_handle_ndi_peer_departed(struct wlan_objmgr_vdev *vdev,
  */
 bool nan_is_fw_support_ap_assisted_dfs(struct wlan_objmgr_psoc *psoc);
 #endif /* FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * nan_is_fw_support_offload_mode() - check NAN offload mode is enabled
+ * and supported by FW
+ * @psoc: pointer to PSOC object
+ *
+ * Intersects the gnan_offload INI enable status with the FW capability
+ * reported via tgt_nan_is_fw_support_offload_mode().
+ *
+ * Return: true if NAN offload mode is enabled and supported by FW,
+ * otherwise false
+ */
+bool nan_is_fw_support_offload_mode(struct wlan_objmgr_psoc *psoc);
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 #endif /* _WLAN_NAN_MAIN_I_H_ */
 #endif /* WLAN_FEATURE_NAN */
