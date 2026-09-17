@@ -64,6 +64,7 @@
 #include "wlan_tdls_api.h"
 #include "wlan_mlo_link_recfg.h"
 #include "wlan_nan_api_i.h"
+#include "wlan_nan_api.h"
 
 #define SA_QUERY_REQ_MIN_LEN \
 (DOT11F_FF_CATEGORY_LEN + DOT11F_FF_ACTION_LEN + DOT11F_FF_TRANSACTIONID_LEN)
@@ -2590,6 +2591,48 @@ void lim_process_action_frame(struct mac_context *mac_ctx,
 		wlan_objmgr_peer_release_ref(peer, WLAN_LEGACY_MAC_ID);
 }
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * lim_process_nan_oui_action_frame() - Route a NAN OUI vendor-specific
+ *  public action frame to the NAN Follow-up indication path
+ * @mac: Global MAC context
+ * @vendor_specific: Vendor-specific public action frame header
+ * @mac_hdr: Pointer to the received management frame header
+ * @frame_len: Length of the received frame body
+ *
+ * Only parses the frame as a NAN Follow-up OAF when firmware supports
+ * NAN offload mode; otherwise the frame is left for the normal userspace
+ * forwarding path.
+ *
+ * Return: true if the frame was handled in-driver and the caller should
+ * stop processing it further, false otherwise
+ */
+static bool lim_process_nan_oui_action_frame(
+		struct mac_context *mac,
+		tpSirMacVendorSpecificPublicActionFrameHdr vendor_specific,
+		tpSirMacMgmtHdr mac_hdr, uint32_t frame_len)
+{
+	if (!nan_is_fw_support_offload_mode(mac->psoc))
+		return false;
+
+	if (!is_nan_oui(vendor_specific->Oui))
+		return false;
+
+	pe_debug("NAN OUI public action frame, routing to NAN follow-up handler");
+	nan_process_followup_ind(mac->psoc, (uint8_t *)mac_hdr,
+				 frame_len + sizeof(tSirMacMgmtHdr));
+	return true;
+}
+#else
+static inline bool lim_process_nan_oui_action_frame(
+		struct mac_context *mac,
+		tpSirMacVendorSpecificPublicActionFrameHdr vendor_specific,
+		tpSirMacMgmtHdr mac_hdr, uint32_t frame_len)
+{
+	return false;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
 /**
  * lim_process_action_frame_no_session
  *
@@ -2657,6 +2700,10 @@ void lim_process_action_frame_no_session(struct mac_context *mac, uint8_t *pBd)
 				pe_debug("Drop P2P public action frame as already handled in p2p module");
 				return;
 			}
+
+			if (lim_process_nan_oui_action_frame(mac, vendor_specific,
+							     mac_hdr, frame_len))
+				return;
 		}
 
 		vdev_id = wlan_nan_get_vdev_id_from_bssid(mac->pdev,
