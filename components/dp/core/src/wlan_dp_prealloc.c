@@ -1410,6 +1410,20 @@ wlan_cfg_is_stc_prealloc_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 }
 #endif
 
+#ifdef WLAN_SUPPORT_RX_FISA
+static inline bool
+wlan_cfg_is_fisa_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
+{
+	return !!cfg_get(ctrl_psoc, CFG_DP_RX_FISA_ENABLE);
+}
+#else
+static inline bool
+wlan_cfg_is_fisa_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
+{
+	return false;
+}
+#endif
+
 static bool
 dp_is_prealloc_ctx_mem_required(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
 				enum dp_ctxt_type ctxt_type)
@@ -1421,6 +1435,8 @@ dp_is_prealloc_ctx_mem_required(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
 	case DP_STC_TX_FLOW_TABLE_TYPE:
 	case DP_STC_CLASSIFIED_FLOW_TABLE_TYPE:
 		return wlan_cfg_is_stc_prealloc_enabled(ctrl_psoc);
+	case DP_FISA_RX_FT_TYPE:
+		return wlan_cfg_is_fisa_enabled(ctrl_psoc);
 	default:
 		break;
 	}
@@ -1464,6 +1480,43 @@ static bool dp_prealloc_desc_type_is_skipped(
 	return false;
 }
 #endif /* WLAN_FEATURE_DP_MEM_OPT && DP_FEATURE_TX_PAGE_POOL */
+
+#ifdef FEATURE_DIRECT_LINK
+static inline bool
+wlan_cfg_is_direct_link_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
+{
+	return !!cfg_get(ctrl_psoc, CFG_DP_DIRECT_LINK_ENABLE);
+}
+
+static inline bool
+dp_is_mp_prealloc_for_dirlink_skipped(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
+				      enum qdf_dp_desc_type mp_type)
+{
+	switch (mp_type) {
+	case QDF_DP_TX_DIRECT_LINK_CE_BUF_TYPE:
+	case QDF_DP_TX_DIRECT_LINK_BUF_TYPE:
+	case QDF_DP_RX_DIRECT_LINK_CE_BUF_TYPE:
+		return !wlan_cfg_is_direct_link_enabled(ctrl_psoc);
+	default:
+		return false;
+	}
+}
+#else
+static inline bool
+dp_is_mp_prealloc_for_dirlink_skipped(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
+				      enum qdf_dp_desc_type mp_type)
+{
+	return false;
+}
+#endif
+
+static inline bool
+dp_is_prealloc_mp_mem_skipped(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
+			      enum qdf_dp_desc_type mp_type)
+{
+	return dp_is_mp_prealloc_for_dirlink_skipped(ctrl_psoc, mp_type) ||
+	       dp_prealloc_desc_type_is_skipped(ctrl_psoc, mp_type);
+}
 
 QDF_STATUS dp_prealloc_init(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 {
@@ -1537,8 +1590,8 @@ QDF_STATUS dp_prealloc_init(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 	for (i = 0; i < QDF_ARRAY_SIZE(g_dp_multi_page_allocs); i++) {
 		mp = &g_dp_multi_page_allocs[i];
 
-		if (dp_prealloc_desc_type_is_skipped(ctrl_psoc,
-						     mp->desc_type)) {
+		if (dp_is_prealloc_mp_mem_skipped(ctrl_psoc,
+						  mp->desc_type)) {
 			dp_info("i %d: skip prealloc, desc_type %d",
 				i, mp->desc_type);
 			continue;
