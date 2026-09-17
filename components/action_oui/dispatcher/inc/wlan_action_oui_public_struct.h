@@ -198,6 +198,7 @@ enum action_oui_arbitrator_type {
  * @ACTION_OUI_EARLY_RX: Enable early RX based on specified AP
  * @ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE: Disable FW's OUI BPCC-triggered
  * WOW wakeup for specified AP that changes BPCC very frequently
+ * @ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP: Leaky AP OUIs configuration
  * @ACTION_OUI_MAXIMUM_ID: maximum number of action oui types
  */
 enum action_oui_id {
@@ -220,6 +221,7 @@ enum action_oui_id {
 	ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ = 17,
 	ACTION_OUI_DISABLE_DYNAMIC_SMPS = 18,
 	ACTION_OUI_FORCE_TX_NULL_FRAME_ON_P2P = 19,
+	ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP = 21,
 	ACTION_OUI_MAXIMUM_STATIC_ID,
 
 	/* 0-127 is reserved for action ids for which the data is static.

@@ -1315,6 +1315,27 @@
 	"", \
 	"disable OUI BPCC-triggered WOW wakeup for specified AP")
 
+/*
+ * <ini>
+ * CFG_ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP - Leaky APs OUI configuration.
+ *
+ * Refer to gEnableActionOUI for more detail about the format.
+ *
+ * Related: gEnableActionOUI
+ *
+ * Supported Feature: Action OUIs
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP CFG_INI_STRING( \
+	"gActionOUILeakyAPs", \
+	0, \
+	ACTION_OUI_MAX_STR_LEN, \
+	"0", \
+	"Leaky APs OUI configuration")
+
 #define CFG_ACTION_OUI \
 	CFG(CFG_ACTION_OUI_CCKM_1X1) \
 	CFG(CFG_ACTION_OUI_CONNECT_1X1) \
@@ -1348,6 +1369,7 @@
 	CFG(CFG_ACTION_OUI_FORCE_TX_NULL_FRAME_ON_P2P) \
 	CFG(CFG_ACTION_OUI_EARLY_RX) \
 	CFG(CFG_ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE) \
+	CFG(CFG_ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP) \
 	CFG(CFG_ENABLE_ACTION_OUI)
 
 /* Action OUI V2 ini use different name format XXX_V2, support operator
