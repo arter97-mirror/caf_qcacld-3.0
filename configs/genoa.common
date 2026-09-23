@@ -185,9 +185,6 @@ CONFIG_BUILD_TAG := y
 endif
 endif
 
-# Use static allocation for DFS
-CONFIG_WLAN_DFS_STATIC_MEM_ALLOC := y
-
 # WoW filer configs
 CONFIG_CFG_PMO_WOW_FILTERS_MAX := 16
 

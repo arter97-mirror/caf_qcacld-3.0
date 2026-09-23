@@ -1650,10 +1650,6 @@ config WLAN_DFS_MASTER_ENABLE
 	bool "Enable WLAN_DFS_MASTER_ENABLE"
 	default n
 
-config WLAN_DFS_STATIC_MEM_ALLOC
-	bool "Enable WLAN_DFS_STATIC_MEM_ALLOC"
-	default n
-
 config WLAN_DIAG_VERSION
 	bool "Enable WLAN_DIAG_VERSION"
 	default n
