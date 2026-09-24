@@ -992,6 +992,12 @@ static int __hdd_soc_recovery_reinit(struct device *dev,
 		goto unlock;
 
 	errno = hdd_wlan_re_init();
+	/*
+	 * The flag only gates SAP restart for the reinit triggered by a
+	 * userspace SSR, so clear it here once reinit is done, irrespective
+	 * of whether it succeeded or failed.
+	 */
+	hdd_ctx->skip_sap_restart_on_ssr = false;
 	if (errno) {
 		re_init_fail_cnt++;
 		goto assert_fail_count;
@@ -1150,6 +1156,10 @@ static void hdd_send_hang_data(uint8_t *data, size_t data_len)
 		return;
 
 	cds_get_recovery_reason(&reason);
+	if (reason == QDF_USERSPACE_TRIGGERED_SSR) {
+		hdd_ctx->skip_sap_restart_on_ssr = true;
+		hdd_info("Userspace SSR detected; skip SAP restart");
+	}
 	cds_reset_recovery_reason();
 	wlan_hdd_send_hang_reason_event(hdd_ctx, reason, data, data_len);
 }
