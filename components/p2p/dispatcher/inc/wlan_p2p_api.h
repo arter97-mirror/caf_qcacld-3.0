@@ -303,6 +303,37 @@ wlan_p2p_del_random_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
 			uint64_t rnd_cookie);
 
 /**
+ * wlan_p2p_del_rand_mac_by_addr() - del random mac filter of given addr
+ * @soc: soc object
+ * @vdev_id: vdev id
+ * @mac: random mac addr to be removed
+ *
+ * Remove the random mac addr filter of @mac from the vdev in the target,
+ * regardless of outstanding unprotected cookies. Entries held by a protected
+ * cookie (see wlan_p2p_add_protected_random_mac()) are left untouched, so
+ * other random mac addrs on the vdev are not affected.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_p2p_del_rand_mac_by_addr(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
+			      const uint8_t *mac);
+
+/**
+ * wlan_p2p_del_usd_rand_mac() - del USD random mac filters on a vdev
+ * @soc: soc object
+ * @vdev_id: vdev id
+ *
+ * Remove the random mac addr references added for all USD publish/subscribe
+ * instances on the vdev and clear the target filter of every addr that is
+ * no longer referenced.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_p2p_del_usd_rand_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id);
+
+/**
  * wlan_p2p_request_random_mac() - request random mac mgmt tx
  * @soc: soc
  * @vdev_id: vdev id

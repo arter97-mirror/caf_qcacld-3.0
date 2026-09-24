@@ -245,6 +245,19 @@ wlan_p2p_del_random_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
 }
 
 QDF_STATUS
+wlan_p2p_del_rand_mac_by_addr(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
+			      const uint8_t *mac)
+{
+	return p2p_del_rand_mac_by_addr(soc, vdev_id, mac);
+}
+
+QDF_STATUS
+wlan_p2p_del_usd_rand_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id)
+{
+	return p2p_del_usd_rand_mac(soc, vdev_id);
+}
+
+QDF_STATUS
 wlan_p2p_request_random_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
 			    uint8_t *mac, uint32_t freq, uint64_t rnd_cookie,
 			    uint32_t duration)
