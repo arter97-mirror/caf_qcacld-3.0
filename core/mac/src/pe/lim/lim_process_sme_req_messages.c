@@ -3606,12 +3606,16 @@ lim_fill_pe_session(struct mac_context *mac_ctx, struct pe_session *session,
 		goto send;
 	}
 
-	lim_extract_ap_capability(mac_ctx,
+	status = lim_extract_ap_capability(mac_ctx,
 		(uint8_t *)bss_desc->ieFields,
 		lim_get_ielen_from_bss_description(bss_desc),
 		&session->limCurrentBssQosCaps,
 		&session->gLimCurrentBssUapsd,
 		&local_power_constraint, session, &is_pwr_constraint);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("extract ap caps failed %d", status);
+		goto send;
+	}
 
 	lim_disable_bformee_for_iot_ap(mac_ctx, session, bss_desc);
 
@@ -5527,12 +5531,17 @@ static void lim_handle_reassoc_req(struct cm_vdev_join_req *req)
 		mac_ctx->pdev, session_entry->curr_op_freq);
 	local_pwr_constraint = reg_max;
 
-	lim_extract_ap_capability(mac_ctx, (uint8_t *)bss_desc->ieFields,
+	status = lim_extract_ap_capability(mac_ctx, (uint8_t *)bss_desc->ieFields,
 				  lim_get_ielen_from_bss_description(bss_desc),
 				  &session_entry->limReassocBssQosCaps,
 				  &session_entry->gLimCurrentBssUapsd,
 				  &local_pwr_constraint, session_entry,
 				  &is_pwr_constraint);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("extract ap caps failed %d", status);
+		ret_code = eSIR_SME_REFUSED;
+		goto end;
+	}
 	if (is_pwr_constraint)
 		local_pwr_constraint = reg_max - local_pwr_constraint;
 
