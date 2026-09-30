@@ -269,6 +269,26 @@ static bool lim_validate_he160_mcs_map(struct pe_session *session,
 		(tx_he_mcs_map != HE_MCS_ALL_DISABLED));
 }
 
+static void
+lim_update_session_capabilities_for_dot11mode(
+			 struct pe_session *session,
+			 uint8_t dot11mode)
+{
+	if (!IS_DOT11_MODE_HE(dot11mode))
+		lim_reset_session_he_capable(session);
+
+	if (!IS_DOT11_MODE_EHT(dot11mode))
+		lim_update_session_eht_capable(session, false);
+
+	if (!IS_DOT11_MODE_UHR(dot11mode))
+		lim_update_session_uhr_capable(session, false);
+
+	if (!IS_DOT11_MODE_VHT(dot11mode))
+		session->vhtCapability = 0;
+
+	session->dot11mode = dot11mode;
+}
+
 /**
  * lim_check_is_he_mcs_valid() - Validate HE MCS map compatibility
  * @session: Pointer to PE session
@@ -306,12 +326,12 @@ static void lim_check_is_he_mcs_valid(struct pe_session *session,
 		return;
 
 downgrade_11ac:
-	session->he_capable = false;
-	lim_update_session_eht_capable(session, false);
 	if (session->vhtCapability)
-		session->dot11mode = MLME_DOT11_MODE_11AC;
+		lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11AC);
 	else
-		session->dot11mode = MLME_DOT11_MODE_11N;
+		lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11N);
 	pe_err("vdev %d: Invalid LT80 MCS map 0x%x with NSS %d, fallback to dot11mode %d",
 	       session->vdev_id, mcs_map, session->cap_tx_nss,
 	       session->dot11mode);
@@ -486,7 +506,8 @@ void lim_extract_eht_op(struct mac_context *mac,
 	uint32_t self_cb_mode;
 	enum phy_ch_width fw_max_ch_width;
 
-	if (!session->eht_capable || !bcn_ies->eht_op.present ||
+	if (!session->he_capable || !session->eht_capable ||
+	    !bcn_ies->eht_op.present ||
 	    !bcn_ies->eht_op.eht_op_information_present)
 		return;
 
@@ -581,7 +602,7 @@ void lim_update_eht_bw_cap_mcs(struct pe_session *session,
 	enum phy_ch_width ap_max_ch_width;
 	tDot11fIEeht_cap *eht_cap;
 
-	if (!session->eht_capable)
+	if (!session->he_capable || !session->eht_capable)
 		return;
 
 	if ((session->opmode == QDF_STA_MODE ||
@@ -745,13 +766,14 @@ static void lim_check_peer_ldpc_and_update(struct pe_session *session,
 	    bcn_ies->he_cap.present &&
 	    lim_check_he_80_mcs11_supp(session, &bcn_ies->he_cap) &&
 	    !bcn_ies->he_cap.ldpc_coding) {
-		session->he_capable = false;
 		pe_err("LDPC check failed for HE operation");
 		if (session->vhtCapability) {
-			session->dot11mode = MLME_DOT11_MODE_11AC;
+			lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11AC);
 			pe_debug("Update dot11mode to 11ac");
 		} else {
-			session->dot11mode = MLME_DOT11_MODE_11N;
+			lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11N);
 			pe_debug("Update dot11mode to 11N");
 		}
 	}
@@ -1223,11 +1245,11 @@ static void lim_extract_vht_bw_params(struct mac_context *mac_ctx,
  * Processes HE/EHT capabilities and operations from AP beacon, validates
  * MCS maps, checks LDPC support, and updates session bandwidth capabilities.
  *
- * Return: None
+ * Return: QDF_STATUS
  */
-static void lim_configure_he_eht_params(struct mac_context *mac_ctx,
-					struct pe_session *session,
-					tDot11fBeaconIEs *bcn_ies)
+static QDF_STATUS lim_configure_he_eht_params(struct mac_context *mac_ctx,
+					      struct pe_session *session,
+					      tDot11fBeaconIEs *bcn_ies)
 {
 	lim_check_is_he_mcs_valid(session, bcn_ies);
 	lim_check_peer_ldpc_and_update(session, bcn_ies);
@@ -1242,12 +1264,21 @@ static void lim_configure_he_eht_params(struct mac_context *mac_ctx,
 	 * lim_extract_eht_op() so that the AP BW cap in lim_extract_eht_op()
 	 * (Step 4) uses the EHT-validated ap_ch_width, not just the HE value.
 	 */
-	lim_update_eht_bw_cap_mcs(session, bcn_ies);
 	lim_extract_he_op(mac_ctx, session, bcn_ies);
+	lim_update_eht_bw_cap_mcs(session, bcn_ies);
 	lim_extract_eht_op(mac_ctx, session, bcn_ies);
 
 	if (!mac_ctx->usr_eht_testbed_cfg)
 		lim_update_he_bw_cap_mcs(session, bcn_ies);
+
+	if (wlan_vdev_mlme_is_mlo_vdev(session->vdev) &&
+	    !IS_DOT11_MODE_EHT(session->dot11mode)) {
+		pe_err("vdev %d: MLO vdev has non-EHT dot11mode %d",
+		       session->vdev_id, session->dot11mode);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
 }
 
 QDF_STATUS lim_extract_ap_capability(struct mac_context *mac_ctx,
@@ -1261,6 +1292,7 @@ QDF_STATUS lim_extract_ap_capability(struct mac_context *mac_ctx,
 	uint8_t *ie;
 	uint16_t ie_len;
 	tDot11fBeaconIEs *bcn_ies;
+	QDF_STATUS status;
 
 	*qos_cap = 0;
 	*uapsd = 0;
@@ -1324,7 +1356,11 @@ QDF_STATUS lim_extract_ap_capability(struct mac_context *mac_ctx,
 	lim_configure_operating_mode_notification(session, bcn_ies);
 
 	/* Configure HE and EHT parameters */
-	lim_configure_he_eht_params(mac_ctx, session, bcn_ies);
+	status = lim_configure_he_eht_params(mac_ctx, session, bcn_ies);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("Failed to configure HE/EHT parameters: %d", status);
+		return status;
+	}
 
 	/* Extract the UAPSD flag from WMM Parameter element */
 	if (bcn_ies->WMMParams.present)
