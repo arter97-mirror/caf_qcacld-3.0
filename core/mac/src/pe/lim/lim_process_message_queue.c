@@ -1450,6 +1450,98 @@ lim_get_preauth_vdev_session(struct mac_context *mac,
 	return pe_session;
 }
 
+/*
+ * lim_is_auth_frame_da_valid() - validate Authentication frame destination
+ * @mac: Pointer to Global MAC structure
+ * @pe_session: PE session selected to process the Authentication frame
+ * @hdr: Pointer to the received MAC management header
+ *
+ * The PE session for a received Authentication frame is selected using the
+ * frame's Address 3/BSSID. In concurrency (e.g. STA + SAP) a crafted frame
+ * can carry a peer BSSID that belongs to a different local interface in
+ * Address 3 while Address 1/DA points to another local interface. The BSSID
+ * based lookup then dispatches the frame to the wrong session and may trigger
+ * an unexpected Authentication response.
+ *
+ * The cross-session auth injection is only a concern for the STA role, so the
+ * DA validation is applied only when the selected session is a STA; for any
+ * other role (SAP/GO/NDI) the frame is accepted without a DA check.
+ *
+ * A legitimate STA Authentication frame is always addressed to one of the
+ * local addresses owned by the selected session. For a non-MLO session this is
+ * the link self MAC (self_mac_addr). For an MLO STA session the on-air DA may
+ * instead be the vdev MLD address: on the MLO self-roam-to-legacy-link path
+ * the AP addresses the auth response to the MLD address while self_mac_addr
+ * still holds the link address (see lim_get_preauth_vdev_session() and
+ * lim_update_link_to_mld_address()). Accept the frame when DA matches either
+ * identity, so the cross-interface frame is dropped without regressing MLO.
+ *
+ * Note: this intentionally does not use lim_validate_received_frame_a1_addr(),
+ * which allows multicast/broadcast DA for Deauth/Disassoc compatibility.
+ * Authentication frames are expected to be unicast.
+ *
+ * Return: true if DA belongs to the selected session, false otherwise.
+ */
+#ifdef WLAN_FEATURE_11BE_MLO
+static bool
+lim_is_auth_frame_da_valid(struct mac_context *mac,
+			   struct pe_session *pe_session,
+			   tpSirMacMgmtHdr hdr)
+{
+	uint8_t *mld_addr;
+
+	if (!pe_session) {
+		pe_err_rl("No valid session");
+		return false;
+	}
+	/*
+	 * The cross-session auth injection is only a concern for the STA role.
+	 * For any other role (SAP/GO/NDI) do not apply the DA validation.
+	 */
+	if (!LIM_IS_STA_ROLE(pe_session))
+		return true;
+
+	if (!qdf_mem_cmp(pe_session->self_mac_addr, hdr->da,
+			 sizeof(tSirMacAddr)))
+		return true;
+
+	/*
+	 * On the MLO self-roam-to-legacy-link path the AP addresses the auth
+	 * response to the MLD address while self_mac_addr still holds the link
+	 * address, so accept the MLD address as a valid DA too.
+	 */
+	if (pe_session->vdev &&
+	    wlan_vdev_mlme_is_mlo_vdev(pe_session->vdev)) {
+		mld_addr = wlan_vdev_mlme_get_mldaddr(pe_session->vdev);
+
+		if (mld_addr &&
+		    !qdf_mem_cmp(mld_addr, hdr->da, sizeof(tSirMacAddr)))
+			return true;
+	}
+
+	return false;
+}
+#else
+static bool
+lim_is_auth_frame_da_valid(struct mac_context *mac,
+			   struct pe_session *pe_session,
+			   tpSirMacMgmtHdr hdr)
+{
+	if (!pe_session) {
+		pe_err_rl("No valid session");
+		return false;
+	}
+	if (!LIM_IS_STA_ROLE(pe_session))
+		return true;
+
+	if (!qdf_mem_cmp(pe_session->self_mac_addr, hdr->da,
+			 sizeof(tSirMacAddr)))
+		return true;
+
+	return false;
+}
+#endif
+
 /**
  * lim_handle80211_frames()
  *
@@ -1674,8 +1766,13 @@ lim_handle80211_frames(struct mac_context *mac, struct scheduler_msg *limMsg,
 			if (preauth_pe_session)
 				pe_session = preauth_pe_session;
 
-			lim_process_auth_frame(mac, pRxPacketInfo,
-					       pe_session);
+			if (!lim_is_auth_frame_da_valid(mac, pe_session,
+							pHdr)) {
+				pe_err_rl("drop unexpected auth, session mismatched");
+			} else {
+				lim_process_auth_frame(mac, pRxPacketInfo,
+						       pe_session);
+			}
 			break;
 
 		case SIR_MAC_MGMT_DEAUTH:
