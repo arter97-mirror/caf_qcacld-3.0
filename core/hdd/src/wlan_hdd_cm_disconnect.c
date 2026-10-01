@@ -311,7 +311,8 @@ __hdd_cm_disconnect_handler_post_user_update(struct wlan_hdd_link_info *link_inf
 
 	/* update P2P connection status */
 	ucfg_p2p_status_disconnect(vdev);
-	hdd_cfr_disconnect(vdev);
+	hdd_cfr_disconnect(vdev,
+			   QCA_WLAN_VENDOR_CFR_STOP_REASON_PEER_UNAVAILABLE);
 
 	if (!is_link_switch) {
 		ucfg_cm_ft_reset(vdev);
