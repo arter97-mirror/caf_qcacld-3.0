@@ -7989,7 +7989,6 @@ void lim_update_he_6gop_assoc_resp(struct bss_params *pAddBssParams,
 		pe_debug("vdev %d: HE 6G OP BW downgrade %d -> %d: seg1 missing for 160/80+80",
 			 pe_session->vdev_id, op_ch_width, CH_WIDTH_80MHZ);
 		op_ch_width = CH_WIDTH_80MHZ;
-		return;
 	}
 
 	/* Step 3: Cap by AP max capability */
