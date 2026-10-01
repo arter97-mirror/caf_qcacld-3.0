@@ -87,9 +87,33 @@ smd_update_ctx_on_roam_sync(struct wlan_objmgr_vdev *vdev,
 		return QDF_STATUS_SUCCESS;
 	}
 
-	/* Check if target AP is SMD by looking for SMD IE in scan entry */
+	/*
+	 * Check if the target AP advertises an SMD mode supported by the STA.
+	 */
 	smd_ie = scan_entry->ie_list.smd_info;
-	is_smd_ap = (smd_ie != NULL);
+	is_smd_ap = false;
+	if (smd_ie) {
+		status = lim_unpack_ieee80211_smd_payload(
+						(uint8_t *)smd_ie,
+						smd_ie[1] + MIN_IE_LEN,
+						&parsed_smd_ie);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("SMD: failed to parse SMD IE");
+			goto out;
+		}
+
+		if (parsed_smd_ie.smd_cap.ptk_mode) {
+			/*
+			 * Per-AP MLD PTK mode is not supported yet. Treat this
+			 * AP as UHR-only so subsequent roams do not enter the
+			 * SMD flow.
+			 */
+			mlo_info("SMD roam_sync: AP advertises per-AP MLD PTK mode; "
+				 "downgrade to UHR");
+		} else {
+			is_smd_ap = true;
+		}
+	}
 
 	if (is_smd_ap) {
 		/* Non-SMD -> SMD  or  SMD(A) -> SMD(B) */
@@ -112,16 +136,6 @@ smd_update_ctx_on_roam_sync(struct wlan_objmgr_vdev *vdev,
 				 QDF_MAC_ADDR_FMT,
 				 QDF_MAC_ADDR_REF(smd_ctx->smd_identifier.bytes));
 			qdf_mem_zero(smd_ctx, sizeof(struct smd_context));
-		}
-
-		/* Parse and update SMD IE information from scan entry */
-		status = lim_unpack_ieee80211_smd_payload((uint8_t *)smd_ie,
-							   smd_ie[1] + MIN_IE_LEN,
-							   &parsed_smd_ie);
-		if (QDF_IS_STATUS_ERROR(status)) {
-			mlo_err("SMD: failed to parse SMD IE");
-			qdf_mutex_release(&smd_ctx->smd_ctx_lock);
-			goto out;
 		}
 
 		/* Copy SMD identifier and capabilities */
