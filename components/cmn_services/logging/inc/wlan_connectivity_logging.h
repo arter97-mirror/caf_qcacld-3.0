@@ -445,6 +445,12 @@ enum wlan_diag_tx_rx_status {
  * @WLAN_DIAG_ROAM_FAIL_REASON_MLD_EXTRA_SCAN_REQUIRED: Roaming is not triggered
  * as part of the first roam scan as additional scan is required to scan all
  * MLD links
+ * @WLAN_DIAG_ROAM_FAIL_REASON_TTLM_REQUIRED: Roaming is not triggered as TTLM
+ * is required
+ * @WLAN_DIAG_ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED: Roaming is not triggered
+ * as link reconfiguration is required
+ * @WLAN_DIAG_ROAM_FAIL_REASON_IDLE_SCREEN_ON: Idle roam handoff is aborted
+ * due to screen on
  * @WLAN_DIAG_ROAM_FAIL_REASON_UNKNOWN: Default reason
  */
 enum wlan_diag_roam_failure_reason_code {
@@ -488,6 +494,9 @@ enum wlan_diag_roam_failure_reason_code {
 	WLAN_DIAG_ROAM_FAIL_REASON_OTHER_PRIORITY_ROAM_SCAN,
 	WLAN_DIAG_ROAM_FAIL_REASON_REASSOC_TO_SAME_AP,
 	WLAN_DIAG_ROAM_FAIL_REASON_MLD_EXTRA_SCAN_REQUIRED,
+	WLAN_DIAG_ROAM_FAIL_REASON_TTLM_REQUIRED,
+	WLAN_DIAG_ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED,
+	WLAN_DIAG_ROAM_FAIL_REASON_IDLE_SCREEN_ON,
 	WLAN_DIAG_ROAM_FAIL_REASON_UNKNOWN = 255,
 };
 

@@ -6291,6 +6291,8 @@ char *mlme_get_roam_fail_reason_str(enum wlan_roam_failure_reason_code result)
 		return "TTLM triggered instead of Roam";
 	case ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED:
 		return "Linkreconfig triggered instead of Roam";
+	case ROAM_FAIL_REASON_IDLE_SCREEN_ON:
+		return "Idle roam HO aborted due to screen on";
 	default:
 		return "UNKNOWN";
 	}
