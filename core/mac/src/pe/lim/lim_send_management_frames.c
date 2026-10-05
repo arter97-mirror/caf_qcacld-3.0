@@ -4841,6 +4841,20 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		/* Pkt will be freed up by the callback */
 	}
 
+	/*
+	 * The frame handed to wma_tx_frameWithTxComplete() above is the
+	 * CR 4529958-symmetrized one and must stay untouched for OTA
+	 * interop. pe_session->assoc_req is a separate, already-populated
+	 * copy (used for CSR/HDD's join cnf response, not for OTA) -- do
+	 * the opposite of the symmetrization on that copy now that the OTA
+	 * frame is already on its way out.
+	 */
+	if (pe_session->assoc_req && pe_session->assocReqLen)
+		lim_desymmetrize_assocreq_frame_nss(pe_session->vdev,
+						    pe_session->assoc_req,
+						    pe_session->assocReqLen,
+						    false);
+
 end:
 	qdf_mem_free(eht_cap_ie);
 	qdf_mem_free(fils_hlp_ie);

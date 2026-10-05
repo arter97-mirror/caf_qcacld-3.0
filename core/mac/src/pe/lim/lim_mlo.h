@@ -494,7 +494,18 @@ QDF_STATUS lim_get_bpcc_from_mlo_ie(tSchBeaconStruct *bcn,
  */
 bool lim_check_cu_happens(struct wlan_objmgr_vdev *vdev,
 			  uint8_t link_id, uint8_t new_bpcc);
+
+QDF_STATUS
+lim_desymmetrize_assocreq_mlo_persta_nss(struct wlan_objmgr_vdev *vdev,
+					 struct wlan_assocreq_phy_caps *caps);
 #else
+static inline QDF_STATUS
+lim_desymmetrize_assocreq_mlo_persta_nss(struct wlan_objmgr_vdev *vdev,
+					 struct wlan_assocreq_phy_caps *caps)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
 static inline QDF_STATUS
 lim_mlo_roam_store_nss_from_reassoc_req(struct mac_context *mac_ctx,
 					struct roam_offload_synch_ind *roam_sync,

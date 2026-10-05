@@ -54,10 +54,10 @@
 #include "wlan_twt_cfg_ext_api.h"
 #include <wlan_cmn_ieee80211.h>
 #ifdef WLAN_FEATURE_11BE_MLO
-#include <lim_mlo.h>
-#include <utils_mlo.h>
 #include "target_if.h"
 #endif
+#include <lim_mlo.h>
+#include <utils_mlo.h>
 #ifdef WLAN_FEATURE_11BE
 #include "wlan_epcs_api.h"
 #include <wlan_mlo_t2lm.h>
@@ -255,6 +255,115 @@ void lim_extract_nss_from_mcs_ies(struct sir_dot11f_nss_info *mcs_ies)
 	mcs_ies->cap_rx_nss = cap_rx_nss;
 	mcs_ies->op_tx_nss = QDF_MIN(cap_tx_nss, op_tx_nss);
 	mcs_ies->op_rx_nss = QDF_MIN(cap_rx_nss, op_rx_nss);
+}
+
+#ifdef WLAN_FEATURE_11AX
+static void
+lim_update_assocreq_he_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				    uint8_t tx_nss, uint8_t rx_nss)
+{
+	qdf_size_t i, n_maps;
+
+	if (caps->he_cap && caps->he_mcs_bw_map &&
+	    caps->he_mcs_bw_map_len >= 4) {
+		n_maps = caps->he_mcs_bw_map_len / 4;
+
+		for (i = 0; i < n_maps; i++) {
+			uint16_t rx_map, tx_map;
+
+			rx_map = caps->he_mcs_bw_map[i * 4] |
+				 (caps->he_mcs_bw_map[i * 4 + 1] << 8);
+			tx_map = caps->he_mcs_bw_map[i * 4 + 2] |
+				 (caps->he_mcs_bw_map[i * 4 + 3] << 8);
+
+			rx_map |= HE_DISABLE_MCS_OVER_NSS(rx_nss);
+			tx_map |= HE_DISABLE_MCS_OVER_NSS(tx_nss);
+
+			caps->he_mcs_bw_map[i * 4] = rx_map & 0xff;
+			caps->he_mcs_bw_map[i * 4 + 1] = (rx_map >> 8) & 0xff;
+			caps->he_mcs_bw_map[i * 4 + 2] = tx_map & 0xff;
+			caps->he_mcs_bw_map[i * 4 + 3] = (tx_map >> 8) & 0xff;
+		}
+	}
+}
+#else
+static inline void
+lim_update_assocreq_he_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				    uint8_t tx_nss, uint8_t rx_nss)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE
+static void
+lim_update_assocreq_eht_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				     uint8_t tx_nss, uint8_t rx_nss)
+{
+	qdf_size_t i;
+
+	if (caps->eht_cap && caps->eht_mcs_bw_map && caps->eht_mcs_bw_map_len) {
+		uint8_t byte = (rx_nss & 0xf) | ((tx_nss & 0xf) << 4);
+
+		for (i = 0; i < caps->eht_mcs_bw_map_len; i++)
+			caps->eht_mcs_bw_map[i] = byte;
+	}
+}
+#else
+	static inline void
+lim_update_assocreq_eht_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				     uint8_t tx_nss, uint8_t rx_nss)
+{
+}
+#endif
+
+void lim_update_assocreq_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				      uint8_t tx_nss, uint8_t rx_nss)
+{
+	if (caps->vht_cap) {
+		caps->vht_cap->rx_mcs_map |= VHT_DISABLE_MCS_OVER_NSS(rx_nss);
+		caps->vht_cap->tx_mcs_map |= VHT_DISABLE_MCS_OVER_NSS(tx_nss);
+	}
+
+	lim_update_assocreq_he_caps_for_nss(caps, tx_nss, rx_nss);
+	lim_update_assocreq_eht_caps_for_nss(caps, tx_nss, rx_nss);
+}
+
+QDF_STATUS
+lim_desymmetrize_assocreq_frame_nss(struct wlan_objmgr_vdev *vdev,
+				    uint8_t *buf, qdf_size_t len,
+				    bool is_reassoc)
+{
+	struct wlan_assocreq_phy_caps caps = {0};
+	QDF_STATUS status;
+	uint8_t tx_nss, rx_nss, op_tx_nss, op_rx_nss;
+
+	if (!vdev || !buf || !len)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	status = util_parse_assocreq_phy_caps_body(buf, len, is_reassoc, &caps);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	/*
+	 * Outside (self/reporting link) caps -> this vdev's own stored NSS
+	 * (already correct/fresh by the time this is called -- for the
+	 * initial connection it was never touched by symmetrization; for
+	 * roaming it was just saved via wlan_vdev_mlme_set_bss_nss_params()).
+	 * Not using a PE session lookup here since one is not guaranteed to
+	 * be found/current, especially during MLO roaming. caps.caps points
+	 * directly into buf, so this patch alone needs no further write-back.
+	 */
+	status = wlan_vdev_mlme_get_bss_nss_params(vdev, &tx_nss, &rx_nss,
+						   &op_tx_nss, &op_rx_nss);
+	if (QDF_IS_STATUS_SUCCESS(status) && tx_nss != rx_nss)
+		lim_update_assocreq_caps_for_nss(&caps.caps, tx_nss, rx_nss);
+
+	if (wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+		status = lim_desymmetrize_assocreq_mlo_persta_nss(vdev, &caps);
+		util_free_assocreq_phy_mlo_caps(&caps);
+	}
+
+	return status;
 }
 
 QDF_STATUS

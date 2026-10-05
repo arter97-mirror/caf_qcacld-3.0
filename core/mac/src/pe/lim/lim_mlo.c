@@ -1125,11 +1125,95 @@ lim_mlo_roam_store_nss_from_reassoc_req(struct mac_context *mac_ctx,
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 	}
 
+	/*
+	 * ml_link->cap_tx_nss/cap_rx_nss (per link, saved above) is where
+	 * the extracted-and-saved final NSS lives, and for the reporting
+	 * link specifically, that same save already landed on roam_vdev's
+	 * own stored NSS too (same vdev, same underlying vdev_mlme object).
+	 * De-symmetrize the whole reassoc req frame in one pass: roam_vdev
+	 * carries the "outside"/reporting caps, and the MLO manager is used
+	 * to resolve each Per-STA Profile's own NSS by link_id.
+	 */
+	lim_desymmetrize_assocreq_frame_nss(roam_vdev, orig_frame + hdr_len,
+					    orig_frame_len - hdr_len,
+					    subtype == LIM_REASSOC);
+
 cleanup:
 	qdf_mem_free(frame);
 	wlan_objmgr_vdev_release_ref(roam_vdev, WLAN_LEGACY_MAC_ID);
 
 	return st;
+}
+
+static void
+lim_rebuild_mlo_ie_in_place(struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t *rebuilt;
+	qdf_size_t rebuilt_len = 0;
+	QDF_STATUS status;
+
+	if (!caps->mlo_ie || !caps->mlo_span)
+		return;
+
+	rebuilt = qdf_mem_malloc(caps->mlo_span);
+	if (!rebuilt)
+		return;
+
+	status = util_assocreq_build_mlo_ie(caps, rebuilt, caps->mlo_span,
+					    &rebuilt_len);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("Failed to re-fragment de-symmetrized Multi-Link element");
+		qdf_mem_free(rebuilt);
+		return;
+	}
+
+	if (rebuilt_len != caps->mlo_span) {
+		pe_err("Re-fragmented Multi-Link element length %zu != original %zu, not writing back",
+		       rebuilt_len, caps->mlo_span);
+		qdf_mem_free(rebuilt);
+		return;
+	}
+
+	qdf_mem_copy((uint8_t *)caps->mlo_ie, rebuilt, rebuilt_len);
+	qdf_mem_free(rebuilt);
+}
+
+QDF_STATUS
+lim_desymmetrize_assocreq_mlo_persta_nss(struct wlan_objmgr_vdev *vdev,
+					 struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t pidx;
+	struct mlo_link_info *ml_link_info;
+	bool persta_patched = false;
+
+	if (!vdev->mlo_dev_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	/*
+	 * Each partner link's Per-STA Profile caps -> that link's own NSS,
+	 * matched by link_id via the MLO manager. Unlike caps->caps above,
+	 * caps->persta[]'s pointers are into caps->mlo_payload (a defragmented
+	 * copy of the Multi-Link element), not into buf -- so if any persta
+	 * entry was actually patched, the Multi-Link element has to be
+	 * re-fragmented and written back into buf at caps->mlo_ie afterward.
+	 */
+	for (pidx = 0; pidx < caps->num_persta; pidx++) {
+		ml_link_info = mlo_mgr_get_ap_link_by_link_id(
+				vdev->mlo_dev_ctx,
+				caps->persta[pidx].link_id);
+		if (!ml_link_info)
+			continue;
+
+		lim_update_assocreq_caps_for_nss(&caps->persta[pidx].caps,
+						 ml_link_info->cnx_tx_nss,
+						 ml_link_info->cnx_rx_nss);
+		persta_patched = true;
+	}
+
+	if (persta_patched)
+		lim_rebuild_mlo_ie_in_place(caps);
+
+	return QDF_STATUS_SUCCESS;
 }
 
 void lim_mlo_roam_peer_disconn_del(struct wlan_objmgr_vdev *vdev)
