@@ -595,6 +595,113 @@ void ol_tso_seg_list_deinit(struct ol_txrx_pdev_t *pdev)
 	}
 }
 
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+/** ol_tx_tso_seg_pool_add - add TSO seg descriptors to the pdev pool
+ * @pdev: the data physical device
+ * @num_segs: number of descriptors to allocate and add
+ *
+ * Allocates @num_segs TSO seg descriptors and prepends them to
+ * pdev->tso_seg_pool under tso_mutex. Called from ol_tx_create_flow_pool()
+ * so that TSO memory is allocated lazily per-vdev rather than all upfront.
+ *
+ * Return: none
+ */
+void ol_tx_tso_seg_pool_add(struct ol_txrx_pdev_t *pdev, uint16_t num_segs)
+{
+	struct qdf_tso_seg_elem_t *head = NULL;
+	struct qdf_tso_seg_elem_t *tail = NULL;
+	struct qdf_tso_seg_elem_t *seg;
+	uint16_t i, count = 0, to_alloc;
+
+	/*
+	 * num_committed tracks the total demand from all attached vdevs,
+	 * independent of whether those segs are currently in-flight or idle.
+	 * Only allocate what is not already covered by pool_size.
+	 */
+	qdf_spin_lock_bh(&pdev->tso_seg_pool.tso_mutex);
+	pdev->tso_seg_pool.num_committed += num_segs;
+	if (pdev->tso_seg_pool.pool_size >= pdev->tso_seg_pool.num_committed) {
+		qdf_spin_unlock_bh(&pdev->tso_seg_pool.tso_mutex);
+		return;
+	}
+	to_alloc = pdev->tso_seg_pool.num_committed -
+		   pdev->tso_seg_pool.pool_size;
+	qdf_spin_unlock_bh(&pdev->tso_seg_pool.tso_mutex);
+
+	for (i = 0; i < to_alloc; i++) {
+		seg = qdf_mem_malloc(sizeof(*seg));
+		if (qdf_unlikely(!seg)) {
+			ol_txrx_err("tso_seg alloc failed at %u of %u",
+				    i, to_alloc);
+			break;
+		}
+		seg->on_freelist = 1;
+		seg->cookie = TSO_SEG_MAGIC_COOKIE;
+		seg->next = head;
+		head = seg;
+		if (!tail)
+			tail = seg;
+		count++;
+	}
+
+	if (!count)
+		return;
+
+	qdf_spin_lock_bh(&pdev->tso_seg_pool.tso_mutex);
+	tail->next = pdev->tso_seg_pool.freelist;
+	pdev->tso_seg_pool.freelist = head;
+	pdev->tso_seg_pool.pool_size += count;
+	pdev->tso_seg_pool.num_free += count;
+	qdf_spin_unlock_bh(&pdev->tso_seg_pool.tso_mutex);
+}
+
+/**
+ * ol_tx_tso_seg_pool_remove() - remove TSO seg descriptors from the pdev pool
+ * @pdev: the data physical device
+ * @num_segs: number of descriptors to remove and free
+ *
+ * Reclaims up to @num_segs TSO seg descriptors added by
+ * ol_tx_tso_seg_pool_add() for a flow pool being deleted.  Descriptors
+ * currently on the freelist are freed immediately; any in-flight shortfall
+ * is recorded in pending_free and resolved lazily by ol_tso_free_segment()
+ * as each seg is returned.  ol_tso_free_segment() will stop freeing once
+ * pool_size reaches OL_TSO_SEG_LIST_INIT_COUNT to preserve throughput.
+ *
+ * Return: none
+ */
+void ol_tx_tso_seg_pool_remove(struct ol_txrx_pdev_t *pdev, uint16_t num_segs)
+{
+	struct qdf_tso_seg_elem_t *seg;
+	uint16_t i, freed = 0, surplus, can_free;
+
+	qdf_spin_lock_bh(&pdev->tso_seg_pool.tso_mutex);
+	pdev->tso_seg_pool.num_committed -= num_segs;
+
+	/* Immediately free only surplus above the base watermark;
+	 * anything that cannot be freed now (in-flight or below base)
+	 * is deferred to ol_tso_free_segment() via pending_free.
+	 */
+	surplus = pdev->tso_seg_pool.num_free > OL_TSO_SEG_LIST_INIT_COUNT ?
+		  pdev->tso_seg_pool.num_free - OL_TSO_SEG_LIST_INIT_COUNT : 0;
+	can_free = QDF_MIN(num_segs, surplus);
+
+	pdev->tso_seg_pool.pending_free += num_segs - can_free;
+	num_segs = can_free;
+	for (i = 0; i < num_segs; i++) {
+		seg = pdev->tso_seg_pool.freelist;
+		if (qdf_unlikely(!seg))
+			break;
+		pdev->tso_seg_pool.freelist = seg->next;
+		pdev->tso_seg_pool.num_free--;
+		freed++;
+		seg->cookie = 0;
+		qdf_mem_free(seg);
+	}
+	qdf_spin_unlock_bh(&pdev->tso_seg_pool.tso_mutex);
+	ol_txrx_dbg("tso_seg_pool_remove: freed %u segs", freed);
+}
+#endif /* ADRASTEA_LOW_MEM_PROFILE */
+
 /**
  * ol_tso_num_seg_list_init() - function to initialise the freelist of elements
  *				use to count the num of tso segments in jumbo

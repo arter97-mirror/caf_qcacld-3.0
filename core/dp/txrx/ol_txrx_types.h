@@ -439,6 +439,15 @@ enum throttle_phase {
  */
 #define MAX_TSO_SEGMENT_DESC (44)
 
+/*
+ * Under ADRASTEA_LOW_MEM_PROFILE, limit the initial TSO seg descriptor
+ * allocation to one vdev worth to avoid upfront memory waste.  Additional
+ * descriptors are allocated lazily as vdevs attach.
+ */
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+#define OL_TSO_SEG_LIST_INIT_COUNT 1200
+#endif
+
 struct ol_tx_queue_group_t {
 	qdf_atomic_t credit;
 	u_int32_t membership;
@@ -1038,6 +1047,10 @@ struct ol_txrx_pdev_t {
 	struct {
 		uint16_t pool_size;
 		uint16_t num_free;
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+		uint16_t num_committed;
+		uint16_t pending_free;
+#endif
 		struct qdf_tso_seg_elem_t *freelist;
 		/* tso mutex */
 		OL_TX_MUTEX_TYPE tso_mutex;
