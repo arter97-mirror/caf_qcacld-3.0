@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2015-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -223,6 +223,7 @@ static int ol_tx_delete_flow_pool(struct ol_tx_flow_pool_t *pool, bool force)
 	uint16_t i, size;
 	union ol_tx_desc_list_elem_t *temp_list = NULL;
 	struct ol_tx_desc_t *tx_desc = NULL;
+	uint16_t tso_pool_size;
 
 	if (!pool) {
 		ol_txrx_err("pool is NULL");
@@ -241,6 +242,9 @@ static int ol_tx_delete_flow_pool(struct ol_tx_flow_pool_t *pool, bool force)
 		QDF_ASSERT(0);
 		return -ENOMEM;
 	}
+
+	/* Save before pool may be freed in the INACTIVE path below */
+	tso_pool_size = pool->flow_pool_size;
 
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	if (pool->avail_desc == pool->flow_pool_size || force == true)
@@ -288,6 +292,8 @@ static int ol_tx_delete_flow_pool(struct ol_tx_flow_pool_t *pool, bool force)
 	qdf_spin_unlock_bh(&pdev->tx_mutex);
 
 	ol_tx_distribute_descs_to_deficient_pools_from_global_pool();
+
+	ol_tx_tso_seg_pool_remove(pdev, tso_pool_size);
 
 	return 0;
 }
@@ -695,6 +701,8 @@ struct ol_tx_flow_pool_t *ol_tx_create_flow_pool(uint8_t flow_pool_id,
 	pool->deficient_desc = pool->flow_pool_size - pool->avail_desc;
 	/* used for resize pool*/
 	pool->overflow_desc = 0;
+
+	ol_tx_tso_seg_pool_add(pdev, flow_pool_size);
 
 	/* Add flow_pool to flow_pool_list */
 	qdf_spin_lock_bh(&pdev->tx_desc.flow_pool_list_lock);
