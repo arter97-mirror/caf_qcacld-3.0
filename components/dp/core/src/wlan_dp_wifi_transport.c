@@ -889,12 +889,11 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 
 	tx_nbuf = wtc->buf_array[cookie].nbuf;
 	nbuf_len = (uint32_t)qdf_nbuf_len(nbuf);
+	qdf_mem_dma_sync_single_for_cpu(dp_ctx->qdf_dev,
+					qdf_nbuf_mapped_paddr_get(tx_nbuf),
+					nbuf_len, DMA_TO_DEVICE);
 	qdf_mem_copy(qdf_nbuf_data(tx_nbuf),
 		     qdf_nbuf_data(nbuf), nbuf_len);
-	qdf_mem_dma_sync_single_for_device(
-			dp_ctx->qdf_dev,
-			qdf_nbuf_mapped_paddr_get(tx_nbuf),
-			nbuf_len, DMA_TO_DEVICE);
 
 	if (qdf_unlikely(qdf_trace_wifi_transport_tx_submit_enabled()))
 		qdf_trace_wifi_transport_tx_submit(cookie, nbuf_len,
@@ -975,7 +974,9 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 	buf_info->ttp_hi            = (uint32_t)(meta->ttp >> 32);
 	wtc->cur_msg_buf->bufs_added++;
 	wtc->stats.tx_enqueued++;
-
+	qdf_mem_dma_sync_single_for_device(dp_ctx->qdf_dev,
+					   qdf_nbuf_mapped_paddr_get(tx_nbuf),
+					   nbuf_len, DMA_TO_DEVICE);
 flush:
 	if (flush)
 		ret = dp_wifi_transport_flush_tx(wtc);
