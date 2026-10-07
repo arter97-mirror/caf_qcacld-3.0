@@ -12,12 +12,14 @@ targets = [
     "sun",
     "vienna",
     "chora",
+    "honu",
 ]
 
 target_16k = [
     "art16k",
     "hamoa_la",
     "glymur",
+    "honu16k",
 ]
 
 la_variants = [
