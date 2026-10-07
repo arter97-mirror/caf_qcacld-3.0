@@ -60,6 +60,7 @@
 #include "wlan_hdd_ioctl.h"
 #include "wlan_hdd_stats.h"
 #include "wlan_cp_stats_ucfg_api.h"
+#include "wlan_mlo_mgr_roam.h"
 #include "wma_api.h"
 #include "wlan_hdd_packet_filter_api.h"
 #include "wlan_mlo_mgr_link_switch.h"
@@ -2284,15 +2285,29 @@ hdd_cm_connect_success_post_user_update(struct wlan_objmgr_vdev *vdev,
 	ucfg_dp_periodic_sta_stats_start(vdev);
 	wlan_twt_concurrency_update(hdd_ctx);
 
-	/* Set MLO power save configuration after connection complete */
+	/*
+	 * Set MLO power save for all link vdevs once every link is connected.
+	 *
+	 * This callback fires once per vdev as each link's connect response
+	 * arrives. For a 2-link MLO connection it fires twice:
+	 *   1. Assoc link (e.g. 6G) completes first —
+	 *      mlo_check_if_all_links_up() returns false (partner still
+	 *      connecting), sync is skipped here.
+	 *   2. Partner link (e.g. 5G) completes —
+	 *      mlo_check_if_all_links_up() returns true,
+	 *      wlan_hdd_set_mlo_ps(..., -1) loops all link vdevs
+	 *      and sends BMPS-enable WMI to both.
+	 *
+	 * No timer or external retry needed; the partner link's own
+	 * connect-completion callback is the natural trigger.
+	 */
 	if (wlan_hdd_is_mlo_connection(link_info) &&
-	    !wlan_vdev_mlme_is_mlo_link_vdev(vdev) &&
 	    !mlo_mgr_optimized_link_switch_in_progress(hdd_ctx->psoc, vdev) &&
-	    !is_smd_transition) {
-		hdd_debug("MLO assoc link connected, setting power save to %d",
+	    !is_smd_transition &&
+	    mlo_check_if_all_links_up(vdev)) {
+		hdd_debug("All MLO links up, setting PS to %d",
 			  adapter->allow_power_save);
-		wlan_hdd_set_mlo_ps(adapter, adapter->allow_power_save,
-				    0, -1);
+		wlan_hdd_set_mlo_ps(adapter, adapter->allow_power_save, 0, -1);
 	}
 
 	if (!is_smd_transition)
