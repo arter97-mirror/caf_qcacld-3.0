@@ -632,6 +632,15 @@ QDF_STATUS csr_invoke_neighbor_report_request(uint8_t session_id,
 				bool send_resp_to_host);
 
 /**
+ * csr_free_start_bss_add_ie() - Free additional IE buffers in a START BSS
+ * configuration.
+ * @add_ie: additional IE parameters
+ *
+ * Return: None
+ */
+void csr_free_start_bss_add_ie(struct add_ie_params *add_ie);
+
+/**
  * csr_set_vdev_ies_per_band() - sends the per band IEs to vdev
  * @mac_handle: Opaque handle to the global MAC context
  * @vdev_id: vdev_id for which IE is targeted
