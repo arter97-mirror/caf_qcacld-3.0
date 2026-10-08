@@ -17378,8 +17378,16 @@ QDF_STATUS sme_sap_ser_callback(struct wlan_serialization_command *cmd,
 		if (cmd->vdev)
 			wlan_objmgr_vdev_release_ref(cmd->vdev,
 						     WLAN_LEGACY_MAC_ID);
-		if (cmd->umac_cmd)
+		if (cmd->umac_cmd) {
+			if (cmd->cmd_type == WLAN_SER_CMD_VDEV_START_BSS) {
+				struct start_bss_config *start_bss_cfg =
+					cmd->umac_cmd;
+
+				csr_free_start_bss_add_ie(
+					&start_bss_cfg->add_ie_params);
+			}
 			qdf_mem_free(cmd->umac_cmd);
+		}
 		break;
 	case WLAN_SER_CB_ACTIVE_CMD_TIMEOUT:
 		qdf_trigger_self_recovery(mac_ctx->psoc,
