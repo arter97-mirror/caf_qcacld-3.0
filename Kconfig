@@ -1840,6 +1840,10 @@ config FEATURE_PKTLOG_EN_NON_LEGACY
 	bool "Enable FEATURE_PKTLOG_EN_NON_LEGACY"
 	default n
 
+config ADRASTEA_LOW_MEM_PROFILE
+	bool "Enable low memory profile on adrastea"
+	default n
+
 if CNSS_ADRASTEA
 config MULTI_IF_NAME
 	string "Enable CONFIG_MULTI_IF_NAME"
