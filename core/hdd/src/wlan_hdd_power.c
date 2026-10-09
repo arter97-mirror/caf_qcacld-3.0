@@ -323,15 +323,13 @@ static inline void hdd_disable_igmp_offload(struct hdd_adapter *adapter,
 
 /**
  * hdd_disable_gtk_offload() - disable GTK offload
- * @adapter:   pointer to the adapter
  * @vdev: VDEV objmgr pointer
  *
  * Central function to disable GTK offload.
  *
  * Return: nothing
  */
-static void hdd_disable_gtk_offload(struct hdd_adapter *adapter,
-				    struct wlan_objmgr_vdev *vdev)
+static void hdd_disable_gtk_offload(struct wlan_objmgr_vdev *vdev)
 {
 	struct pmo_gtk_rsp_req gtk_rsp_request;
 	QDF_STATUS status;
@@ -355,9 +353,6 @@ static void hdd_disable_gtk_offload(struct hdd_adapter *adapter,
 
 	/* ensure to get gtk rsp first before disable it*/
 	gtk_rsp_request.callback = wlan_hdd_cfg80211_update_replay_counter_cb;
-
-	/* Passing as void* as PMO does not know legacy HDD adapter type */
-	gtk_rsp_request.callback_context = (void *)adapter;
 
 	status = ucfg_pmo_get_gtk_rsp(vdev, &gtk_rsp_request);
 	if (status != QDF_STATUS_SUCCESS) {
@@ -963,7 +958,7 @@ void hdd_disable_host_offloads(struct hdd_adapter *adapter,
 	}
 
 	hdd_debug("disable offloads");
-	hdd_disable_gtk_offload(adapter, vdev);
+	hdd_disable_gtk_offload(vdev);
 	hdd_disable_arp_offload(adapter, vdev, trigger);
 	hdd_disable_ns_offload(adapter, vdev, trigger);
 	hdd_disable_mc_addr_filtering(adapter, trigger);

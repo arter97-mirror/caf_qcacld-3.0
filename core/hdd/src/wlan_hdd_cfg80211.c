@@ -37918,25 +37918,33 @@ wlan_hdd_cfg80211_update_owe_info(struct wiphy *wiphy,
 #endif
 
 void wlan_hdd_cfg80211_update_replay_counter_cb(
-		void *cb_ctx, struct pmo_gtk_rsp_params *gtk_rsp_param)
+		struct pmo_gtk_rsp_params *gtk_rsp_param)
 
 {
-	struct hdd_adapter *adapter = (struct hdd_adapter *)cb_ctx;
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	struct wlan_hdd_link_info *link_info;
+	struct hdd_adapter *adapter;
 	uint8_t temp_replay_counter[8];
 	int i;
 	uint8_t *p;
 
 	hdd_enter();
 
-	if (!adapter) {
-		hdd_err("HDD adapter is Null");
+	if (wlan_hdd_validate_context(hdd_ctx))
 		goto out;
-	}
 
 	if (!gtk_rsp_param) {
 		hdd_err("gtk_rsp_param is Null");
 		goto out;
 	}
+
+	link_info = hdd_get_link_info_by_vdev(hdd_ctx, gtk_rsp_param->vdev_id);
+	if (!link_info) {
+		hdd_err("No link info for vdev_id %d", gtk_rsp_param->vdev_id);
+		goto out;
+	}
+
+	adapter = link_info->adapter;
 
 	if (gtk_rsp_param->status_flag != QDF_STATUS_SUCCESS) {
 		hdd_err("wlan Failed to get replay counter value");

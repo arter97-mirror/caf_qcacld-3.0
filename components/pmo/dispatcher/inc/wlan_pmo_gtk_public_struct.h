@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -85,20 +85,16 @@ struct pmo_gtk_rsp_params {
 
 /**
  * typedef pmo_gtk_rsp_callback() - gtk response callback
- * @callback_context: client context
  * @gtk_rsp: GTK response
  */
-typedef void (*pmo_gtk_rsp_callback)(void *callback_context,
-		struct pmo_gtk_rsp_params *gtk_rsp);
+typedef void (*pmo_gtk_rsp_callback)(struct pmo_gtk_rsp_params *gtk_rsp);
 
 /**
  * struct pmo_gtk_rsp_req - gtk respsonse request
  * @callback: client callback for providing gtk response when fwr send event
- * @callback_context: client callback response
  */
 struct pmo_gtk_rsp_req {
 	pmo_gtk_rsp_callback callback;
-	void *callback_context;
 };
 
 #endif /* end  of _WLAN_PMO_GTK_PUBLIC_STRUCT_H */
