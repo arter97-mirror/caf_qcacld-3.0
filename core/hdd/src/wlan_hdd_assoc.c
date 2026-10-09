@@ -96,6 +96,7 @@
 #include "wlan_hdd_apf.h"
 #include "wlan_vdev_mgr_utils_api.h"
 #include "wlan_nl_to_crypto_params.h"
+#include "wlan_osif_priv.h"
 
 /* These are needed to recognize WPA and RSN suite types */
 #define HDD_WPA_OUI_SIZE 4
@@ -4247,6 +4248,137 @@ void hdd_cm_roam_connect_complete(struct wlan_objmgr_vdev *vdev)
 }
 #endif
 
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+/**
+ * hdd_roam_status_has_mld() - Check if the AP MLD address is to be reported
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD from the
+ *	  firmware roam event)
+ *
+ * Return: true if the candidate AP MLD address is present and should be
+ *	   included in the roam status event, false otherwise.
+ */
+static bool hdd_roam_status_has_mld(struct roam_auth_status_info *info)
+{
+	return info->is_mlo && !qdf_is_macaddr_zero(&info->mld_addr);
+}
+
+/**
+ * hdd_get_roam_status_event_len() - Get event buffer length for roam status
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD from the
+ *	  firmware roam event)
+ *
+ * Return: Roam status event (SUBCMD_ROAM_STATUS) buffer length.
+ */
+static uint32_t
+hdd_get_roam_status_event_len(struct roam_auth_status_info *info)
+{
+	uint32_t len = NLMSG_HDRLEN;
+
+	/* QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_ACTION */
+	len += nla_total_size(sizeof(u8));
+
+	/* QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_BSSID */
+	len += nla_total_size(QDF_MAC_ADDR_SIZE);
+
+	/* QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_AP_MLD_ADDR */
+	if (hdd_roam_status_has_mld(info))
+		len += nla_total_size(QDF_MAC_ADDR_SIZE);
+
+	return len;
+}
+
+/**
+ * hdd_cm_roam_auth_status_event() - Send roam auth-status vendor event
+ * @vdev: pointer to vdev object
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD from the
+ *	  firmware roam event)
+ *
+ * Emits QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS to userspace. AUTH_DONE maps
+ * to the AUTH_DONE action (userspace must defer M1 processing until assoc
+ * completes); AUTH_FAIL maps to the ROAM_ABORT action so userspace can exit
+ * the M1-deferral state. BSSID is always included; the AP MLD address is
+ * included for MLO APs. The candidate AP BSSID/MLD are supplied by firmware
+ * in the roam event and carried in @info.
+ *
+ * Return: None
+ */
+static void hdd_cm_roam_auth_status_event(struct wlan_objmgr_vdev *vdev,
+					  struct roam_auth_status_info *info)
+{
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	struct vdev_osif_priv *osif_priv;
+	struct sk_buff *vendor_event;
+	enum qca_wlan_roam_status_action action;
+	int flags;
+
+	if (wlan_hdd_validate_context(hdd_ctx))
+		return;
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	if (!osif_priv || !osif_priv->wdev) {
+		hdd_err("vdev %d: osif priv/wdev is NULL",
+			wlan_vdev_get_id(vdev));
+		return;
+	}
+
+	switch (info->notif) {
+	case CM_ROAM_NOTIF_AUTH_DONE:
+		action = QCA_WLAN_ROAM_STATUS_ACTION_AUTH_DONE;
+		break;
+	case CM_ROAM_NOTIF_AUTH_FAIL:
+		action = QCA_WLAN_ROAM_STATUS_ACTION_ROAM_ABORT;
+		break;
+	default:
+		hdd_debug("Unhandled roam notif %d for auth-status",
+			  info->notif);
+		return;
+	}
+
+	flags = cds_get_gfp_flags();
+	vendor_event = wlan_cfg80211_vendor_event_alloc(
+				hdd_ctx->wiphy, osif_priv->wdev,
+				hdd_get_roam_status_event_len(info),
+				QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS_INDEX,
+				flags);
+	if (!vendor_event) {
+		hdd_err("wlan_cfg80211_vendor_event_alloc failed");
+		return;
+	}
+
+	if (nla_put_u8(vendor_event, QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_ACTION,
+		       action) ||
+	    nla_put(vendor_event, QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_BSSID,
+		    QDF_MAC_ADDR_SIZE, info->bssid.bytes)) {
+		hdd_err("roam-status action/bssid put fail");
+		goto free_skb;
+	}
+
+	if (hdd_roam_status_has_mld(info) &&
+	    nla_put(vendor_event, QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_AP_MLD_ADDR,
+		    QDF_MAC_ADDR_SIZE, info->mld_addr.bytes)) {
+		hdd_err("roam-status ap mld addr put fail");
+		goto free_skb;
+	}
+
+	hdd_debug("vdev %d roam-status action %d bssid " QDF_MAC_ADDR_FMT,
+		  wlan_vdev_get_id(vdev), action,
+		  QDF_MAC_ADDR_REF(info->bssid.bytes));
+
+	wlan_cfg80211_vendor_event(vendor_event, flags);
+
+	return;
+
+free_skb:
+	wlan_cfg80211_vendor_free_skb(vendor_event);
+}
+#else
+static inline
+void hdd_cm_roam_auth_status_event(struct wlan_objmgr_vdev *vdev,
+				   struct roam_auth_status_info *info)
+{
+}
+#endif
+
 struct osif_cm_ops osif_ops = {
 	.connect_active_notify_cb = hdd_cm_connect_active_notify,
 	.connect_start_notify_cb  = hdd_cm_connect_start_notify,
@@ -4257,6 +4389,7 @@ struct osif_cm_ops osif_ops = {
 	.save_gtk_cb = hdd_cm_save_gtk,
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 	.roam_rt_stats_event_cb = wlan_hdd_cfg80211_roam_events_callback,
+	.roam_auth_status_event_cb = hdd_cm_roam_auth_status_event,
 	.roam_complete_notify_cb = hdd_cm_roam_connect_complete,
 	.reset_scan_reject_params_cb = hdd_reset_scan_reject_params,
 #endif

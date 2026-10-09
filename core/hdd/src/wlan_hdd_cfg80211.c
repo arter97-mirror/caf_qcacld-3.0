@@ -2272,6 +2272,12 @@ static const struct nl80211_vendor_cmd_info wlan_hdd_cfg80211_vendor_events[] = 
 		.subcmd =
 			QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH
 	},
+	[QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS_INDEX] = {
+		.vendor_id =
+			QCA_NL80211_VENDOR_ID,
+		.subcmd =
+			QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS
+	},
 #endif
 	[QCA_NL80211_VENDOR_SUBCMD_DFS_OFFLOAD_CAC_STARTED_INDEX] =  {
 		.vendor_id =
