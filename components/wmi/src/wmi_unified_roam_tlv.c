@@ -7516,6 +7516,69 @@ send_roam_preauth_status_tlv(wmi_unified_t wmi_handle,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+/**
+ * send_roam_update_auth_status_tlv() - send roam update auth-status to fw
+ * @wmi_handle: wmi handle
+ * @params: roam update auth-status params
+ *
+ * Sends WMI_ROAM_UPDATE_AUTH_STATUS_CMDID to firmware to acknowledge the
+ * roam auth-done notification. Carries the candidate AP BSSID and, for MLO
+ * APs, the AP MLD address as an optional wmi_mac_addr array TLV (length 0
+ * for non-MLO APs).
+ *
+ * Return: QDF status
+ */
+static QDF_STATUS
+send_roam_update_auth_status_tlv(wmi_unified_t wmi_handle,
+				 struct wmi_roam_update_auth_status_params *params)
+{
+	wmi_roam_update_auth_status_fixed_param *cmd;
+	wmi_mac_addr *mld_addr;
+	wmi_buf_t buf;
+	uint32_t len;
+	uint8_t *buf_ptr;
+	uint32_t num_mld = params->is_mlo ? 1 : 0;
+
+	len = sizeof(*cmd) + WMI_TLV_HDR_SIZE + (num_mld * sizeof(wmi_mac_addr));
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_roam_update_auth_status_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(
+	    &cmd->tlv_header,
+	    WMITLV_TAG_STRUC_wmi_roam_update_auth_status_fixed_param,
+	    WMITLV_GET_STRUCT_TLVLEN(wmi_roam_update_auth_status_fixed_param));
+
+	cmd->vdev_id = params->vdev_id;
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(params->bssid.bytes,
+				   &cmd->candidate_ap_bssid);
+
+	buf_ptr += sizeof(wmi_roam_update_auth_status_fixed_param);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_FIXED_STRUC,
+		       num_mld * sizeof(wmi_mac_addr));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+
+	if (num_mld) {
+		mld_addr = (wmi_mac_addr *)buf_ptr;
+		WMI_CHAR_ARRAY_TO_MAC_ADDR(params->mld_addr.bytes, mld_addr);
+	}
+
+	wmi_debug("vdev_id:%d bssid:"QDF_MAC_ADDR_FMT" is_mlo:%d mld:"QDF_MAC_ADDR_FMT,
+		  cmd->vdev_id, QDF_MAC_ADDR_REF(params->bssid.bytes),
+		  params->is_mlo, QDF_MAC_ADDR_REF(params->mld_addr.bytes));
+
+	wmi_mtrace(WMI_ROAM_UPDATE_AUTH_STATUS_CMDID, cmd->vdev_id, 0);
+	if (wmi_unified_cmd_send(wmi_handle, buf, len,
+				 WMI_ROAM_UPDATE_AUTH_STATUS_CMDID)) {
+		wmi_buf_free(buf);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 #else
 static inline QDF_STATUS
 send_disconnect_roam_params_tlv(wmi_unified_t wmi_handle,
@@ -7534,6 +7597,13 @@ send_idle_roam_params_tlv(wmi_unified_t wmi_handle,
 static inline QDF_STATUS
 send_roam_preauth_status_tlv(wmi_unified_t wmi_handle,
 			     struct wmi_roam_auth_status_params *params)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline QDF_STATUS
+send_roam_update_auth_status_tlv(wmi_unified_t wmi_handle,
+				 struct wmi_roam_update_auth_status_params *params)
 {
 	return QDF_STATUS_E_FAILURE;
 }
@@ -7719,6 +7789,7 @@ void wmi_roam_attach_tlv(wmi_unified_t wmi_handle)
 	ops->send_idle_roam_params = send_idle_roam_params_tlv;
 	ops->send_disconnect_roam_params = send_disconnect_roam_params_tlv;
 	ops->send_roam_preauth_status = send_roam_preauth_status_tlv;
+	ops->send_roam_update_auth_status = send_roam_update_auth_status_tlv;
 	ops->extract_roam_event = extract_roam_event_tlv;
 
 	wmi_roam_smd_attach_tlv(wmi_handle);
