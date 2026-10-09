@@ -974,6 +974,10 @@ wmi_convert_fw_notif_to_cm_notif(uint32_t fw_notif)
 		return CM_ROAM_NOTIF_SCAN_END;
 	case WMI_ROAM_NOTIF_ROAM_SMD_START:
 		return CM_ROAM_NOTIF_ROAM_SMD_START;
+	case WMI_ROAM_NOTIF_AUTH_SUCCESS:
+		return CM_ROAM_NOTIF_AUTH_DONE;
+	case WMI_ROAM_NOTIF_AUTH_FAIL:
+		return CM_ROAM_NOTIF_AUTH_FAIL;
 	default:
 		return CM_ROAM_NOTIF_INVALID;
 	}
@@ -1332,6 +1336,47 @@ wmi_fill_smd_roam_ies(wmi_unified_t wmi_handle,
 }
 #endif
 /**
+ * extract_roam_bss_info_param() - Extract candidate AP BSSID/MLD from the
+ * roam event bss_info_param TLV
+ * @param_buf: roam event param TLVs
+ * @roam_event: roam event data to populate
+ *
+ * The firmware fills a wmi_roam_bss_info_param array for the roam candidate.
+ * For an MLD candidate the entry with WMI_ROAM_BSS_INFO_FLAG_IS_MLD carries
+ * the MLD address, followed by per-link entries carrying link BSSIDs. For a
+ * non-MLD candidate a single entry carries the link BSSID. Populate the link
+ * BSSID and, if present, the MLD address into @roam_event.
+ *
+ * Return: void
+ */
+static void
+extract_roam_bss_info_param(WMI_ROAM_EVENTID_param_tlvs *param_buf,
+			    struct roam_offload_roam_event *roam_event)
+{
+	wmi_roam_bss_info_param *bss_info;
+	uint32_t i;
+
+	if (!param_buf->bss_info_param || !param_buf->num_bss_info_param)
+		return;
+
+	for (i = 0; i < param_buf->num_bss_info_param; i++) {
+		bss_info = &param_buf->bss_info_param[i];
+
+		if (bss_info->flags &
+		    (1 << WMI_ROAM_BSS_INFO_FLAG_IS_MLD)) {
+			WMI_MAC_ADDR_TO_CHAR_ARRAY(&bss_info->mac_addr,
+						   roam_event->mld_addr.bytes);
+			roam_event->is_mlo = true;
+			continue;
+		}
+		/* First link/non-MLD entry carries the link BSSID */
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&bss_info->mac_addr,
+					   roam_event->bssid.bytes);
+		break;
+	}
+}
+
+/**
  * extract_roam_event_tlv() - Extract the roam event
  * @wmi_handle: wmi handle
  * @evt_buf: Pointer to the event buffer
@@ -1446,6 +1491,13 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 		wmi_err("Failed to extract SMD Roam IEs: %d", status);
 		goto end;
 	}
+
+	if (wmi_event->notif_params1 &&
+	    roam_event->reason == ROAM_REASON_DEAUTH)
+		roam_event->deauth_disassoc_frame =
+			param_buf->deauth_disassoc_frame;
+
+	extract_roam_bss_info_param(param_buf, roam_event);
 end:
 	return status;
 }

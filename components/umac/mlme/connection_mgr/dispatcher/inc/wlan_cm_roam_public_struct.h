@@ -2719,6 +2719,14 @@ struct roam_invoke_req {
  *				  Device) roaming has started. notif_params1
  *				  contains the requested setup IEEE links
  *				  bitmap for target AP MLD
+ * @CM_ROAM_NOTIF_AUTH_DONE: indicate that roam authentication exchange is
+ *			     complete in firmware but association is not yet
+ *			     complete. Host must notify userspace to defer M1
+ *			     processing and acquire a wakelock until the auth
+ *			     status ack is sent to firmware.
+ * @CM_ROAM_NOTIF_AUTH_FAIL: indicate that roam authentication has failed.
+ *			     notif_params1 carries the failure status code.
+ *			     Host must release the auth-status wakelock.
  */
 enum cm_roam_notif {
 	CM_ROAM_NOTIF_INVALID = 0,
@@ -2735,6 +2743,23 @@ enum cm_roam_notif {
 	CM_ROAM_NOTIF_HO_FAIL,
 	CM_ROAM_NOTIF_SCAN_END,
 	CM_ROAM_NOTIF_ROAM_SMD_START,
+	CM_ROAM_NOTIF_AUTH_DONE,
+	CM_ROAM_NOTIF_AUTH_FAIL,
+};
+
+/**
+ * struct roam_auth_status_info - Roam auth-status info passed to osif/HDD to
+ * build the roam-status vendor event
+ * @notif: roam notification (auth done / auth fail / roam abort)
+ * @bssid: candidate AP link BSSID (from the roam event bss_info_param TLV)
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
+ */
+struct roam_auth_status_info {
+	enum cm_roam_notif notif;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
 };
 
 /**
@@ -2873,6 +2898,10 @@ enum roam_dispatcher_events {
  * @hw_mode_trans_ind: HW mode transition indication
  * @deauth_disassoc_frame: Deauth/disassoc frame received from AP
  * @rso_timer_stopped: RSO timer stopped
+ * @bssid: candidate AP link BSSID, populated from the roam event
+ *	   bss_info_param TLV (used for the roam auth-status indication)
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
  * @num_vdev_repurpose_req: Number of vdev repurpose TLVs (priority ordered)
  * @vdev_repurpose_req: Array to handle up to 3 TLVs
  * @smd_transition_ie: SMD Transition IE from FW
@@ -2888,6 +2917,9 @@ struct roam_offload_roam_event {
 	struct cm_hw_mode_trans_ind *hw_mode_trans_ind;
 	uint8_t *deauth_disassoc_frame;
 	bool rso_timer_stopped;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
 #ifdef WLAN_FEATURE_11BN_SMD
 	uint8_t num_vdev_repurpose_req;
 	struct smd_vdev_repurpose_req vdev_repurpose_req[WLAN_MAX_ML_BSS_LINKS];

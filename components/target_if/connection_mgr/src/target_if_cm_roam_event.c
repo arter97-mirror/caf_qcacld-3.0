@@ -229,8 +229,20 @@ int target_if_cm_roam_event(ol_scn_t scn, uint8_t *event, uint32_t len)
 			target_if_prevent_pm_during_roam(psoc);
 		else if (roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT)
 			target_if_allow_pm_after_roam(psoc);
+
+		/*
+		 * Roam auth-status handshake: hold the auth-status wakelock
+		 * when firmware indicates auth is done (userspace round-trip
+		 * pending) and release it on auth fail or roam abort.
+		 */
+		if (roam_event->notif == CM_ROAM_NOTIF_AUTH_DONE)
+			target_if_prevent_pm_during_auth_status(psoc);
+		else if (roam_event->notif == CM_ROAM_NOTIF_AUTH_FAIL ||
+			 roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT)
+			target_if_allow_pm_after_auth_status(psoc);
 	} else if (roam_event->reason == ROAM_REASON_HO_FAILED) {
 		target_if_allow_pm_after_roam(psoc);
+		target_if_allow_pm_after_auth_status(psoc);
 		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);
 	} else if (roam_event->reason == ROAM_REASON_DEAUTH) {
 		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);

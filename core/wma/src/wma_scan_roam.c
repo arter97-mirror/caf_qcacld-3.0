@@ -2758,6 +2758,15 @@ wma_invalid_roam_reason_handler(tp_wma_handle wma_handle,
 	} else if (notif == CM_ROAM_NOTIF_ROAM_ABORT) {
 		op_code = SIR_ROAMING_ABORT;
 		lim_sae_auth_cleanup_retry(wma_handle->mac_context, vdev_id);
+	} else if (notif == CM_ROAM_NOTIF_AUTH_DONE ||
+		   notif == CM_ROAM_NOTIF_AUTH_FAIL) {
+		/*
+		 * Roam auth-status notifs need no legacy op_code handling.
+		 * They are handled in cm_roam_handle_auth_status(), which
+		 * indicates the status to userspace via the roam-status
+		 * vendor event.
+		 */
+		return;
 	} else {
 		wma_debug("Invalid notif %d", notif);
 		return;
