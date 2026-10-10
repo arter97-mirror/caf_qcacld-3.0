@@ -1416,6 +1416,17 @@ config QCA_DP_TX_NBUF_NO_MAP_UNMAP
 	  Enable only when the buffer allocator supplies pre-mapped SKBs;
 	  must be consistent with the RX no-map/unmap setting.
 
+config QCA_DP_OPTIMIZED_TX_DESC
+	bool "Optimized TX descriptor layout"
+	default n
+	help
+	  Shrinks dp_tx_desc_s from ~128 to ~64 bytes by removing the embedded
+	  hal_tx_desc_comp_s (32 bytes) and tightening bit-field packing.  The
+	  WBM completion descriptor copy is moved to a per-pool array
+	  (pool->comp[quota]).  Doubling the descriptors per cache line reduces
+	  cache pressure in dp_tx_desc_alloc and the WBM TX completion handler.
+	  Requires CONFIG_BERYLLIUM=y to skip the compile-time size assert.
+
 config QCA_DP_TX_DESC_FAST_COMP_ENABLE
 	bool "Enable TX descriptor fast completion"
 	default n
