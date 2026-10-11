@@ -114,6 +114,10 @@ void lim_process_rrm_sta_stats_rsp_timeout(struct mac_context *mac)
 	if (!session) {
 		pe_err("Session does not exist for given session id %d",
 		       mac->lim.lim_timers.rrm_sta_stats_resp_timer.sessionId);
+		/* Request is going away, drop any late response from FW */
+		status = wlan_cp_stats_infra_cp_deregister_resp_cb(mac->psoc);
+		if (QDF_IS_STATUS_ERROR(status))
+			pe_err("failed to deregister callback %d", status);
 		rrm_cleanup(mac, mac->rrm.rrmPEContext.rrm_sta_stats.index);
 		return;
 	}
@@ -163,6 +167,10 @@ void lim_process_rrm_sta_stats_rsp_timeout(struct mac_context *mac)
 	}
 	return;
 err:
+	/* Request is going away, drop any late response from FW */
+	status = wlan_cp_stats_infra_cp_deregister_resp_cb(mac->psoc);
+	if (QDF_IS_STATUS_ERROR(status))
+		pe_err("failed to deregister callback %d", status);
 	rrm_process_rrm_sta_stats_request_failure(
 		mac, session, mac->rrm.rrmPEContext.rrm_sta_stats.peer,
 		rrm_status, mac->rrm.rrmPEContext.rrm_sta_stats.index);
