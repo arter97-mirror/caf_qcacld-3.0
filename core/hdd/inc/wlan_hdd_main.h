@@ -2272,6 +2272,7 @@ struct hdd_tx_powerboost {
 #ifdef DRIVER_PASSTHRU_MODE
 #define WLAN_HDD_PASSTHRU_CHAN_HOP_CAP_BIT BIT(0)
 #define WLAN_HDD_PASSTHRU_AMPDU_RA_CAP_BIT BIT(1)
+#define WLAN_HDD_PASSTHRU_AMSDU_CAP_BIT    BIT(2)
 #endif
 
 /**

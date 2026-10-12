@@ -5702,6 +5702,9 @@ static void wma_get_passthru_support(struct wmi_unified *wmi_handle,
 	cfg->is_passthru_ampdu_ra_supported =
 		wmi_service_enabled(wmi_handle,
 				    wmi_service_passthru_vdev_ampdu_ra_support);
+	cfg->is_passthru_amsdu_supported =
+		wmi_service_enabled(wmi_handle,
+				    wmi_service_passthru_vdev_amsdu_support);
 }
 #else
 static inline void wma_get_passthru_support(struct wmi_unified *wmi_handle,
