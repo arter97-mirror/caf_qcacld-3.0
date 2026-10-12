@@ -5632,6 +5632,10 @@ wmi_fill_rso_tlvs(wmi_unified_t wmi_handle, uint8_t *buf,
 			roam_offload_11r->ft_over_ds_enable =
 				src_11r_info->enable_ft_over_ds;
 
+			if (src_11r_info->is_roam_status_supported)
+				WMI_SET_ROAM_OFFLOAD_FT_IM_AUTH_NOTIF_SUPPORT(
+						roam_offload_11r->flags);
+
 			if (akm == WMI_AUTH_OPEN) {
 				/*
 				 * If FT-Open ensure pmk length

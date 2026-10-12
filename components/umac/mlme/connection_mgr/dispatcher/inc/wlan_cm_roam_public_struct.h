@@ -1955,6 +1955,8 @@ struct wlan_rso_11i_params {
  * @r0kh_id: r0kh id
  * @mdid: mobility domain info
  * @enable_ft_over_ds: Flag to enable/disable FT-over-DS
+ * @is_roam_status_supported: Flag to indicate fw whether host/userspace
+ * supports the roam auth-status event (QCA_CONNECT_EXT_FEATURE_ROAM_STATUS)
  */
 struct wlan_rso_11r_params {
 	bool is_11r_assoc;
@@ -1966,6 +1968,7 @@ struct wlan_rso_11r_params {
 	uint8_t r0kh_id[WMI_ROAM_R0KH_ID_MAX_LEN];
 	struct mobility_domain_info mdid;
 	bool enable_ft_over_ds;
+	bool is_roam_status_supported;
 };
 
 /**
