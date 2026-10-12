@@ -1441,11 +1441,10 @@ err_wma_stop:
 /**
  * cds_disable() - stop/disable cds module
  * @psoc: Psoc pointer
- * @is_recovery: Is recovery in progress
  *
  * Return: QDF status
  */
-QDF_STATUS cds_disable(struct wlan_objmgr_psoc *psoc, bool is_recovery)
+QDF_STATUS cds_disable(struct wlan_objmgr_psoc *psoc)
 {
 	QDF_STATUS qdf_status;
 	void *handle;
@@ -1458,7 +1457,7 @@ QDF_STATUS cds_disable(struct wlan_objmgr_psoc *psoc, bool is_recovery)
 
 	/* Trigger psoc disable for CLD components */
 	if (psoc) {
-		hdd_component_psoc_disable(psoc, is_recovery);
+		hdd_component_psoc_disable(psoc);
 		dispatcher_psoc_disable(psoc);
 	}
 
@@ -1480,10 +1479,12 @@ QDF_STATUS cds_disable(struct wlan_objmgr_psoc *psoc, bool is_recovery)
 
 /**
  * cds_post_disable() - post disable cds module
+ * @psoc: Psoc pointer
+ *@is_recovery: Is recovery in progress
  *
  * Return: QDF status
  */
-QDF_STATUS cds_post_disable(void)
+QDF_STATUS cds_post_disable(struct wlan_objmgr_psoc *psoc, bool is_recovery)
 {
 	tp_wma_handle wma_handle;
 	struct hif_opaque_softc *hif_ctx;
@@ -1538,6 +1539,7 @@ QDF_STATUS cds_post_disable(void)
 
 	cdp_pdev_pre_detach(cds_get_context(QDF_MODULE_ID_SOC),
 			    OL_TXRX_PDEV_ID, 1);
+	hdd_component_psoc_post_disable(psoc, is_recovery);
 
 	return QDF_STATUS_SUCCESS;
 }
