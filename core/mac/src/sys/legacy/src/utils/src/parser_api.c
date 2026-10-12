@@ -9688,7 +9688,7 @@ QDF_STATUS lim_ieee80211_unpack_ehtcap(const uint8_t *eht_cap_ie,
 				      EHTCAP_TX_MCS_NSS_MAP_BITS);
 
 		if (is_eht_cap_from_sta) {
-			if (ehtcap->elem_len != EHTCAP_MCS_NSS_MAX_LEN) {
+			if (ehtcap->elem_len < EHTCAP_MCS_NSS_MAX_LEN) {
 				pe_err("Invalid EHT cap IE len %d for MCS NSS STA",
 				       ehtcap->elem_len);
 				return QDF_STATUS_E_INVAL;
