@@ -2311,8 +2311,14 @@ static void lim_update_fils_auth_mode(struct pe_session *session_entry,
 	if (!session_entry->fils_info)
 		return;
 
-	if (session_entry->fils_info->is_fils_connection)
-		*auth_mode = session_entry->fils_info->auth;
+	if (!session_entry->fils_info->is_fils_connection)
+		return;
+
+	*auth_mode = session_entry->fils_info->auth;
+	if (session_entry->vdev)
+		wlan_crypto_set_vdev_param(session_entry->vdev,
+					   WLAN_CRYPTO_PARAM_AUTH_ALGO,
+					   *auth_mode);
 }
 #else
 static void lim_update_fils_auth_mode(struct pe_session *session_entry,

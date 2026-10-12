@@ -969,4 +969,16 @@ void ucfg_cm_delete_crypto_keys_for_all_links(struct wlan_objmgr_vdev *vdev)
 {
 }
 #endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * ucfg_cm_get_sec_profile_num() - Get negotiated Security Profile number
+ * @vdev: vdev object
+ * @sec_profile_num: pointer to fill negotiated Security Profile number,
+ *		     -1 if not used
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_cm_get_sec_profile_num(struct wlan_objmgr_vdev *vdev,
+				       int8_t *sec_profile_num);
+
 #endif /* _WLAN_CM_ROAM_UCFG_API_H_ */

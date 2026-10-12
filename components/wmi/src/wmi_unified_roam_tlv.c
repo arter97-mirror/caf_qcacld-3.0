@@ -2927,7 +2927,10 @@ wmi_fill_kde_and_auth_algo(struct roam_offload_synch_ind *roam_sync_ind,
 			   wmi_roam_synch_event_fixed_param *synch_event,
 			   WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf,
 			   struct wlan_objmgr_vdev *vdev)
-{}
+{
+	wlan_crypto_set_vdev_param(vdev, WLAN_CRYPTO_PARAM_AUTH_ALGO,
+				   synch_event->auth_algo);
+}
 #endif /* WLAN_FEATURE_11BI_SECURITY */
 
 #ifdef WLAN_FEATURE_11BN_SMD

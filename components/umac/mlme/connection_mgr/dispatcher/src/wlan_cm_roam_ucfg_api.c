@@ -852,3 +852,16 @@ ucfg_cm_roam_update_auth_status(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+QDF_STATUS ucfg_cm_get_sec_profile_num(struct wlan_objmgr_vdev *vdev,
+				       int8_t *sec_profile_num)
+{
+	struct rso_config *rso_cfg;
+
+	rso_cfg = wlan_cm_get_rso_config(vdev);
+	if (!rso_cfg)
+		return QDF_STATUS_E_INVAL;
+
+	*sec_profile_num = rso_cfg->sec_profile_num;
+
+	return QDF_STATUS_SUCCESS;
+}

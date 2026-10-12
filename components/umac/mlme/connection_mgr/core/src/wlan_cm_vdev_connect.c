@@ -791,6 +791,35 @@ static void cm_print_mlo_info(struct wlan_objmgr_vdev *vdev)
 }
 #endif
 
+/**
+ * cm_print_akm_info() - Print AKM, Security Profile and auth algo info
+ * @vdev: vdev object
+ * @crypto_params: vdev crypto params
+ * @akm_str: AKM string
+ *
+ * Security Profile number is printed only when a Security Profile element
+ * was negotiated for the connection; auth algorithm is always printed.
+ *
+ * Return: none
+ */
+static void cm_print_akm_info(struct wlan_objmgr_vdev *vdev,
+			      struct wlan_crypto_params *crypto_params,
+			      const char *akm_str)
+{
+	struct rso_config *rso_cfg;
+
+	rso_cfg = wlan_cm_get_rso_config(vdev);
+	if (!rso_cfg || rso_cfg->sec_profile_num < 0) {
+		mlme_nofl_debug("AKM: %s Auth algo: %d", akm_str,
+				crypto_params->auth_algo);
+		return;
+	}
+
+	mlme_nofl_debug("AKM: %s Security Profile: %d Auth algo: %d",
+			akm_str, rso_cfg->sec_profile_num,
+			crypto_params->auth_algo);
+}
+
 void cm_connect_info(struct wlan_objmgr_vdev *vdev, bool connect_success,
 		     struct qdf_mac_addr *bssid, struct wlan_ssid *ssid,
 		     qdf_freq_t freq)
@@ -903,9 +932,10 @@ void cm_connect_info(struct wlan_objmgr_vdev *vdev, bool connect_success,
 			conn_stats.op_freq,
 			cm_diag_get_ch_width_str(conn_stats.chnl_bw),
 			cm_diag_get_dot11_mode_str(conn_stats.dot11mode));
-	mlme_nofl_debug("AKM: %s Encry-type: %s",
-			cm_diag_get_akm_str(conn_stats.auth_type,
-					    crypto_params->key_mgmt),
+	cm_print_akm_info(vdev, crypto_params,
+			  cm_diag_get_akm_str(conn_stats.auth_type,
+					      crypto_params->key_mgmt));
+	mlme_nofl_debug("Encry-type: %s",
 			cm_diag_get_encr_type_str(conn_stats.encryption_type));
 	mlme_nofl_debug("DUT Tx/Rx NSS: %dx%d | Intersected Tx/Rx NSS: %dx%d",
 			supp_tx_nss, supp_rx_nss, cap_tx_nss, cap_rx_nss);

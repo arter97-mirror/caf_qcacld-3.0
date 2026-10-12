@@ -30,6 +30,8 @@
 #include "wlan_hdd_object_manager.h"
 #include "wlan_hdd_cfg80211.h"
 #include "wlan_hdd_assoc.h"
+#include "wlan_cm_roam_ucfg_api.h"
+#include "wlan_crypto_global_api.h"
 
 /**
  * wlan_hdd_version_info() - Populate driver, FW and HW version
@@ -679,6 +681,52 @@ exit:
 	return oper_ch_width;
 }
 
+/**
+ * wlan_hdd_add_sec_info() - Add Security Profile and auth algo info
+ * @link_info: link info of the connection
+ * @buf: buffer to fill
+ * @buf_avail_len: available buffer length
+ * @sep: key/value separator, ": " or " = " to match the caller's format
+ *
+ * Security Profile number is added only when a Security Profile element
+ * was negotiated for the connection; auth algorithm is always added.
+ *
+ * Return: number of bytes written to @buf
+ */
+static ssize_t wlan_hdd_add_sec_info(struct wlan_hdd_link_info *link_info,
+				     uint8_t *buf, ssize_t buf_avail_len,
+				     const char *sep)
+{
+	struct wlan_objmgr_vdev *vdev;
+	int8_t sec_profile_num = -1;
+	int32_t auth_algo;
+	int len = 0;
+	int ret;
+
+	vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_OSIF_CM_ID);
+	if (!vdev)
+		return 0;
+
+	ucfg_cm_get_sec_profile_num(vdev, &sec_profile_num);
+	auth_algo = wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_AUTH_ALGO);
+	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_CM_ID);
+
+	if (sec_profile_num >= 0) {
+		ret = scnprintf(buf, buf_avail_len,
+				"security_profile%s%d\n", sep, sec_profile_num);
+		if (ret <= 0)
+			return 0;
+		len += ret;
+	}
+
+	ret = scnprintf(buf + len, buf_avail_len - len,
+			"auth_algo%s%d\n", sep, auth_algo);
+	if (ret <= 0)
+		return len;
+
+	return len + ret;
+}
+
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(CFG80211_11BE_BASIC)
 static
 uint8_t *hdd_curr_hw_mode_str(uint8_t curr_hw_mode)
@@ -900,6 +948,17 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 			return buf_avail_len;
 		}
 
+		if (!is_standby) {
+			length += wlan_hdd_add_sec_info(link_info,
+							buf + length,
+							buf_avail_len - length,
+							": ");
+			if (length >= buf_avail_len) {
+				hdd_debug("No sufficient buf_avail_len");
+				return buf_avail_len;
+			}
+		}
+
 		length += wlan_hdd_add_ht_cap_info(conn_info, buf + length,
 						   buf_avail_len - length);
 		if (length >= buf_avail_len) {
@@ -1018,6 +1077,13 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 		return buf_avail_len;
 	}
 
+	length += wlan_hdd_add_sec_info(adapter->deflink, buf + length,
+					buf_avail_len - length, " = ");
+	if (length >= buf_avail_len) {
+		hdd_err("No sufficient buf_avail_len");
+		return buf_avail_len;
+	}
+
 	length += wlan_hdd_add_ht_cap_info(conn_info, buf + length,
 					   buf_avail_len - length);
 
@@ -1131,6 +1197,11 @@ wlan_hdd_p2p_connection_info(struct hdd_adapter *adapter,
 		return length;
 
 	length += ret_val;
+	if (length >= buf_avail_len)
+		return buf_avail_len;
+
+	length += wlan_hdd_add_sec_info(link_info, buf + length,
+					buf_avail_len - length, " = ");
 
 	return length;
 }
