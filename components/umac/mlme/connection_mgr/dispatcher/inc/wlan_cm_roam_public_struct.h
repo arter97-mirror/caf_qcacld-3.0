@@ -2662,6 +2662,20 @@ struct set_pcl_req {
 };
 
 /**
+ * struct roam_update_auth_status_params - roam update auth-status request
+ * @vdev_id: vdev on which the self-roam auth-status is being acked
+ * @bssid: candidate AP BSSID
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
+ */
+struct roam_update_auth_status_params {
+	uint8_t vdev_id;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
+};
+
+/**
  * struct roam_invoke_req - roam invoke request
  * @vdev_id: vdev for which the roaming has to be enabled/disabled
  * @target_bssid: target mac address
@@ -3093,6 +3107,9 @@ struct wlan_roam_synch_complete_params {
  * @send_roam_triggers:
  * @send_roam_disable_config: send roam disable config
  * @send_roam_invoke_cmd:
+ * @send_roam_update_auth_status: Send roam auth-status ack to FW
+ * @allow_pm_after_auth_status: Allow runtime PM suspend after the roam
+ * auth-status ack is sent to FW, or the roam fails/aborts/is disconnected
  * @send_roam_sync_complete_cmd:
  * @send_roam_rt_stats_config: Send roam events vendor command param value to FW
  * @send_roam_ho_delay_config: Send roam Hand-off delay value to FW
@@ -3139,6 +3156,10 @@ struct wlan_cm_roam_tx_ops {
 				struct roam_disable_cfg *req);
 	QDF_STATUS (*send_roam_invoke_cmd)(struct wlan_objmgr_vdev *vdev,
 					   struct roam_invoke_req *req);
+	QDF_STATUS (*send_roam_update_auth_status)(
+				struct wlan_objmgr_vdev *vdev,
+				struct roam_update_auth_status_params *params);
+	void (*allow_pm_after_auth_status)(struct wlan_objmgr_psoc *psoc);
 	QDF_STATUS (*send_roam_sync_complete_cmd)(
 				struct wlan_objmgr_vdev *vdev,
 				struct wlan_roam_synch_complete_params *params);

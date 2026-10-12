@@ -103,6 +103,59 @@ target_if_cm_roam_send_roam_invoke_cmd(struct wlan_objmgr_vdev *vdev,
 }
 
 /**
+ * target_if_cm_roam_send_roam_update_auth_status - Send roam auth-status ack
+ * to wmi.
+ * @vdev: VDEV object pointer
+ * @params: roam update auth-status params
+ *
+ * Sends WMI_ROAM_UPDATE_AUTH_STATUS_CMDID to firmware and releases the
+ * roam auth-status wakelock (taken when the auth-done notification was
+ * received) once the ack has been handed to firmware. The wakelock is
+ * released regardless of send status so a send failure cannot leave it
+ * held.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+target_if_cm_roam_send_roam_update_auth_status(
+			struct wlan_objmgr_vdev *vdev,
+			struct roam_update_auth_status_params *params)
+{
+	wmi_unified_t wmi_handle;
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_roam_update_auth_status_params wmi_params = {0};
+	QDF_STATUS status;
+
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc) {
+		target_if_err("psoc handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	wmi_handle = target_if_cm_roam_get_wmi_handle_from_vdev(vdev);
+	if (!wmi_handle)
+		return QDF_STATUS_E_FAILURE;
+
+	wmi_params.vdev_id = params->vdev_id;
+	wmi_params.bssid = params->bssid;
+	wmi_params.is_mlo = params->is_mlo;
+	wmi_params.mld_addr = params->mld_addr;
+
+	status = wmi_unified_send_roam_update_auth_status(wmi_handle,
+							  &wmi_params);
+
+	/*
+	 * The auth-status handshake with userspace is complete once the ack
+	 * is sent to firmware; release the wakelock regardless of send status
+	 * so a send failure cannot leave the lock held (it also has a timeout
+	 * safety cap).
+	 */
+	target_if_allow_pm_after_auth_status(psoc);
+
+	return status;
+}
+
+/**
  * target_if_cm_roam_send_roam_sync_complete  - Send roam sync complete to wmi.
  * @vdev: VDEV object pointer
  * @params: roam synch complete params
@@ -566,6 +619,10 @@ target_if_cm_roam_register_lfr3_ops(struct wlan_cm_roam_tx_ops *tx_ops)
 {
 	tx_ops->send_vdev_set_pcl_cmd = target_if_cm_roam_send_vdev_set_pcl_cmd;
 	tx_ops->send_roam_invoke_cmd = target_if_cm_roam_send_roam_invoke_cmd;
+	tx_ops->send_roam_update_auth_status =
+				target_if_cm_roam_send_roam_update_auth_status;
+	tx_ops->allow_pm_after_auth_status =
+				target_if_allow_pm_after_auth_status;
 	tx_ops->send_roam_sync_complete_cmd = target_if_cm_roam_send_roam_sync_complete;
 	tx_ops->send_roam_rt_stats_config = target_if_cm_roam_rt_stats_config;
 	tx_ops->send_roam_ho_delay_config = target_if_cm_roam_ho_delay_config;

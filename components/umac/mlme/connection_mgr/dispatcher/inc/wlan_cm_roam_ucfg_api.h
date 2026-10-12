@@ -2,6 +2,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -322,6 +323,22 @@ QDF_STATUS
 ucfg_wlan_cm_roam_invoke(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
 			 struct qdf_mac_addr *bssid, qdf_freq_t ch_freq,
 			 enum wlan_cm_source source);
+
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+/**
+ * ucfg_cm_roam_update_auth_status() - Send roam auth-status ack to FW
+ * @psoc: Pointer to psoc
+ * @params: roam update auth-status parameters
+ *
+ * Acknowledges the roam auth-done notification (self-roam) so firmware may
+ * proceed with completing the association.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_cm_roam_update_auth_status(struct wlan_objmgr_psoc *psoc,
+				struct roam_update_auth_status_params *params);
+#endif
 
 /**
  * ucfg_wlan_cm_ooq_roam_invoke() - Invokes OOQ Roam request with channel list
