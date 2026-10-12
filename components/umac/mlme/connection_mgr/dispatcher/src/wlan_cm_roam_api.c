@@ -3641,6 +3641,12 @@ cm_roam_vendor_handoff_event_handler(struct wlan_objmgr_psoc *psoc,
  * notify userspace so it can exit the M1-deferral state. ROAM_ABORT is not
  * indicated to userspace for now.
  *
+ * The event is sent only if the supplicant advertised
+ * QCA_CONNECT_EXT_FEATURE_ROAM_STATUS support via QCA_NL80211_VENDOR_SUBCMD_
+ * CONNECT_EXT; otherwise the driver/firmware must not use
+ * QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS at all, since an unsupported
+ * supplicant will never ack it.
+ *
  * Return: void
  */
 static void
@@ -3655,6 +3661,11 @@ cm_roam_handle_auth_status(struct roam_offload_roam_event *roam_event)
 	if (!vdev) {
 		mlme_err("vdev object is NULL for vdev %d",
 			 roam_event->vdev_id);
+		return;
+	}
+
+	if (!wlan_vdev_get_roam_status_supported(vdev)) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
 		return;
 	}
 

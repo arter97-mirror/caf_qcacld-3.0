@@ -18564,6 +18564,7 @@ __wlan_hdd_cfg80211_set_connect_ext_features(struct wiphy *wiphy,
 	bool sec_profile = false;
 	bool eppke_allowed = false;
 	bool okc_pmkid_in_assoc = false;
+	bool roam_status_supported = false;
 	int8_t ret = 0;
 	struct nlattr *curr_attr;
 	struct qdf_mac_addr allowed_bss_link_addr[WLAN_MAX_NUM_ALLOWED_BSSIDS];
@@ -18600,6 +18601,9 @@ __wlan_hdd_cfg80211_set_connect_ext_features(struct wiphy *wiphy,
 	if (ext_features &  BIT(QCA_CONNECT_EXT_FEATURE_RSNO))
 		rsno_gen = RSNO_GEN_WIFI7;
 
+	if (ext_features & BIT(QCA_CONNECT_EXT_FEATURE_ROAM_STATUS))
+		roam_status_supported = true;
+
 	hdd_handle_smd_connect_ext_feature(hdd_ctx, adapter,
 					   &ext_features, &smd_enabled);
 
@@ -18632,6 +18636,8 @@ __wlan_hdd_cfg80211_set_connect_ext_features(struct wiphy *wiphy,
 
 		wlan_vdev_set_okc_pmkid_in_assoc(link_info->vdev,
 						 okc_pmkid_in_assoc);
+		wlan_vdev_set_roam_status_supported(link_info->vdev,
+						    roam_status_supported);
 		wma_cli_set_command(link_info->vdev_id,
 				    wmi_vdev_param_connect_ext_features,
 				    ext_features, VDEV_CMD);
