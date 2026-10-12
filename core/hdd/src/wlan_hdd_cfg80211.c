@@ -8955,6 +8955,153 @@ wlan_hdd_cfg80211_set_ext_roam_params(struct wiphy *wiphy,
 	return errno;
 }
 
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+const struct nla_policy
+wlan_hdd_roam_status_policy[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_MAX + 1] = {
+	[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_ACTION] = {.type = NLA_U8},
+	[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_BSSID] =
+			VENDOR_NLA_POLICY_MAC_ADDR,
+	[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_AP_MLD_ADDR] =
+			VENDOR_NLA_POLICY_MAC_ADDR,
+};
+
+/**
+ * __wlan_hdd_cfg80211_roam_status() - Handle roam-status vendor command
+ * @wiphy: pointer to wireless wiphy structure.
+ * @wdev: pointer to wireless_dev structure.
+ * @data: pointer to the data to be passed via vendor interface
+ * @data_len: length of the data to be passed
+ *
+ * Processes the userspace ack (AUTH_ACK action) for the roam auth-status
+ * vendor event and sends WMI_ROAM_UPDATE_AUTH_STATUS_CMDID to firmware so
+ * it may proceed with completing the association.
+ *
+ * Return: 0 on success; error number otherwise.
+ */
+static int
+__wlan_hdd_cfg80211_roam_status(struct wiphy *wiphy, struct wireless_dev *wdev,
+				const void *data, int data_len)
+{
+	struct net_device *dev = wdev->netdev;
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_MAX + 1];
+	struct roam_update_auth_status_params params = {0};
+	struct wlan_objmgr_vdev *vdev, *assoc_vdev;
+	uint8_t action;
+	QDF_STATUS status;
+	int ret;
+
+	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
+		hdd_err("Command not allowed in FTM mode");
+		return -EPERM;
+	}
+
+	if (adapter->device_mode != QDF_STA_MODE) {
+		hdd_err("Command not allowed for device mode %d",
+			adapter->device_mode);
+		return -EINVAL;
+	}
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		return ret;
+
+	if (wlan_cfg80211_nla_parse(tb,
+				    QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_MAX,
+				    data, data_len,
+				    wlan_hdd_roam_status_policy)) {
+		hdd_err("Invalid ATTR");
+		return -EINVAL;
+	}
+
+	if (!tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_ACTION]) {
+		hdd_err("ROAM_STATUS action attr missing");
+		return -EINVAL;
+	}
+	action = nla_get_u8(tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_ACTION]);
+
+	/* Only the userspace-to-driver AUTH_ACK action is handled here */
+	if (action != QCA_WLAN_ROAM_STATUS_ACTION_AUTH_ACK) {
+		hdd_err("Unsupported ROAM_STATUS action %d", action);
+		return -EINVAL;
+	}
+
+	if (!tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_BSSID]) {
+		hdd_err("ROAM_STATUS bssid attr missing");
+		return -EINVAL;
+	}
+	nla_memcpy(params.bssid.bytes,
+		   tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_BSSID],
+		   QDF_MAC_ADDR_SIZE);
+
+	if (tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_AP_MLD_ADDR]) {
+		nla_memcpy(params.mld_addr.bytes,
+			   tb[QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_AP_MLD_ADDR],
+			   QDF_MAC_ADDR_SIZE);
+		params.is_mlo = !qdf_is_macaddr_zero(&params.mld_addr);
+	}
+
+	vdev = hdd_objmgr_get_vdev_by_user(adapter->deflink, WLAN_OSIF_CM_ID);
+	if (!vdev) {
+		hdd_err("vdev is NULL");
+		return -EINVAL;
+	}
+
+	/*
+	 * For MLO, RSO and its roam events are on the assoc link vdev, which
+	 * need not be deflink, so FW expects the ack on the assoc link vdev.
+	 */
+	assoc_vdev = vdev;
+	if (wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+		assoc_vdev = wlan_mlo_get_assoc_link_vdev(vdev);
+		if (!assoc_vdev) {
+			hdd_err("vdev %d assoc link vdev not found",
+				wlan_vdev_get_id(vdev));
+			hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_CM_ID);
+			return -EINVAL;
+		}
+	}
+	params.vdev_id = wlan_vdev_get_id(assoc_vdev);
+	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_CM_ID);
+
+	hdd_debug("vdev %d roam auth-ack bssid " QDF_MAC_ADDR_FMT " is_mlo %d",
+		  params.vdev_id, QDF_MAC_ADDR_REF(params.bssid.bytes),
+		  params.is_mlo);
+
+	status = ucfg_cm_roam_update_auth_status(hdd_ctx->psoc, &params);
+
+	return qdf_status_to_os_return(status);
+}
+
+/**
+ * wlan_hdd_cfg80211_roam_status() - Handle roam-status vendor command
+ * @wiphy: pointer to wireless wiphy structure.
+ * @wdev: pointer to wireless_dev structure.
+ * @data: pointer to the data to be passed via vendor interface
+ * @data_len: length of the data to be passed
+ *
+ * Return: 0 on success; error number otherwise.
+ */
+static int
+wlan_hdd_cfg80211_roam_status(struct wiphy *wiphy, struct wireless_dev *wdev,
+			      const void *data, int data_len)
+{
+	int errno;
+	struct osif_vdev_sync *vdev_sync;
+
+	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_roam_status(wiphy, wdev, data, data_len);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+#endif /* WLAN_FEATURE_ROAM_OFFLOAD */
+
 #define RATEMASK_PARAMS_BITMAP_MAX 16
 #define RATEMASK_PARAMS_MAX QCA_WLAN_VENDOR_ATTR_RATEMASK_PARAMS_MAX
 const struct nla_policy wlan_hdd_set_ratemask_param_policy[
@@ -29540,6 +29687,18 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 		vendor_command_policy(wlan_hdd_set_roam_param_policy,
 				      QCA_WLAN_VENDOR_ATTR_ROAMING_PARAM_MAX)
 	},
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+	{
+		.info.vendor_id = QCA_NL80211_VENDOR_ID,
+		.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS,
+		.flags = WIPHY_VENDOR_CMD_NEED_WDEV |
+			WIPHY_VENDOR_CMD_NEED_NETDEV |
+			WIPHY_VENDOR_CMD_NEED_RUNNING,
+		.doit = wlan_hdd_cfg80211_roam_status,
+		vendor_command_policy(wlan_hdd_roam_status_policy,
+				      QCA_WLAN_VENDOR_ATTR_ROAM_STATUS_MAX)
+	},
+#endif
 	{
 		.info.vendor_id = QCA_NL80211_VENDOR_ID,
 		.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_RATEMASK_CONFIG,
