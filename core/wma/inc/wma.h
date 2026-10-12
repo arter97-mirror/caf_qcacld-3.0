@@ -1150,6 +1150,8 @@ typedef struct {
 	qdf_atomic_t go_num_clients_connected;
 	qdf_wake_lock_t sap_d3_wow_wake_lock;
 	qdf_wake_lock_t go_d3_wow_wake_lock;
+	qdf_runtime_lock_t sap_d3_wow_runtime_lock;
+	qdf_runtime_lock_t go_d3_wow_runtime_lock;
 	enum set_hw_mode_status set_hw_mode_resp_status;
 	struct wma_pf_sym_hist wma_pf_hist;
 	qos_null_tx_compl_cb qos_null_tx_compl_cb;

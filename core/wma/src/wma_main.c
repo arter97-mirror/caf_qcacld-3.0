@@ -4182,6 +4182,8 @@ QDF_STATUS wma_open(struct wlan_objmgr_psoc *psoc,
 	qdf_runtime_lock_init(&wma_handle->wlan_key_op_runtime_lock);
 	qdf_atomic_init(&wma_handle->wlan_key_op_counter);
 	qdf_runtime_lock_init(&wma_handle->sap_prevent_runtime_pm_lock);
+	qdf_runtime_lock_init(&wma_handle->sap_d3_wow_runtime_lock);
+	qdf_runtime_lock_init(&wma_handle->go_d3_wow_runtime_lock);
 	qdf_runtime_lock_init(&wma_handle->ndp_prevent_runtime_pm_lock);
 
 	/* Register peer assoc conf event handler */
@@ -4304,6 +4306,8 @@ err_dbglog_init:
 
 	qdf_wake_lock_destroy(&wma_handle->wmi_cmd_rsp_wake_lock);
 	qdf_wake_lock_destroy(&wma_handle->wlan_key_op_wake_lock);
+	qdf_runtime_lock_deinit(&wma_handle->go_d3_wow_runtime_lock);
+	qdf_runtime_lock_deinit(&wma_handle->sap_d3_wow_runtime_lock);
 	qdf_runtime_lock_deinit(&wma_handle->ndp_prevent_runtime_pm_lock);
 	qdf_runtime_lock_deinit(&wma_handle->sap_prevent_runtime_pm_lock);
 	qdf_runtime_lock_deinit(&wma_handle->wmi_cmd_rsp_runtime_lock);
@@ -5332,6 +5336,8 @@ QDF_STATUS wma_close(void)
 	wma_cleanup_hold_req(wma_handle);
 	qdf_wake_lock_destroy(&wma_handle->wmi_cmd_rsp_wake_lock);
 	qdf_wake_lock_destroy(&wma_handle->wlan_key_op_wake_lock);
+	qdf_runtime_lock_deinit(&wma_handle->go_d3_wow_runtime_lock);
+	qdf_runtime_lock_deinit(&wma_handle->sap_d3_wow_runtime_lock);
 	qdf_runtime_lock_deinit(&wma_handle->ndp_prevent_runtime_pm_lock);
 	qdf_runtime_lock_deinit(&wma_handle->sap_prevent_runtime_pm_lock);
 	qdf_runtime_lock_deinit(&wma_handle->wmi_cmd_rsp_runtime_lock);
