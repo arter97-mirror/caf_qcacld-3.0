@@ -755,9 +755,25 @@ int wlan_hdd_get_sap_go_peer_linkspeed(struct wlan_hdd_link_info *link_info,
  * Return: void
  */
 void wlan_hdd_get_peer_rx_rate_stats(struct wlan_hdd_link_info *link_info);
+
+/**
+ * wlan_hdd_clear_rx_rate_stats() - Invalidate cached RX rate stats after roam
+ * @link_info: Link info pointer in HDD adapter
+ *
+ * Called on roam completion to clear pre-roam RX rate fields so that the
+ * next get_station call fetches fresh DP stats for the new connection.
+ *
+ * Return: void
+ */
+void wlan_hdd_clear_rx_rate_stats(struct wlan_hdd_link_info *link_info);
 #else
 static inline void
 wlan_hdd_get_peer_rx_rate_stats(struct wlan_hdd_link_info *link_info)
+{
+}
+
+static inline void
+wlan_hdd_clear_rx_rate_stats(struct wlan_hdd_link_info *link_info)
 {
 }
 #endif
