@@ -3533,6 +3533,30 @@ void wlan_dp_txrx_soc_detach(ol_txrx_soc_handle soc)
 	dp_ctx->cdp_soc = NULL;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static void wlan_dp_set_passthru_cfg(struct wlan_dp_psoc_context *dp_ctx)
+{
+	cdp_config_param_type val;
+	QDF_STATUS status;
+
+	status = cdp_txrx_get_psoc_param(dp_ctx->cdp_soc,
+					 CDP_CFG_PASSTHRU_AMSDU_SUPPORT, &val);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dp_err("Failed to get passthru amsdu psoc param status:%d",
+		       status);
+		return;
+	}
+
+	dp_ctx->dp_cfg.is_passthru_amsdu_supported =
+					val.cdp_passthru_amsdu_support;
+}
+#else
+static inline
+void wlan_dp_set_passthru_cfg(struct wlan_dp_psoc_context *dp_ctx)
+{
+}
+#endif
+
 QDF_STATUS wlan_dp_txrx_attach_target(ol_txrx_soc_handle soc, uint8_t pdev_id)
 {
 	struct wlan_dp_psoc_context *dp_ctx;
@@ -3557,6 +3581,8 @@ QDF_STATUS wlan_dp_txrx_attach_target(ol_txrx_soc_handle soc, uint8_t pdev_id)
 		qdf_status = QDF_STATUS_E_FAILURE;
 		goto err_soc_detach_target;
 	}
+
+	wlan_dp_set_passthru_cfg(dp_ctx);
 
 	return qdf_status;
 

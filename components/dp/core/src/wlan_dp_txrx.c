@@ -908,8 +908,24 @@ QDF_STATUS dp_start_xmit_passthru(struct wlan_dp_link *dp_link, qdf_nbuf_t nbuf)
 	cdp_peer_get_info_by_peer_addr(soc, dest_mac, dp_link->link_id,
 				       &peer_info);
 
-	if (peer_info.is_peer_assoc_done)
+	if (peer_info.is_peer_assoc_done) {
 		dp_set_peer_search_idx(nbuf, &peer_info);
+
+		if (dp_ctx->dp_cfg.is_passthru_amsdu_supported) {
+			QDF_STATUS status;
+
+			qdf_nbuf_pull_head(nbuf, rt_hdr_len);
+			status = qdf_nbuf_ieee80211_rem_qos_ctl(nbuf);
+			qdf_nbuf_push_head(nbuf, rt_hdr_len);
+
+			if (status == QDF_STATUS_E_ALREADY) {
+				dp_info_rl("Dropping AMSDU frame received");
+				goto drop_pkt_and_release_nbuf;
+			} else if (QDF_IS_STATUS_SUCCESS(status)) {
+				QDF_NBUF_CB_TX_PASSTHRU_AMSDU(nbuf) = 1;
+			}
+		}
+	}
 
 	QDF_NBUF_CB_TX_VDEV_CTX(nbuf) = dp_link->link_id;
 
