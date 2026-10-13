@@ -490,6 +490,8 @@ bool wlan_is_nan_allowed_on_freq(struct wlan_objmgr_pdev *pdev, uint32_t freq)
 	uint8_t cfg_sta_indoor_ch_peer_scc = 0;
 	uint8_t i;
 	QDF_STATUS status;
+	bool is_dfs = false;
+	bool is_indoor = false;
 
 	wmi_handle = get_wmi_unified_hdl_from_pdev(pdev);
 	if (!wmi_handle) {
@@ -523,15 +525,25 @@ bool wlan_is_nan_allowed_on_freq(struct wlan_objmgr_pdev *pdev, uint32_t freq)
 		wlan_mlme_get_srd_master_mode_for_vdev(wlan_pdev_get_psoc(pdev),
 						       QDF_NAN_DISC_MODE,
 						       &nan_allowed);
-	if (wlan_reg_is_dfs_for_freq(pdev, freq)) {
-		if (enable_nan_on_dfs_channels &&
-		    wmi_service_enabled(wmi_handle,
-					wmi_service_ndp_dfs_channel_support)) {
-			return true;
-		} else
+	is_dfs = wlan_reg_is_dfs_for_freq(pdev, freq);
+	is_indoor = wlan_reg_is_freq_indoor(pdev, freq);
+
+	/* If a frequency is both DFS and Indoor, mark as nan allowed
+	 * only if both enable_nan_on_dfs_channels and
+	 * enable_nan_on_indoor_channels is enabled.
+	 */
+	if (is_dfs) {
+		if (!(enable_nan_on_dfs_channels &&
+		      wmi_service_enabled(wmi_handle,
+					  wmi_service_ndp_dfs_channel_support)))
 			return false;
-	} else if (wlan_reg_is_freq_indoor(pdev, freq)) {
-		if ((cfg_sta_indoor_ch_peer_scc & PM_INDOOR_STA_NAN_SCC)) {
+
+		if (!is_indoor)
+			return true;
+	}
+
+	if (is_indoor) {
+		if (cfg_sta_indoor_ch_peer_scc & PM_INDOOR_STA_NAN_SCC) {
 			for (i = 0; i < sta_count; i++) {
 				if (freq_list[i] == freq)
 					return true;
