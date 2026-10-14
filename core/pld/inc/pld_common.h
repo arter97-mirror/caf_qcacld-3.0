@@ -541,11 +541,13 @@ struct pld_soc_info {
  * @PLD_REASON_DEFAULT: default
  * @PLD_REASON_LINK_DOWN: PCIe link down
  * @PLD_REASON_FW_ASSERTION_FAIL: FW assertion fail
+ * @PLD_REASON_USER_RECOVERY: recover device via power off/on without dump
  */
 enum pld_recovery_reason {
 	PLD_REASON_DEFAULT,
 	PLD_REASON_LINK_DOWN,
-	PLD_REASON_FW_ASSERTION_FAIL
+	PLD_REASON_FW_ASSERTION_FAIL,
+	PLD_REASON_USER_RECOVERY
 };
 
 #ifdef FEATURE_WLAN_TIME_SYNC_FTM
@@ -875,6 +877,16 @@ void pld_schedule_recovery_work(struct device *dev,
  *         Non zero failure code for errors
  */
 int pld_wlan_hw_enable(void);
+
+/**
+ * pld_get_recovery_enabled() - Get CNSS recovery status
+ * @dev: WLAN device
+ *
+ * Return:
+ * true if recovery is enabled
+ * false otherwise
+ */
+bool pld_get_recovery_enabled(struct device *dev);
 
 #ifdef FEATURE_WLAN_TIME_SYNC_FTM
 /**

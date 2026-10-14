@@ -1070,6 +1070,9 @@ void pld_pcie_schedule_recovery_work(struct device *dev,
 	case PLD_REASON_FW_ASSERTION_FAIL:
 		cnss_reason = CNSS_REASON_FW_ASSERTION_FAIL;
 		break;
+	case PLD_REASON_USER_RECOVERY:
+		cnss_reason = CNSS_REASON_USER_RECOVERY_NO_DUMP;
+		break;
 	default:
 		cnss_reason = CNSS_REASON_DEFAULT;
 		break;
