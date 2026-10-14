@@ -8659,6 +8659,7 @@ void lim_update_session_he_capable_chan_switch(struct mac_context *mac,
 		session->htCapability = 1;
 		session->vhtCapability = 1;
 		session->he_6ghz_band = 0;
+		session->he_op.oper_info_6g_present = 0;
 	} else if (!wlan_reg_is_6ghz_chan_freq(session->curr_op_freq) &&
 		   wlan_reg_is_6ghz_chan_freq(new_chan_freq)) {
 		session->htCapability = 0;
@@ -10607,6 +10608,7 @@ void lim_update_session_eht_capable_chan_switch(struct mac_context *mac,
 		session->htCapability = 1;
 		session->vhtCapability = 1;
 		session->he_6ghz_band = 0;
+		session->he_op.oper_info_6g_present = 0;
 	} else if (!wlan_reg_is_6ghz_chan_freq(session->curr_op_freq) &&
 		   wlan_reg_is_6ghz_chan_freq(new_chan_freq)) {
 		session->htCapability = 0;

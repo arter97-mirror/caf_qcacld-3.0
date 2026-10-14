@@ -9262,6 +9262,8 @@ populate_dot11f_he_operation(struct mac_context *mac_ctx,
 		if (ap_pwr_type == REG_INDOOR_ENABLED_AP)
 			ap_pwr_type = REG_VERY_LOW_POWER_AP;
 		he_op->oper_info_6g.info.reg_info = ap_pwr_type;
+	} else {
+		he_op->oper_info_6g_present = 0;
 	}
 
 	return QDF_STATUS_SUCCESS;
