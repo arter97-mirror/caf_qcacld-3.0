@@ -5577,6 +5577,7 @@ void wma_vdev_set_cck_param(tp_wma_handle wma, uint8_t vdev_id)
 	enum QDF_OPMODE op_mode;
 	enum cck_mode_index cck_idx;
 	uint32_t cck_support = 0;
+	QDF_STATUS status;
 
 	intr = &wma->interfaces[vdev_id];
 	if (!intr || !intr->vdev) {
@@ -5603,8 +5604,10 @@ void wma_vdev_set_cck_param(tp_wma_handle wma, uint8_t vdev_id)
 				mlme_psoc_obj->cfg.rates.cck_rx_tx_support_mode,
 				cck_idx * NUM_CCK_BITS,
 				NUM_CCK_BITS);
-	wma_vdev_set_param(wma->wmi_handle, vdev_id, wmi_vdev_param_cck_support,
-			    cck_support);
+	status = wma_vdev_set_param(wma->wmi_handle, vdev_id,
+				    wmi_vdev_param_cck_support, cck_support);
+	if (QDF_IS_STATUS_ERROR(status))
+		wma_err("Failed to set CCK support, status: %d", status);
 }
 
 QDF_STATUS wma_post_vdev_start_setup(uint8_t vdev_id)
