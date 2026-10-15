@@ -694,7 +694,6 @@ void wlan_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
 	uint32_t cpu_mask;
 	int grp_idx;
 	int reo_idx;
-	int tx_ring_idx;
 	int bit_idx;
 	int bit, cnt;
 
@@ -754,22 +753,44 @@ void wlan_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
 	}
 
 	/*
-	 * Per-TX-completion-ring CPU assignment via round-robin within
-	 * tx_cpumask:
-	 *   TX 0 -> CPU0, TX 1 -> CPU1, TX 2 -> CPU2, TX 3 -> CPU3
-	 *   (with dp_tx_comp_intr_cpumask=0xf on a 4-core platform)
+	 * Per-TX-completion-ring CPU assignment based on TCL->WBM ring mapping:
+	 *   TCL0 -> WBM0 -> CPU0, TCL1 -> WBM4 -> CPU1, TCL2 -> WBM2 -> CPU2
 	 *
-	 * tx_ring_idx increments consecutively so gaps in tx_grp_bitmap do not
-	 * skew the distribution.
+	 * For each TX interrupt group, look up the WBM ring number from
+	 * int_tx_ring_mask, then find the TCL index that maps to that WBM ring
+	 * via g_tcl_wbm_map_array, and pin to the corresponding CPU.
 	 */
 	if (tx_cpumask) {
-		tx_ring_idx = 0;
+		int wbm_ring_num, tcl_idx, matched_tcl_idx;
+		uint8_t grp_tx_mask;
+		int num_tx_cpus = hweight32(tx_cpumask);
 
 		for_each_set_bit(grp_idx, (unsigned long *)&tx_grp_bitmap,
 				 BITS_PER_TYPE(uint32_t)) {
-			bit_idx = tx_ring_idx % hweight32(tx_cpumask);
-			cnt = 0;
+			grp_tx_mask = cdp_get_int_tx_ring_mask_for_grp(soc,
+								       grp_idx);
+			if (!grp_tx_mask)
+				continue;
 
+			wbm_ring_num = __ffs(grp_tx_mask);
+			matched_tcl_idx = -1;
+
+			for (tcl_idx = 0; tcl_idx < num_tx_cpus; tcl_idx++) {
+				if (cdp_get_wbm_ring_num_for_tcl_index(soc,
+								       tcl_idx) == wbm_ring_num) {
+					matched_tcl_idx = tcl_idx;
+					break;
+				}
+			}
+
+			if (matched_tcl_idx < 0) {
+				dp_debug("TX grp %d wbm %d: no TCL match, skip",
+					 grp_idx, wbm_ring_num);
+				continue;
+			}
+
+			bit_idx = matched_tcl_idx;
+			cnt = 0;
 			cpu_mask = 0;
 			for_each_set_bit(bit, (unsigned long *)&tx_cpumask,
 					 BITS_PER_TYPE(uint32_t)) {
@@ -779,12 +800,12 @@ void wlan_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
 				}
 			}
 
-			dp_debug("TX comp ring %d (grp %d) -> cpu_mask=0x%x",
-				 tx_ring_idx, grp_idx, cpu_mask);
+			dp_debug("TX grp %d wbm %d tcl %d -> cpu_mask=0x%x",
+				 grp_idx, wbm_ring_num, matched_tcl_idx,
+				 cpu_mask);
 			hif_set_grp_affinity_cpumaskwise(dp_ctx->hif_handle,
 							 BIT(grp_idx),
 							 cpu_mask, 0);
-			tx_ring_idx++;
 		}
 	}
 }
