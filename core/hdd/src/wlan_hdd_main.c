@@ -8226,7 +8226,9 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 	switch (session_type) {
 	case QDF_STA_MODE:
 		num_tx_queues = hdd_get_sta_num_tx_queues();
-		hdd_debug("STA num_tx_queues %u", num_tx_queues);
+		break;
+	case QDF_NDI_MODE:
+		num_tx_queues = NDP_NUM_TX_QUEUES;
 		break;
 	case QDF_PASSTHRU_MODE:
 		num_tx_queues = 1;
@@ -8235,6 +8237,9 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 		num_tx_queues = NUM_TX_QUEUES;
 		break;
 	}
+
+	hdd_debug("session_type %d num_tx_queues %u", session_type,
+		  num_tx_queues);
 
 	/* cfg80211 initialization and registration */
 	dev = hdd_alloc_netdev_mqs(sizeof(*adapter), name,
