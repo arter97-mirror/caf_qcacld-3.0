@@ -564,10 +564,14 @@ static QDF_STATUS lim_fill_session_power_info(
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	lim_extract_ap_capability(mac, ft_session, pbssDescription,
-				  &ft_session->limCurrentBssQosCaps,
-				  &currentBssUapsd, &localPowerConstraint,
-				  &is_pwr_constraint);
+	status = lim_extract_ap_capability(mac, ft_session, pbssDescription,
+					   &ft_session->limCurrentBssQosCaps,
+					   &currentBssUapsd, &localPowerConstraint,
+					   &is_pwr_constraint);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("extract ap caps failed %d", status);
+		return status;
+	}
 
 	mlme_obj->reg_tpc_obj.is_power_constraint_abs = !is_pwr_constraint;
 
