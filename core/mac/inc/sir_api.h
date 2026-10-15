@@ -2376,7 +2376,7 @@ typedef enum {
 	WLAN_WMA_MAX_THERMAL_LEVELS
 } t_thermal_level;
 
-#define WLAN_THROTTLE_DUTY_CYCLE_LEVEL_MAX (6)
+#define WLAN_THROTTLE_DUTY_CYCLE_LEVEL_MAX (7)
 
 typedef struct {
 	/* Array of thermal levels */

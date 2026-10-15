@@ -141,6 +141,9 @@ hdd_send_thermal_mitigation_val(struct hdd_context *hdd_ctx, uint32_t level,
 	}
 
 	switch (level) {
+	case QCA_WLAN_VENDOR_THERMAL_LEVEL_EMERGENCY_L2:
+		dc_off_percent = thermal_temp.throttle_dutycycle_level[6];
+		break;
 	case QCA_WLAN_VENDOR_THERMAL_LEVEL_EMERGENCY:
 		dc_off_percent = thermal_temp.throttle_dutycycle_level[5];
 		break;
@@ -947,7 +950,7 @@ void hdd_thermal_mitigation_unregister_wpps(struct hdd_context *hdd_ctx,
 void hdd_thermal_mitigation_register(struct hdd_context *hdd_ctx,
 				     struct device *dev)
 {
-	pld_thermal_register(dev, HDD_THERMAL_STATE_EMERGENCY,
+	pld_thermal_register(dev, HDD_THERMAL_STATE_EMERGENCY_L2,
 			     THERMAL_MONITOR_APPS);
 	hdd_thermal_mitigation_register_wpps(hdd_ctx, dev);
 }

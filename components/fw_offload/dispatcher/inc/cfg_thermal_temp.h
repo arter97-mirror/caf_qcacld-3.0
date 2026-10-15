@@ -407,6 +407,26 @@
 			CFG_VALUE_OR_DEFAULT, \
 			"Thermal mitigation throttle duty cycle level5")
 
+/*
+ * <ini>
+ * gThrottleDutyCycleLevel6 - Set Thermal mitigation throttle duty cycle level6
+ * @Min: 0
+ * @Max: 100
+ * @Default: 95
+ *
+ * This ini will apply the thermal throttle duty cycle value in FW
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_THROTTLE_DUTY_CYCLE_LEVEL6 CFG_INI_UINT( \
+			"gThrottleDutyCycleLevel6", \
+			0, \
+			100, \
+			95, \
+			CFG_VALUE_OR_DEFAULT, \
+			"Thermal mitigation throttle duty cycle level6")
+
 /* <ini>
  *gThermalSamplingTime - Configure the thermal mitigation sampling time in ms.
  *
@@ -787,6 +807,7 @@
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL3) \
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL4) \
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL5) \
+	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL6) \
 	CFG(CFG_THERMAL_SAMPLING_TIME) \
 	CFG(CFG_THERMAL_APPS_PRIORITY) \
 	CFG(CFG_THERMAL_WPPS_PRIOITY) \
