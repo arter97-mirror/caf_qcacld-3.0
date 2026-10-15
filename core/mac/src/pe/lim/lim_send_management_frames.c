@@ -4161,6 +4161,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		if (pe_session->cap_rx_nss >= 4) {
 			frm->VHTCaps.suBeamformeeCap = 0;
 			frm->VHTCaps.muBeamformeeCap = 0;
+			frm->VHTCaps.csnofBeamformerAntSup = 0;
 		}
 
 		if (pe_session->gLimOperatingMode.present &&
