@@ -57,6 +57,7 @@
 #include <wlan_vdev_mgr_utils_api.h>
 #include "cfg_mlme_he_caps.h"
 #include "cfg_ucfg_api.h"
+#include <wlan_dnw_api.h>
 
 #define BW_160 160
 
@@ -1726,6 +1727,8 @@ populate_dot11f_vht_operation(struct mac_context *mac,
 						band_mask);
 	}
 
+	ch_params.ch_width = wlan_dnw_update_bandwidth(pe_session->vdev,
+						       ch_params.ch_width);
 	if (band == (REG_BAND_2G) && ch_params.ch_width == CH_WIDTH_40MHZ) {
 		if (ch_params.mhz_freq_seg0 ==  pe_session->curr_op_freq + 10)
 			sec_chan_freq = pe_session->curr_op_freq + 20;
@@ -8211,6 +8214,7 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 {
 	uint8_t *ppet, nss;
 	uint32_t value = 0;
+	enum phy_ch_width max_ch_width;
 
 	he_cap->present = 1;
 	nss = session ? session->nss : WLAN_MAX_VDEV_NSS;
@@ -8224,6 +8228,18 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 		/** TODO: String items needs attention. **/
 		qdf_mem_copy(he_cap, &session->he_config, sizeof(*he_cap));
 		populate_dot11f_twt_he_cap(mac_ctx, session, he_cap);
+		/*
+		 * If the AP or P2P GO initially starts with an 80 MHz
+		 * bandwidth and later upgrades to 160 MHz, set the HE
+		 * capabilities to reflect a 160 MHz bandwidth.
+		 */
+		if (session->opmode == QDF_STA_MODE ||
+		    session->opmode == QDF_P2P_CLIENT_MODE) {
+			max_ch_width = wlan_mlme_get_max_bw();
+			if ((ch_width == CH_WIDTH_80MHZ) &&
+			    (max_ch_width >= CH_WIDTH_160MHZ))
+				ch_width = CH_WIDTH_160MHZ;
+		}
 	}
 
 	/*
@@ -8344,8 +8360,11 @@ populate_dot11f_he_operation(struct mac_context *mac_ctx,
 			     struct pe_session *session, tDot11fIEhe_op *he_op)
 {
 	enum reg_6g_ap_type ap_pwr_type;
+	enum phy_ch_width ch_width;
+
 	qdf_mem_copy(he_op, &session->he_op, sizeof(*he_op));
 
+	ch_width = wlan_dnw_update_bandwidth(session->vdev, session->ch_width);
 	he_op->present = 1;
 	he_op->vht_oper_present = 0;
 	if (session->he_6ghz_band ||
@@ -8353,11 +8372,11 @@ populate_dot11f_he_operation(struct mac_context *mac_ctx,
 	    WLAN_REG_IS_6GHZ_CHAN_FREQ(session->curr_op_freq))) {
 		he_op->oper_info_6g_present = 1;
 		if (session->bssType != eSIR_INFRA_AP_MODE) {
-			he_op->oper_info_6g.info.ch_width = session->ch_width;
+			he_op->oper_info_6g.info.ch_width = ch_width;
 			he_op->oper_info_6g.info.center_freq_seg0 =
 						session->ch_center_freq_seg0;
-			if (session->ch_width == CH_WIDTH_80P80MHZ ||
-			    session->ch_width == CH_WIDTH_160MHZ) {
+			if (ch_width == CH_WIDTH_80P80MHZ ||
+			    ch_width == CH_WIDTH_160MHZ) {
 				he_op->oper_info_6g.info.center_freq_seg1 =
 					session->ch_center_freq_seg1;
 				he_op->oper_info_6g.info.ch_width =
@@ -10589,6 +10608,8 @@ QDF_STATUS populate_dot11f_eht_operation(struct mac_context *mac_ctx,
 	eht_op->eht_op_information_present = 1;
 
 	oper_ch_width = wlan_mlme_get_ap_oper_ch_width(session->vdev);
+	oper_ch_width = wlan_dnw_update_bandwidth(session->vdev,
+						  oper_ch_width);
 	if (oper_ch_width == CH_WIDTH_320MHZ) {
 		eht_op->channel_width = WLAN_EHT_CHWIDTH_320;
 		eht_op->ccfs0 = session->ch_center_freq_seg0;

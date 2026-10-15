@@ -66,6 +66,7 @@
 #include <wlan_mlo_mgr_peer.h>
 #endif
 #include <wlan_ll_sap_api.h>
+#include <wlan_dnw_api.h>
 
 /* SME REQ processing function templates */
 static bool __lim_process_sme_sys_ready_ind(struct mac_context *, uint32_t *);
@@ -9685,9 +9686,12 @@ lim_update_bcn_with_new_ch_width(struct mac_context *mac_ctx,
 
 	session->gLimOperatingMode.present = 1;
 	session->gLimOperatingMode.chanWidth = ch_width;
+	if (session->nss)
+		session->gLimOperatingMode.rxNSS = session->nss - 1;
 
-	pe_debug("ch width %d",
-		 session->gLimOperatingMode.chanWidth);
+	pe_debug("ch width %d nss %d",
+		 session->gLimOperatingMode.chanWidth,
+		 session->gLimOperatingMode.rxNSS);
 
 	session->bw_update_include_ch_sw_ie = true;
 	status = qdf_mc_timer_start(&session->ap_ecsa_timer,
@@ -9717,6 +9721,33 @@ end:
 				       REASON_CH_WIDTH_UPDATE);
 }
 
+static bool lim_is_valid_dnw(struct pe_session *session,
+			     enum phy_ch_width ch_width,
+			     enum phy_ch_width new_ch_width)
+{
+	struct mac_context *mac_ctx;
+	struct wlan_channel *des_chan;
+
+	if (!session || !session->vdev) {
+		pe_err("NULL session or vdev");
+		return false;
+	}
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx || !mac_ctx->pdev) {
+		pe_err("NULL mac_ctx or pdev");
+		return false;
+	}
+	des_chan = wlan_vdev_mlme_get_des_chan(session->vdev);
+	if (!des_chan) {
+		pe_err("NULL des_chan");
+		return false;
+	}
+
+	return wlan_is_valid_dnw(mac_ctx->pdev, des_chan->ch_freq,
+				 ch_width, new_ch_width);
+}
+
 static enum phy_ch_width
 lim_calculate_peer_ch_width(struct pe_session *session,
 			    uint8_t *mac_addr,
@@ -9734,7 +9765,9 @@ lim_calculate_peer_ch_width(struct pe_session *session,
 	qdf_mem_copy(&data.peer_mac_address.bytes, mac_addr, QDF_MAC_ADDR_SIZE);
 	status = wlan_mlme_get_peer_indicated_ch_width(
 				wlan_vdev_get_psoc(session->vdev), &data);
-	if (QDF_IS_STATUS_SUCCESS(status))
+	/* Allow BW upgrade for DFS No Wait case */
+	if (QDF_IS_STATUS_SUCCESS(status) &&
+	    !lim_is_valid_dnw(session, data.new_bw, new_ch_width))
 		updated_bw = data.new_bw;
 
 	pe_debug("Peer: " QDF_MAC_ADDR_FMT " dot11 max bw %d, peer updated bw %d, new target bw %d",
@@ -9790,6 +9823,7 @@ lim_process_sap_ch_width_update(struct mac_context *mac_ctx,
 	struct scheduler_msg msg_return = {0};
 	uint8_t primary_channel;
 	struct ch_params ch_params = {0};
+	enum phy_ch_width non_eht_ch_width;
 
 	if (!msg_buf) {
 		pe_err("Buffer is Pointing to NULL");
@@ -9804,7 +9838,8 @@ lim_process_sap_ch_width_update(struct mac_context *mac_ctx,
 		goto fail;
 	}
 
-	if (session->opmode != QDF_SAP_MODE) {
+	if ((session->opmode != QDF_SAP_MODE) &&
+	    (session->opmode != QDF_P2P_GO_MODE)) {
 		pe_err("Invalid opmode %d", session->opmode);
 		goto fail;
 	}
@@ -9826,6 +9861,26 @@ lim_process_sap_ch_width_update(struct mac_context *mac_ctx,
 						ch_params.center_freq_seg0;
 	session->gLimChannelSwitch.ch_center_freq_seg1 =
 						ch_params.center_freq_seg1;
+
+	/*
+	 * Follow VHT channel width encoding:
+	 * 0: 20/40 MHz， 1: 80/160/80+80 MHz
+	 */
+	if (req->ch_width > CH_WIDTH_40MHZ)
+		session->gLimWiderBWChannelSwitch.newChanWidth = 1;
+	else
+		session->gLimWiderBWChannelSwitch.newChanWidth = 0;
+	session->gLimWiderBWChannelSwitch.newCenterChanFreq0 =
+			ch_params.center_freq_seg0;
+	session->gLimWiderBWChannelSwitch.newCenterChanFreq1 =
+			ch_params.center_freq_seg1;
+
+	non_eht_ch_width = req->ch_width;
+	if (non_eht_ch_width >= CH_WIDTH_160MHZ &&
+	    wma_get_vht_ch_width() < WNI_CFG_VHT_CHANNEL_WIDTH_160MHZ) {
+		non_eht_ch_width = CH_WIDTH_80MHZ;
+	}
+	session->gLimChannelSwitch.legacy_ch_width = non_eht_ch_width;
 
 	wlan_mlme_set_ap_oper_ch_width(session->vdev, req->ch_width);
 
@@ -11171,6 +11226,11 @@ static void lim_process_sme_dfs_csa_ie_request(struct mac_context *mac_ctx,
 	/* Remove the existing puncturing if any */
 	if (LIM_IS_AP_ROLE(session_entry))
 		lim_remove_puncture(mac_ctx, session_entry);
+
+	/* Downdgrade bandwidth for DFS No Wait enabled case */
+	if (wlan_is_dnw_in_progress(mac_ctx->pdev, session_id) &&
+	    (dfs_csa_ie_req->ch_params.ch_width == CH_WIDTH_160MHZ))
+		dfs_csa_ie_req->ch_params.ch_width = CH_WIDTH_80MHZ;
 
 	punct_bitmap =
 		wlan_reg_get_input_punc_bitmap(&dfs_csa_ie_req->ch_params);
