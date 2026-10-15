@@ -3634,14 +3634,6 @@ lim_save_and_advertise_max_he_bw(struct mac_context *mac_ctx,
 	saved->chan_width_1 = session->he_config.chan_width_1;
 	saved->chan_width_2 = session->he_config.chan_width_2;
 	saved->chan_width_3 = session->he_config.chan_width_3;
-	*(uint16_t *)saved->rx_he_mcs_map_160 =
-		*(uint16_t *)session->he_config.rx_he_mcs_map_160;
-	*(uint16_t *)saved->tx_he_mcs_map_160 =
-		*(uint16_t *)session->he_config.tx_he_mcs_map_160;
-	*(uint16_t *)saved->rx_he_mcs_map_80_80 =
-		*(uint16_t *)session->he_config.rx_he_mcs_map_80_80;
-	*(uint16_t *)saved->tx_he_mcs_map_80_80 =
-		*(uint16_t *)session->he_config.tx_he_mcs_map_80_80;
 
 	if (!session->he_capable)
 		return;
@@ -3657,15 +3649,6 @@ lim_save_and_advertise_max_he_bw(struct mac_context *mac_ctx,
 			mac_ctx->he_cap_5g.chan_width_2;
 		session->he_config.chan_width_3 =
 			mac_ctx->he_cap_5g.chan_width_3;
-
-		*(uint16_t *)session->he_config.rx_he_mcs_map_160 =
-			*(uint16_t *)mac_ctx->he_cap_5g.rx_he_mcs_map_160;
-		*(uint16_t *)session->he_config.tx_he_mcs_map_160 =
-			*(uint16_t *)mac_ctx->he_cap_5g.tx_he_mcs_map_160;
-		*(uint16_t *)session->he_config.rx_he_mcs_map_80_80 =
-			*(uint16_t *)mac_ctx->he_cap_5g.rx_he_mcs_map_80_80;
-		*(uint16_t *)session->he_config.tx_he_mcs_map_80_80 =
-			*(uint16_t *)mac_ctx->he_cap_5g.tx_he_mcs_map_80_80;
 	}
 }
 
@@ -3683,14 +3666,6 @@ lim_restore_he_bw(struct pe_session *session, const tDot11fIEhe_cap *saved)
 	session->he_config.chan_width_1 = saved->chan_width_1;
 	session->he_config.chan_width_2 = saved->chan_width_2;
 	session->he_config.chan_width_3 = saved->chan_width_3;
-	*(uint16_t *)session->he_config.rx_he_mcs_map_160 =
-		*(uint16_t *)saved->rx_he_mcs_map_160;
-	*(uint16_t *)session->he_config.tx_he_mcs_map_160 =
-		*(uint16_t *)saved->tx_he_mcs_map_160;
-	*(uint16_t *)session->he_config.rx_he_mcs_map_80_80 =
-		*(uint16_t *)saved->rx_he_mcs_map_80_80;
-	*(uint16_t *)session->he_config.tx_he_mcs_map_80_80 =
-		*(uint16_t *)saved->tx_he_mcs_map_80_80;
 }
 #else
 static inline void
