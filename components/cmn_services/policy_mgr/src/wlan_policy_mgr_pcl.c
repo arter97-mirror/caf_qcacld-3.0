@@ -6707,7 +6707,7 @@ policy_mgr_enforce_high_priority_entry(struct weighed_pcl *pcl,
 	uint32_t i;
 	uint32_t write_idx = 0;
 	int32_t high_priority_idx = -1;
-	struct weighed_pcl high_priority_entry;
+	struct weighed_pcl high_priority_entry = {0};
 
 	for (i = 0; i < *count; i++) {
 		if (pcl[i].freq == freq) {
