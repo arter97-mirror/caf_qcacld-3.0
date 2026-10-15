@@ -3196,4 +3196,21 @@ config SCAN_RANDOM_MAC_ADDR
 config FEATURE_DAL_DP_SUPPORT
 	bool "Enable FEATURE_DAL_DP_SUPPORT feature"
 	default n
+
+config WMI_FILTERED_CMD_EVT_MAX_NUM_ENTRY
+	int "WMI_FILTERED_CMD_EVT_MAX_NUM_ENTRY"
+	default 1024
+
+config MAX_QDF_TRACE_RECORDS
+	int "Maximum number of Trace records"
+	default 4000
+
+config CFG_NUM_HTC_CREDIT_HISTORY
+	int "Number of HTC credit history"
+	default 1024
+
+config CFG_NUM_DP_TRACE_RECORD
+	int "Maximum number of DP Trace records"
+	default 2000
+
 endif # QCA_CLD_WLAN
