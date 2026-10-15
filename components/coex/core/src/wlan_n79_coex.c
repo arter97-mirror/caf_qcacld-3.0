@@ -581,9 +581,21 @@ void wlan_coex_n79_restore_vdev(struct wlan_objmgr_psoc *psoc,
 				vdev_obj->saved_tx_nss;
 		}
 	}
-	params.num_rx_chains[NSS_CHAINS_BAND_5GHZ] = vdev_obj->saved_rx_chains;
-	params.num_tx_chains[NSS_CHAINS_BAND_5GHZ] = vdev_obj->saved_tx_chains;
-	params.num_tx_chains_11a = vdev_obj->saved_tx_chains_11a;
+	if (!vdev_obj->saved_force &&
+	    (opmode == QDF_STA_MODE || opmode == QDF_P2P_CLIENT_MODE)) {
+		params.num_rx_chains[NSS_CHAINS_BAND_5GHZ] =
+			params.rx_nss[NSS_CHAINS_BAND_5GHZ];
+		params.num_tx_chains[NSS_CHAINS_BAND_5GHZ] =
+			params.tx_nss[NSS_CHAINS_BAND_5GHZ];
+		params.num_tx_chains_11a =
+			params.num_tx_chains[NSS_CHAINS_BAND_5GHZ];
+	} else {
+		params.num_rx_chains[NSS_CHAINS_BAND_5GHZ] =
+			vdev_obj->saved_rx_chains;
+		params.num_tx_chains[NSS_CHAINS_BAND_5GHZ] =
+			vdev_obj->saved_tx_chains;
+		params.num_tx_chains_11a = vdev_obj->saved_tx_chains_11a;
+	}
 	params.num_tx_chains_11b = vdev_obj->saved_tx_chains_11b;
 	params.num_tx_chains_11g = vdev_obj->saved_tx_chains_11g;
 	params.disable_rx_mrc[NSS_CHAINS_BAND_5GHZ]   = false;
