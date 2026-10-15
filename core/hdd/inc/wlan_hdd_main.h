@@ -2493,6 +2493,7 @@ struct hdd_tx_powerboost {
  * @dar_data: DAR(Dynamic Analytics Report) data
  * @nan_caps: Cached NAN PHY capabilities (HT/VHT/HE) for advertising
  *            to kernel/userspace
+ * @ipa_pipe_reset: true when IPA pipes are currently disconnected
  */
 struct hdd_context {
 	struct wlan_objmgr_psoc *psoc;
@@ -2829,6 +2830,9 @@ struct hdd_context {
 #endif
 	} nan_caps;
 #endif
+#ifdef WLAN_WOW_IPA_SUSPEND_RESUME
+	bool ipa_pipe_reset;
+#endif /* WLAN_WOW_IPA_SUSPEND_RESUME */
 };
 
 /**
