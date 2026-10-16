@@ -1531,6 +1531,10 @@ void dp_wifi_transport_display_stats(struct wlan_dp_psoc_context *dp_ctx)
 		stats->direct_link_up_sent, stats->direct_link_down_sent,
 		stats->ctrl_msg_fail);
 
+	hif_wifi_transport_print_ring_stats(wtc->hif_handle);
+	dp_direct_link_refill_ring_print_stats(dp_ctx->cdp_soc,
+					       wtc->rx_refill_ring);
+
 	dp_wifi_transport_ctx_put(wtc);
 }
 
