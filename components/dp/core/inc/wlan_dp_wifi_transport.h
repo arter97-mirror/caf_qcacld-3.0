@@ -176,6 +176,10 @@ struct wifi_transport_stats {
  * struct wifi_transport_host_context - per-session core state object
  * @ref_cnt: reference count; last put triggers dp_wifi_transport_release()
  * @ce_msg_lock: Spinlock protecting ce_msg_free_head
+ * @tx_path_lock: _bh spinlock serialising concurrent callers of
+ *        dp_wifi_transport_tx(); enforces the single-threaded TX
+ *        contract for cur_msg_buf without requiring the wifi_transport
+ *        .ko to guarantee serialization at the call site
  * @deregister_done: signalled when ref_cnt reaches zero at teardown
  * @dl_down_completion: signalled on XPAN_DIRECT_LINK_DOWN_RESPONSE
  * @ops: .ko callbacks stored at init time
@@ -198,9 +202,7 @@ struct wifi_transport_stats {
  * @init_mask: bitmask of completed init steps (enum wifi_transport_init_step)
  * @bmps_state: current BMPS state; atomic because set_params() runs lockless
  * @cur_msg_buf: TX burst buffer currently being assembled; TX-only state
- *        touched exclusively from dp_wifi_transport_tx() and the deinit
- *        path; WiFi Transport driver contract is single-threaded TX, so
- *        no BH lock is needed
+ *        touched exclusively from dp_wifi_transport_tx() under tx_path_lock
  * @ready_head: head of the queue of fully-assembled CE0 framing buffers
  *        waiting to be flushed to FW, in submission order
  * @ready_tail: tail pointer for the ready queue; NULL when queue is empty
@@ -208,13 +210,15 @@ struct wifi_transport_stats {
  *
  * Lock hierarchy (must acquire in order — never reverse):
  *   L1: dp_ctx->wifi_transport_host_ctx_lock  (pointer guard)
- *   L2: wtc->ce_msg_lock                      (pool free-lists)
- *   L3: wtc->ce_index_lock                    (CE send serialization)
- * L2 and L3 are siblings and must never be nested with each other.
+ *   L2: wtc->tx_path_lock                     (TX serialisation)
+ *   L3: wtc->ce_msg_lock                      (pool free-lists)
+ *   L4: wtc->ce_index_lock                    (CE send serialization)
+ * L3 and L4 are siblings and must never be nested with each other.
  */
 struct wifi_transport_host_context {
 	qdf_atomic_t                 ref_cnt;
 	qdf_spinlock_t               ce_msg_lock;
+	qdf_spinlock_t               tx_path_lock;
 	qdf_event_t                  deregister_done;
 	qdf_event_t                  dl_down_completion;
 	struct wifi_transport_ops    ops;

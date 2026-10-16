@@ -876,6 +876,8 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 		goto err_ctx;
 	}
 
+	qdf_spin_lock_bh(&wtc->tx_path_lock);
+
 	if (qdf_unlikely(!nbuf))
 		goto flush;
 
@@ -884,7 +886,7 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 		dp_err("TX buf pool exhausted");
 		ret = -ENOSPC;
 		wtc->stats.tx_pool_exhausted++;
-		goto err_ctx;
+		goto err_unlock;
 	}
 
 	tx_nbuf = wtc->buf_array[cookie].nbuf;
@@ -923,7 +925,7 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 			dp_err("ce_msg_pool exhausted");
 			dp_wifi_transport_cookie_free(wtc, cookie);
 			ret = -ENOSPC;
-			goto err_ctx;
+			goto err_unlock;
 		}
 
 		hdr = (xpan_msg_hdr *)
@@ -979,6 +981,8 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 flush:
 	if (flush)
 		ret = dp_wifi_transport_flush_tx(wtc);
+err_unlock:
+	qdf_spin_unlock_bh(&wtc->tx_path_lock);
 err_ctx:
 		dp_wifi_transport_ctx_put(wtc);
 err_no_ctx:
@@ -1122,6 +1126,7 @@ QDF_STATUS dp_wifi_transport_init(struct wlan_dp_psoc_context *dp_ctx,
 	wtc->qdf_dev = dp_ctx->qdf_dev;
 	wtc->hif_handle = cds_get_context(QDF_MODULE_ID_HIF);
 	qdf_spinlock_create(&wtc->ce_msg_lock);
+	qdf_spinlock_create(&wtc->tx_path_lock);
 	qdf_event_create(&wtc->deregister_done);
 	qdf_event_create(&wtc->dl_down_completion);
 
@@ -1171,6 +1176,7 @@ err:
 	qdf_spin_lock_bh(&dp_ctx->wifi_transport_host_ctx_lock);
 	dp_ctx->wifi_transport_host_ctx = NULL;
 	qdf_spin_unlock_bh(&dp_ctx->wifi_transport_host_ctx_lock);
+	qdf_spinlock_destroy(&wtc->tx_path_lock);
 	qdf_spinlock_destroy(&wtc->ce_msg_lock);
 	qdf_event_destroy(&wtc->dl_down_completion);
 	qdf_event_destroy(&wtc->deregister_done);
@@ -1252,6 +1258,7 @@ void dp_wifi_transport_deinit(struct wlan_dp_psoc_context *dp_ctx,
 
 	qdf_event_destroy(&wtc->dl_down_completion);
 	qdf_event_destroy(&wtc->deregister_done);
+	qdf_spinlock_destroy(&wtc->tx_path_lock);
 	qdf_spinlock_destroy(&wtc->ce_msg_lock);
 	qdf_mem_free(wtc);
 	dp_info("deinit complete unflushed_tx=%u", unflushed);
