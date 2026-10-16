@@ -75,6 +75,30 @@ static struct wlan_dp_memory_profile_info g_dp_profile_info;
 /* Global DP context */
 static struct wlan_dp_psoc_context *gp_dp_ctx;
 
+#ifdef FEATURE_WIFI_TRANSPORT
+static inline void
+dp_wifi_transport_host_ctx_lock_create(struct wlan_dp_psoc_context *dp_ctx)
+{
+	qdf_spinlock_create(&dp_ctx->wifi_transport_host_ctx_lock);
+}
+
+static inline void
+dp_wifi_transport_host_ctx_lock_destroy(struct wlan_dp_psoc_context *dp_ctx)
+{
+	qdf_spinlock_destroy(&dp_ctx->wifi_transport_host_ctx_lock);
+}
+#else
+static inline void
+dp_wifi_transport_host_ctx_lock_create(struct wlan_dp_psoc_context *dp_ctx)
+{
+}
+
+static inline void
+dp_wifi_transport_host_ctx_lock_destroy(struct wlan_dp_psoc_context *dp_ctx)
+{
+}
+#endif
+
 QDF_STATUS dp_allocate_ctx(void)
 {
 	struct wlan_dp_psoc_context *dp_ctx;
@@ -87,6 +111,7 @@ QDF_STATUS dp_allocate_ctx(void)
 
 	qdf_spinlock_create(&dp_ctx->intf_list_lock);
 	qdf_spinlock_create(&dp_ctx->dp_link_del_lock);
+	dp_wifi_transport_host_ctx_lock_create(dp_ctx);
 	qdf_list_create(&dp_ctx->intf_list, 0);
 	TAILQ_INIT(&dp_ctx->inactive_dp_link_list);
 	wlan_dp_spm_flow_table_attach(dp_ctx);
@@ -107,6 +132,7 @@ void dp_free_ctx(void)
 
 	wlan_dp_spm_flow_table_detach(dp_ctx);
 	wlan_dp_stc_ctx_deinit(dp_ctx);
+	dp_wifi_transport_host_ctx_lock_destroy(dp_ctx);
 	qdf_spinlock_destroy(&dp_ctx->dp_link_del_lock);
 	qdf_spinlock_destroy(&dp_ctx->intf_list_lock);
 	qdf_list_destroy(&dp_ctx->intf_list);
