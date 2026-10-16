@@ -2976,6 +2976,13 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
         ]
 
     deps = deps + select({
+        ":wifi_transport_enabled": [
+            # Add dependency of wifi transport here
+        ],
+        "//conditions:default": [],
+    })
+
+    deps = deps + select({
         ":wonder_enabled": [
 	    # Add dependency of wonder here
         ],
@@ -2990,6 +2997,20 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
                 "core/hdd/src/wlan_hdd_wondertap.c",
             ],
             "//conditions:default": ["core/hdd/inc/wlan_hdd_wondertap.h"],
+        }),
+        visibility = ["//visibility:private"],
+    )
+
+    wifi_transport_srcs = "wifi_transport_srcs_{}".format(tvc)
+    native.filegroup(
+        name = wifi_transport_srcs,
+        srcs = select({
+            ":wifi_transport_enabled": [
+                "components/dp/core/src/wlan_dp_wifi_transport.c",
+                "components/dp/dispatcher/src/wlan_dp_wifi_transport_ucfg_api.c",
+                "os_if/dp/src/os_if_dp_wifi_transport.c",
+            ],
+            "//conditions:default": ["os_if/dp/inc/os_if_dp_wifi_transport.h"],
         }),
         visibility = ["//visibility:private"],
     )
@@ -3014,6 +3035,16 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     existing_inner = dict(existing_inner)
     existing_inner[True] = existing_true_list
     combined_conditional_srcs[wonder_kcfg_key] = existing_inner
+
+    wt_kcfg_key = "CONFIG_FEATURE_WIFI_TRANSPORT"
+    existing_inner = combined_conditional_srcs.get(wt_kcfg_key, {})
+    existing_true_list = existing_inner.get(True, [])
+    existing_true_list = existing_true_list + [
+            ":{}".format(wifi_transport_srcs),
+    ]
+    existing_inner = dict(existing_inner)
+    existing_inner[True] = existing_true_list
+    combined_conditional_srcs[wt_kcfg_key] = existing_inner
 
     print("name=", name)
     print("hw=", hw)
