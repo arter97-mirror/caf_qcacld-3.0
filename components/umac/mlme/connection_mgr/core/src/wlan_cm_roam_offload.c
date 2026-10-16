@@ -58,6 +58,7 @@
 #include "wlan_policy_mgr_i.h"
 #include <wlan_mlo_link_recfg.h>
 #include <wlan_smd_roam.h>
+#include "wlan_vdev_mgr_utils_api.h"
 
 #define MIN_FIRST_BMISS_CNT 2
 #define MIN_FINAL_BMISS_CNT 5
@@ -7693,6 +7694,52 @@ void cm_roam_result_info_event(struct wlan_objmgr_psoc *psoc,
 
 #endif
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * wlan_cm_get_smd_assoc() - Check whether the current association is an SMD
+ * association
+ * @vdev: VDEV object
+ *
+ * Retrieve the SMD context from the vdev's MLO device context and check
+ * whether a valid SMD identifier is present. A non-zero SMD identifier
+ * indicates that the association is an SMD association.
+ *
+ * Return: true if SMD association, false otherwise
+ */
+static bool wlan_cm_get_smd_assoc(struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct smd_context *smd_ctx;
+	bool smd_assoc = false;
+
+	if (!vdev)
+		return false;
+
+	if (!wlan_vdev_is_smd_enabled(vdev))
+		return false;
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
+	if (!mlo_dev_ctx || !mlo_dev_ctx->smd_ctx)
+		return false;
+
+	smd_ctx = mlo_dev_ctx->smd_ctx;
+	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+
+	if (!qdf_is_macaddr_zero(&smd_ctx->smd_identifier))
+		smd_assoc = true;
+
+	qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+
+	return smd_assoc;
+}
+#else
+static inline
+bool wlan_cm_get_smd_assoc(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif
+
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 static QDF_STATUS
 cm_find_roam_candidate(struct wlan_objmgr_pdev *pdev,
@@ -7764,22 +7811,32 @@ cm_find_roam_candidate(struct wlan_objmgr_pdev *pdev,
 		goto purge_list;
 	}
 
-	roam_invoke_req->frame_len = candidate->entry->raw_frame.len;
-	if (!roam_invoke_req->frame_len) {
-		status = QDF_STATUS_E_INVAL;
-		goto purge_list;
-	}
-
-	roam_invoke_req->frame_buf = qdf_mem_malloc(roam_invoke_req->frame_len);
-	if (!roam_invoke_req->frame_buf) {
+	if (wlan_cm_get_smd_assoc(cm_ctx->vdev)) {
+		if (roam_invoke_req->frame_buf) {
+			qdf_mem_free(roam_invoke_req->frame_buf);
+			roam_invoke_req->frame_buf = NULL;
+		}
 		roam_invoke_req->frame_len = 0;
-		status = QDF_STATUS_E_NOMEM;
-		goto purge_list;
-	}
+		status = QDF_STATUS_E_EMPTY;
 
-	qdf_mem_copy(roam_invoke_req->frame_buf,
-		     candidate->entry->raw_frame.ptr,
-		     roam_invoke_req->frame_len);
+	} else {
+		roam_invoke_req->frame_len = candidate->entry->raw_frame.len;
+		if (!roam_invoke_req->frame_len) {
+			status = QDF_STATUS_E_INVAL;
+			goto purge_list;
+		}
+
+		roam_invoke_req->frame_buf = qdf_mem_malloc(roam_invoke_req->frame_len);
+		if (!roam_invoke_req->frame_buf) {
+			roam_invoke_req->frame_len = 0;
+			status = QDF_STATUS_E_NOMEM;
+			goto purge_list;
+		}
+
+		qdf_mem_copy(roam_invoke_req->frame_buf,
+			     candidate->entry->raw_frame.ptr,
+			     roam_invoke_req->frame_len);
+	}
 
 purge_list:
 	wlan_scan_purge_results(candidate_list);
