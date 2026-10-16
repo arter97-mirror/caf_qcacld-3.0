@@ -1042,6 +1042,12 @@ int wlan_hdd_wondertap_init(void **handle,
 	*handle = (void *)wt_ctx->magic;
 
 	/*
+	 * Affine the passthru RX IRQ before the BUS voting below, so that the
+	 * affinity updates triggered by the voting skip this IRQ.
+	 */
+	ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, true);
+
+	/*
 	 * Apply the PASSTHRU interface policy to set the
 	 * BUS voting to VERY_HIGH
 	 */
@@ -1140,6 +1146,7 @@ void wlan_hdd_wondertap_deinit(void *handle,
 	voting_params.policy_info.intf.intf_mode = QDF_PASSTHRU_MODE;
 	voting_params.policy_info.intf.set = 0;
 	ucfg_dp_bbm_apply_independent_policy(hdd_ctx->psoc, &voting_params);
+	ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, false);
 
 	ASSERT_RTNL();
 
@@ -2034,6 +2041,8 @@ void wlan_hdd_wondertap_unregister_ops(struct device *dev, bool force_cleanup)
 	if (force_cleanup && g_wt_ctx) {
 		hdd_ctx = g_wt_ctx->hdd_ctx;
 		adapter = g_wt_ctx->wt_adapter;
+
+		ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, false);
 
 		wlan_hdd_netif_queue_control(adapter,
 				     WLAN_STOP_ALL_NETIF_QUEUE_N_CARRIER,

@@ -130,6 +130,8 @@ struct dp_rtpm_tput_policy_context {
  * @is_flow_balance_enabled: indicates whether flow balance is enabled or not
  * @stc_enable: indicates whether STC feature is enabled or not
  * @dp_irq_affinity_mask: DP IRQ affinity mask (0 for disable)
+ * @dp_passthru_rx_irq_affinity_mask: CPU mask to affine the passthru RX IRQ
+ * while passthru interface is active (0 for disable)
  * @haps_config: Store the HAPS power save config
  */
 struct wlan_dp_psoc_cfg {
@@ -217,6 +219,9 @@ struct wlan_dp_psoc_cfg {
 	bool stc_enable;
 #endif
 	uint32_t dp_irq_affinity_mask;
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	uint32_t dp_passthru_rx_irq_affinity_mask;
+#endif
 #ifdef WLAN_HAPS_ENABLE
 	uint32_t haps_config;
 #endif
@@ -934,6 +939,8 @@ struct wlan_dp_stc;
  * @svc_ctx: service class context
  * @lb_data: wlan load balance data structure
  * @cpuhp_event_handle: event handle for cpu hotplug
+ * @passthru_rx_grp_bitmap: ext group bitmap of the passthru RX IRQ while it is
+ * affined (0 when not affined)
  * @dp_stc: STC context
  * @spm_ctx: Servicy policy manager context
  * @gl_flow_recs: Global Tx flow table for all dp_interfaces
@@ -1051,6 +1058,9 @@ struct wlan_dp_psoc_context {
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
 	struct wlan_dp_lb_data lb_data;
 	struct qdf_cpuhp_handler *cpuhp_event_handle;
+#endif
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	uint32_t passthru_rx_grp_bitmap;
 #endif
 #ifdef WLAN_DP_FEATURE_STC
 	struct wlan_dp_stc *dp_stc;

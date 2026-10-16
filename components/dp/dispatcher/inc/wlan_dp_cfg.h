@@ -1566,6 +1566,44 @@
 		     CFG_VALUE_OR_DEFAULT, \
 		     "DP interrupt affinity control")
 
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+#define WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK 0x78
+#define WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK_MIN 0
+#define WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK_MAX 0x3FF
+
+/*
+ * <ini>
+ * dp_passthru_rx_irq_affinity_mask - Passthru RX IRQ affinity mask
+ * @Min: 0
+ * @Max: 0x3FF
+ * @Default: 0x78
+ *
+ * This ini is used to set the CPU bitmask to which the DP interrupt group
+ * serving the passthru RX ring is affined while a passthru interface is
+ * active. The default affinity is restored once the passthru interface goes
+ * away.
+ * The value 0 is used to disable this control.
+ *
+ * Supported modes: Passthru
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK \
+	CFG_INI_UINT("dp_passthru_rx_irq_affinity_mask", \
+		     WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK_MIN, \
+		     WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK_MAX, \
+		     WLAN_CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK, \
+		     CFG_VALUE_OR_DEFAULT, \
+		     "Passthru RX IRQ affinity mask")
+
+#define CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MGMT \
+	CFG(CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK)
+#else
+#define CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MGMT
+#endif
+
 /*
  * <ini>
  * dp_ipa_debug_enable - support IPA debugging
@@ -1622,6 +1660,7 @@
 	CFG_DP_DYNAMIC_RESOURCE_MGMT \
 	CFG(CFG_DP_IPA_DEBUG_ENABLE) \
 	CFG(CFG_DP_IRQ_AFFINITY_MASK) \
+	CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MGMT \
 	CFG_DP_HAPS
 
 #endif /* WLAN_DP_CFG_H__ */
