@@ -16488,6 +16488,17 @@ populate_rv_mlo_ie_smd(struct wlan_objmgr_vdev *vdev,
 			len_remaining -= len_consumed;
 		}
 
+		/* RSNE is inherited by the first emitted Per-STA Profile. */
+		if (!num_sta_prof && pe_session->cached_rsn_ie.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_rsn_opaque(mac_ctx,
+						  &pe_session->cached_rsn_ie,
+						  p_sta_prof, len_remaining,
+						  &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
 		/* Extended Capabilities */
 		if (link_caps.ext_cap.present) {
 			len_consumed = 0;
@@ -16582,6 +16593,29 @@ populate_rv_mlo_ie_smd(struct wlan_objmgr_vdev *vdev,
 			}
 
 		}
+
+		/* RSNXE and Security Profile are inherited by the first profile. */
+		if (!num_sta_prof && pe_session->cached_rsnxe_ie.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_rsnXEOpaque(mac_ctx,
+						   &pe_session->cached_rsnxe_ie,
+						   p_sta_prof, len_remaining,
+						   &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+		if (!num_sta_prof &&
+		    pe_session->cached_security_profile_ie.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_security_profile(mac_ctx,
+							&pe_session->cached_security_profile_ie,
+							p_sta_prof, len_remaining,
+							&len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+#endif
 
 		/* WMM Info */
 		if (link_caps.wmm_info.present) {

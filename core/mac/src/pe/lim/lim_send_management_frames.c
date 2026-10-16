@@ -3427,6 +3427,21 @@ static void lim_set_smd_rsnxe_cap(struct pe_session *pe_session,
 	rsnxe->data[LIM_RSNXE_SMD_CAP_OCTET] |= LIM_RSNXE_SMD_CAP_BIT;
 	pe_debug("%s: set SMD RSNXE bit 37", frame_type);
 }
+
+static void
+lim_cache_assoc_req_smd_ies(struct pe_session *pe_session,
+				tDot11fAssocRequest *frm)
+{
+	if (!pe_session->vdev ||
+	    !wlan_vdev_is_smd_enabled(pe_session->vdev))
+		return;
+
+	pe_session->cached_rsn_ie = frm->RSNOpaque;
+	pe_session->cached_rsnxe_ie = frm->RSNXEOpaque;
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	pe_session->cached_security_profile_ie = frm->security_profile;
+#endif
+}
 #else
 static inline void lim_set_smd_rsnxe_cap(struct pe_session *pe_session,
 					 tDot11fIERSNXEOpaque *rsnxe,
@@ -4758,6 +4773,10 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		pe_session->assoc_req = NULL;
 		pe_session->assocReqLen = 0;
 	}
+
+#ifdef WLAN_FEATURE_11BN_SMD
+	lim_cache_assoc_req_smd_ies(pe_session, frm);
+#endif
 
 	if (lim_is_fils_connection(pe_session)) {
 		qdf_status = aead_encrypt_assoc_req(mac_ctx, pe_session,

@@ -828,6 +828,10 @@ struct punc_chan_info {
  * @uhr_nontx_mbssid_probe_to_tx_ap: probe req sent to TX AP BSSID
  * @saved_nontx_bssid: saved non-TX BSSID during UHR MBSSID probe redirect
  * @sec_profile_num: selected Security Profile number (-1 if not used)
+ * @cached_rsn_ie: RSNE sent in the Association Request for SMD
+ * @cached_rsnxe_ie: RSNXE sent in the Association Request for SMD
+ * @cached_security_profile_ie: Security Profile IE sent in the Association
+ *   Request
  */
 struct pe_session {
 	uint8_t available;
@@ -1194,6 +1198,13 @@ struct pe_session {
 #endif
 #ifdef WLAN_FEATURE_SECURITY_PROFILE
 	int8_t sec_profile_num;
+#endif
+#ifdef WLAN_FEATURE_11BN_SMD
+	tDot11fIERSNOpaque cached_rsn_ie;
+	tDot11fIERSNXEOpaque cached_rsnxe_ie;
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	tDot11fIEsecurity_profile cached_security_profile_ie;
+#endif
 #endif
 };
 
