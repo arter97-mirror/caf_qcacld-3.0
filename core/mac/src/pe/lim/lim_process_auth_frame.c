@@ -2289,8 +2289,22 @@ lim_process_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 		qdf_status = sir_convert_auth_frame2_struct(mac_ctx, body_ptr,
 							    frame_len, rx_auth_frame);
 		if (QDF_IS_STATUS_SUCCESS(qdf_status) && pe_session->opmode == QDF_SAP_MODE &&
-		    rx_auth_frame->authTransactionSeqNumber != SIR_MAC_AUTH_FRAME_1 &&
-		    rx_auth_frame->authTransactionSeqNumber != SIR_MAC_AUTH_FRAME_3) {
+		    ((rx_auth_frame->authTransactionSeqNumber != SIR_MAC_AUTH_FRAME_1 &&
+		      rx_auth_frame->authTransactionSeqNumber != SIR_MAC_AUTH_FRAME_3) ||
+		     /*
+		      * Open system authentication does not have
+		      * transaction seq num 3/4 (those are only valid for
+		      * Shared Key authentication). Some STAs keep
+		      * retransmitting an Auth frame with seq num 3 using
+		      * open system algorithm, which is out of expected
+		      * sequence. Treat this the same as an unexpected seq
+		      * num so that we reply instead of silently dropping
+		      * the frame, otherwise the peer keeps retrying
+		      * indefinitely.
+		      */
+		     ((rx_auth_frame->authTransactionSeqNumber ==
+					SIR_MAC_AUTH_FRAME_3) &&
+		      rx_auth_frame->authAlgoNumber == eSIR_OPEN_SYSTEM))) {
 			pe_debug("received Authentication frame from peer with wrong seq num %d vdev %d: "
 				 QDF_MAC_ADDR_FMT,
 				 rx_auth_frame->authTransactionSeqNumber,
