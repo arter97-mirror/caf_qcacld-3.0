@@ -253,6 +253,47 @@ static inline void dp_affn_override_init(struct wlan_objmgr_psoc *psoc)
 {}
 #endif /*WLAN_DP_AFFINITY_OVERRIDE_FEATURE*/
 
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+/**
+ * wlan_dp_passthru_rx_irq_affinity() - Affine or restore the passthru RX IRQ
+ * @dp_ctx: handle to DP context
+ * @enable: true to affine the passthru RX ext group IRQ to the CPUs in
+ * dp_passthru_rx_irq_affinity_mask, false to restore the default affinity
+ *
+ * Passthru receives on a single REO destination ring. While the passthru
+ * interface is active, move the ext group of that ring to the configured
+ * CPUs and make the other affinity writers skip it. Restore the default
+ * affinity once the interface is gone.
+ *
+ * Return: None
+ */
+void wlan_dp_passthru_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
+				      bool enable);
+
+/**
+ * wlan_dp_passthru_rx_grp_mask() - Get the ext group affined for passthru
+ * @dp_ctx: handle to DP context
+ *
+ * Return: ext group bitmap affined for passthru, 0 if none
+ */
+static inline
+uint32_t wlan_dp_passthru_rx_grp_mask(struct wlan_dp_psoc_context *dp_ctx)
+{
+	return dp_ctx->passthru_rx_grp_bitmap;
+}
+#else
+static inline
+void wlan_dp_passthru_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
+				      bool enable)
+{}
+
+static inline
+uint32_t wlan_dp_passthru_rx_grp_mask(struct wlan_dp_psoc_context *dp_ctx)
+{
+	return 0;
+}
+#endif /* WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY */
+
 /**
  * wlan_dp_static_irq_affinity_set() - Pin REO and TX-comp ring IRQs to
  * fixed CPUs.  Called unconditionally at driver open regardless of whether
