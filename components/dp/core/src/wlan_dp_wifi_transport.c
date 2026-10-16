@@ -634,6 +634,10 @@ dp_wifi_transport_handle_rx_indication(
 		eth_hdr = qdf_nbuf_data(rx_nbuf) +
 				soc->rx_pkt_tlv_size + l2_pad;
 
+		if (qdf_unlikely(qdf_trace_wifi_transport_rx_pkt_enabled()))
+			qdf_trace_wifi_transport_rx_pkt(eth_hdr,
+							entry->buffer_len);
+
 		if (wtc->ops.process_rx) {
 			wtc->ops.process_rx(WT_RX_INDICATION, eth_hdr,
 					    entry->buffer_len);
@@ -900,7 +904,7 @@ int dp_wifi_transport_tx(struct wlan_dp_psoc_context *dp_ctx,
 
 	if (qdf_unlikely(qdf_trace_wifi_transport_tx_submit_enabled()))
 		qdf_trace_wifi_transport_tx_submit(cookie, nbuf_len,
-						   meta->ttp, flush);
+						   meta->ttp, flush, tx_nbuf);
 
 	dst_addr = qdf_nbuf_get_ether_dest_addr(tx_nbuf);
 	src_addr = qdf_nbuf_get_ether_src_addr(tx_nbuf);
