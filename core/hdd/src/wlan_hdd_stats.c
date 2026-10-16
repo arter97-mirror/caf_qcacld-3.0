@@ -8876,9 +8876,6 @@ wlan_hdd_update_mlo_peer_stats(struct wlan_hdd_link_info *link_info,
 	soc = cds_get_context(QDF_MODULE_ID_SOC);
 	peer_mac = link_info->session.station.conn_info.bssid.bytes;
 
-	if (!wlan_hdd_is_per_link_stats_supported(hdd_ctx))
-		return;
-
 	peer_stats = qdf_mem_malloc(sizeof(*peer_stats));
 	if (!peer_stats) {
 		hdd_err("Failed to allocated memory for peer_stats");
@@ -8895,7 +8892,55 @@ wlan_hdd_update_mlo_peer_stats(struct wlan_hdd_link_info *link_info,
 	sinfo->tx_packets = peer_stats->tx.tx_success.num;
 	sinfo->rx_packets = peer_stats->rx.rcvd.num;
 
-	hdd_nofl_debug("Updated sinfo with per peer stats");
+	hdd_nofl_debug("Updated sinfo with per link peer stats");
+	qdf_mem_free(peer_stats);
+}
+
+/**
+ * wlan_hdd_update_non_mlo_peer_stats() - Update peer stats for non-MLO chips
+ * @link_info: Link info pointer
+ * @sinfo: Station info pointer
+ *
+ * Return: None
+ */
+static void
+wlan_hdd_update_non_mlo_peer_stats(struct wlan_hdd_link_info *link_info,
+				   struct station_info *sinfo)
+{
+	ol_txrx_soc_handle soc;
+	uint8_t *peer_mac;
+	struct cdp_peer_stats *peer_stats;
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(link_info->adapter);
+	QDF_STATUS status;
+
+	if (wlan_hdd_validate_context(hdd_ctx)) {
+		hdd_err("invalid hdd_ctx");
+		return;
+	}
+
+	soc = cds_get_context(QDF_MODULE_ID_SOC);
+	peer_mac = link_info->session.station.conn_info.bssid.bytes;
+
+	peer_stats = qdf_mem_malloc(sizeof(*peer_stats));
+	if (!peer_stats) {
+		hdd_err("Failed to allocate memory for peer_stats");
+		return;
+	}
+
+	status = cdp_host_get_peer_stats(soc, link_info->vdev_id,
+					 peer_mac, peer_stats);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		hdd_debug("Failed to get peer stats for non-MLO");
+		qdf_mem_free(peer_stats);
+		return;
+	}
+
+	sinfo->tx_bytes = peer_stats->tx.tx_success.bytes;
+	sinfo->rx_bytes = peer_stats->rx.rcvd.bytes;
+	sinfo->tx_packets = peer_stats->tx.tx_success.num;
+	sinfo->rx_packets = peer_stats->rx.rcvd.num;
+
+	hdd_nofl_debug("Updated sinfo with non-MLO peer stats");
 	qdf_mem_free(peer_stats);
 }
 
@@ -9081,7 +9126,11 @@ static int wlan_hdd_update_rate_info(struct wlan_hdd_link_info *link_info,
 	sinfo->tx_packets = stats.tx_packets;
 	tx_packets = sinfo->tx_packets;
 	sinfo->rx_packets = stats.rx_packets;
-	wlan_hdd_update_mlo_peer_stats(link_info, sinfo);
+
+	if (wlan_hdd_is_per_link_stats_supported(hdd_ctx))
+		wlan_hdd_update_mlo_peer_stats(link_info, sinfo);
+	else
+		wlan_hdd_update_non_mlo_peer_stats(link_info, sinfo);
 	hdd_debug("TX packets dp_intf %d mlo adjusted %d",
 		  tx_packets, sinfo->tx_packets);
 
