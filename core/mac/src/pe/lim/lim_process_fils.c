@@ -485,8 +485,7 @@ static void lim_generate_ap_key_auth(struct pe_session *pe_session)
  *
  * Return: None
  */
-static QDF_STATUS lim_generate_key_auth(struct pe_session *pe_session,
-					uint8_t *peer_mac_addr)
+static void lim_generate_key_auth(struct pe_session *pe_session)
 {
 	uint8_t *buf, *addr[1];
 	uint32_t len;
@@ -531,11 +530,10 @@ static QDF_STATUS lim_generate_key_auth(struct pe_session *pe_session,
  * FILS-FT = L(FILS-Key-Data, KCK_bits + KEK_bits + TK_bits, FILS-FT_bits)
  * @pe_session: pe session pointer
  *
- * Return: QDF_STATUS
+ * Return: None
  */
-static QDF_STATUS lim_get_keys(struct mac_context *mac_ctx,
-			       struct pe_session *pe_session,
-			       tSirMacAddr peer_mac_addr)
+static void lim_get_keys(struct mac_context *mac_ctx,
+			 struct pe_session *pe_session)
 {
 	uint8_t key_label[] = PTK_KEY_LABEL;
 	uint8_t *data;
@@ -552,18 +550,6 @@ static QDF_STATUS lim_get_keys(struct mac_context *mac_ctx,
 
 	if (!fils_info)
 		return;
-
-	fils_info = lim_get_fils_info(pe_session, peer_mac_addr);
-
-	if (!fils_info) {
-		pe_err("Failed to get fils_info");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	if (!fils_info->fils_pmk || !fils_info->fils_pmk_len) {
-		pe_err("FILS PMK is not available");
-		return QDF_STATUS_E_FAILURE;
-	}
 
 	ick_len = lim_get_ick_len(fils_info->akm);
 	kek_len = lim_get_kek_len(fils_info->akm);
@@ -588,7 +574,7 @@ static QDF_STATUS lim_get_keys(struct mac_context *mac_ctx,
 	data_len = 2 * SIR_FILS_NONCE_LENGTH + 2 * QDF_MAC_ADDR_SIZE;
 	data = qdf_mem_malloc(data_len);
 	if (!data)
-		return QDF_STATUS_E_NOMEM;
+		return;
 
 	/* data is  SPA || AA ||SNonce || ANonce */
 	buf = data;
@@ -607,10 +593,6 @@ static QDF_STATUS lim_get_keys(struct mac_context *mac_ctx,
 	/* Derive FILS-Key-Data */
 	lim_generate_key_data(fils_info, key_label, data, data_len,
 				key_data, key_data_len);
-	status = lim_generate_key_data(fils_info, key_label, data, data_len,
-				       key_data, key_data_len);
-	if (QDF_IS_STATUS_ERROR(status))
-		goto free_data;
 	buf = key_data;
 
 	qdf_mem_copy(fils_info->ick, buf, ick_len);
@@ -640,12 +622,8 @@ static QDF_STATUS lim_get_keys(struct mac_context *mac_ctx,
 		if  (QDF_IS_STATUS_ERROR(status))
 			pe_err("Failed to update FILS FT to mlme");
 	}
-
-free_data:
 	qdf_mem_zero(data, data_len);
 	qdf_mem_free(data);
-
-	return status;
 }
 
 /**
@@ -1439,17 +1417,14 @@ bool lim_process_fils_auth_frame2(struct mac_context *mac_ctx,
 		}
 	}
 
-	if (pe_session->fils_info->fils_pmk &&
-	    pe_session->fils_info->fils_pmk_len) {
-		for (i = 0; i < dot11f_ie_rsn.pmkid_count; i++) {
-			if (qdf_mem_cmp(dot11f_ie_rsn.pmkid[i],
-					pe_session->fils_info->fils_pmkid,
-					PMKID_LEN) == 0) {
-				pmkid_found = true;
-				pe_debug("pmkid match in rsn ie total_count %d",
-					 dot11f_ie_rsn.pmkid_count);
-				break;
-			}
+	for (i = 0; i < dot11f_ie_rsn.pmkid_count; i++) {
+		if (qdf_mem_cmp(dot11f_ie_rsn.pmkid[i],
+		    pe_session->fils_info->fils_pmkid,
+		    PMKID_LEN) == 0) {
+			pmkid_found = true;
+			pe_debug("pmkid match in rsn ie total_count %d",
+				dot11f_ie_rsn.pmkid_count);
+			break;
 		}
 	}
 	if (!pmkid_found) {
@@ -1459,10 +1434,7 @@ bool lim_process_fils_auth_frame2(struct mac_context *mac_ctx,
 			rx_auth_frm_body->wrapped_data_len))
 			return false;
 	}
-
-	status = lim_get_keys(mac_ctx, pe_session, NULL);
-	if (QDF_IS_STATUS_ERROR(status))
-		return false;
+	lim_get_keys(mac_ctx, pe_session);
 	if (pe_session->is11Rconnection) {
 		status = lim_generate_fils_pmkr0(pe_session);
 		if (QDF_IS_STATUS_ERROR(status))
@@ -1506,142 +1478,6 @@ static uint8_t lim_get_akm_type(struct wlan_objmgr_vdev *vdev)
 	else
 		return eCSR_AUTH_TYPE_FILS_SHA256;
 }
-
-#ifdef WLAN_FEATURE_FILS_SK_SAP
-/**
- * lim_process_fils_auth_frame1()- This API process FILS data from auth request
- *
- * @mac_ctx: mac context
- * @session: PE session
- * @rx_auth_frm_body: pointer to auth frame
- * @peer_mac_addr: Peer Mac Address
- *
- * Return: true if FILS data needs to be processed else false
- */
-bool lim_process_fils_auth_frame1(struct mac_context *mac_ctx,
-				  struct pe_session *pe_session,
-				  tSirMacAuthFrameBody *rx_auth_frm_body,
-				  tSirMacAddr peer_mac_addr)
-{
-	uint32_t ret, i;
-	bool pmkid_found = false;
-	struct wlan_crypto_pmksa pmksa;
-	tDot11fIERSN dot11f_ie_rsn = {0};
-	struct pe_fils_session *fils_info = NULL;
-	struct qdf_mac_addr *sta_addr = (struct qdf_mac_addr *)peer_mac_addr;
-	QDF_STATUS status;
-
-	if (rx_auth_frm_body->authAlgoNumber != SIR_FILS_SK_WITHOUT_PFS) {
-		pe_debug("Auth type is not FILS_SK");
-		return false;
-	}
-
-	fils_info = lim_get_fils_info(pe_session, peer_mac_addr);
-
-	if (!fils_info) {
-		pe_debug("Failed to get fils_info");
-		return false;
-	}
-
-	fils_info->is_fils_connection = true;
-
-	ret = dot11f_unpack_ie_rsn(mac_ctx, &rx_auth_frm_body->rsn_ie.info[0],
-				   rx_auth_frm_body->rsn_ie.length,
-				   &dot11f_ie_rsn, 0);
-	if (!DOT11F_SUCCEEDED(ret)) {
-		pe_debug("unpack failed, ret: %d", ret);
-		return false;
-	}
-
-	if (QDF_IS_STATUS_ERROR(wlan_crypto_get_pmksa_copy(pe_session->vdev,
-							   sta_addr, &pmksa))) {
-		pe_debug("pmkid not found for sta ");
-		return false;
-	}
-
-	for (i = 0; i < dot11f_ie_rsn.pmkid_count; i++) {
-		if (qdf_mem_cmp(pmksa.pmkid, dot11f_ie_rsn.pmkid[i],
-				PMKID_LEN))
-			continue;
-		pmkid_found = true;
-		pe_debug("pmkid match in rsn ie total_count %d",
-			 dot11f_ie_rsn.pmkid_count);
-		break;
-	}
-	if (!pmkid_found) {
-		pe_debug("pmkid not found for sta ");
-		return false;
-	}
-	/*
-	 * Update the fils_info structure based on auth request
-	 */
-
-	fils_info->akm = lim_get_akm_type(pe_session->vdev);
-	fils_info->auth = SIR_FILS_SK_WITHOUT_PFS;
-
-	fils_info->fils_pmk_len = pmksa.pmk_len;
-	if (fils_info->fils_pmk)
-		qdf_mem_free(fils_info->fils_pmk);
-
-	fils_info->fils_pmk = qdf_mem_malloc(fils_info->fils_pmk_len);
-	if (!fils_info->fils_pmk) {
-		pe_err("Failed to allocate the memory for fils_pmk");
-		return false;
-	}
-
-	/* RSN_IE */
-	wlan_crypto_build_rsnie_with_pmksa(pe_session->vdev,
-					   fils_info->rsn_ie, &pmksa);
-
-	fils_info->rsn_ie_len = fils_info->rsn_ie[1] + 2;
-
-	/* PMK ID */
-	qdf_mem_copy(fils_info->fils_pmkid, pmksa.pmkid,
-		     PMKID_LEN);
-
-	/* PMK */
-	qdf_mem_copy(fils_info->fils_pmk, pmksa.pmk,
-		     fils_info->fils_pmk_len);
-
-	/* Snonce */
-	qdf_mem_copy(fils_info->auth_info.fils_nonce,
-		     rx_auth_frm_body->nonce, SIR_FILS_NONCE_LENGTH);
-
-	/* Anonce */
-	qdf_get_random_bytes(fils_info->fils_nonce, SIR_FILS_NONCE_LENGTH);
-
-	/* fils_session */
-	qdf_mem_copy(fils_info->fils_session,
-		     rx_auth_frm_body->session, SIR_FILS_SESSION_LENGTH);
-
-	status = lim_get_keys(mac_ctx, pe_session, peer_mac_addr);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		pe_err("failed to generate FILS keys");
-		qdf_mem_free(fils_info->fils_pmk);
-		fils_info->fils_pmk = NULL;
-		return false;
-	}
-
-	lim_generate_key_auth(pe_session, peer_mac_addr);
-	lim_generate_ap_key_auth(pe_session, peer_mac_addr);
-
-	/* GTK Calculation */
-	if (!fils_info->gtk_len) {
-		status = lim_generate_gtk(pe_session);
-		if (status != QDF_STATUS_SUCCESS) {
-			pe_err("failed to generate GTK");
-			qdf_mem_free(fils_info->fils_pmk);
-			fils_info->fils_pmk = NULL;
-			return false;
-		}
-	}
-
-	qdf_mem_free(fils_info->fils_pmk);
-	fils_info->fils_pmk = NULL;
-
-	return true;
-}
-#endif
 
 void lim_update_fils_config(struct mac_context *mac_ctx,
 			    struct pe_session *session,
