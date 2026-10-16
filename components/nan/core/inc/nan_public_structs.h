@@ -254,6 +254,7 @@ enum nan_pasn_msg_type {
  *                        capabilities and attributes for NAN data path
  * @NAN_PEER_PARAMS_RSP: NAN peer params response from firmware with
  *                        status of the peer params configuration
+ * @NDP_CHANNEL_INFO: ndp channel info event
  */
 enum nan_datapath_msg_type {
 	NAN_DATAPATH_INF_CREATE_REQ  = 0,
@@ -281,6 +282,7 @@ enum nan_datapath_msg_type {
 	NAN_PEER_SCHEDULE_RSP        = 22,
 	NAN_PEER_PARAMS_REQ          = 23,
 	NAN_PEER_PARAMS_RSP          = 24,
+	NDP_CHANNEL_INFO             = 25,
 };
 
 /**
@@ -1234,6 +1236,20 @@ struct nan_datapath_sch_update_event {
 	uint32_t num_ndp_instances;
 	struct nan_datapath_channel_info ch[NAN_CH_INFO_MAX_CHANNELS];
 	uint32_t ndp_instances[NDP_NUM_INSTANCE_ID];
+};
+
+/**
+ * struct nan_ndp_channel_info_event - NDP channel info event parameters
+ * @vdev: vdev associated with the NDP
+ * @peer_ndi_mac_addr: peer NDI MAC address
+ * @num_channels: number of channels
+ * @ch: channel info array
+ */
+struct nan_ndp_channel_info_event {
+	struct wlan_objmgr_vdev *vdev;
+	struct qdf_mac_addr peer_ndi_mac_addr;
+	uint32_t num_channels;
+	struct nan_datapath_channel_info ch[NAN_CH_INFO_MAX_CHANNELS];
 };
 
 /**

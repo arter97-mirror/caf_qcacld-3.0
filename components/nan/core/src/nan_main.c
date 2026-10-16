@@ -1387,6 +1387,39 @@ static QDF_STATUS nan_handle_peer_params_rsp(struct nan_peer_params_rsp *rsp)
 	return status;
 }
 
+static
+QDF_STATUS nan_handle_ndp_channel_info(struct nan_ndp_channel_info_event *ev)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_peer *peer;
+
+	psoc = wlan_vdev_get_psoc(ev->vdev);
+	if (!psoc) {
+		nan_err("psoc is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!ev->num_channels) {
+		nan_debug("No channels in NDP channel info event");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc,
+				   ev->peer_ndi_mac_addr.bytes,
+				   WLAN_NAN_ID);
+	if (!peer) {
+		nan_debug("Peer not found for NDI MAC: " QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(ev->peer_ndi_mac_addr.bytes));
+		return QDF_STATUS_SUCCESS;
+	}
+
+	wlan_dp_notify_ndp_channel_info(peer, &ev->ch[0],
+				ev->num_channels);
+	wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+
+	return QDF_STATUS_SUCCESS;
+}
+
 /**
  * nan_ndi_peer_create_req() - Process NDI peer create request
  * @psoc: pointer to psoc object
@@ -1482,6 +1515,12 @@ static inline QDF_STATUS
 nan_handle_peer_params_rsp(struct nan_peer_params_rsp *rsp)
 {
 	nan_err("NAN peer params not supported");
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+nan_handle_ndp_channel_info(struct nan_ndp_channel_info_event *ev)
+{
 	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif
@@ -2645,6 +2684,9 @@ QDF_STATUS nan_datapath_event_handler(struct scheduler_msg *pe_msg)
 		break;
 	case NDP_SCHEDULE_UPDATE:
 		nan_handle_schedule_update(pe_msg->bodyptr);
+		break;
+	case NDP_CHANNEL_INFO:
+		nan_handle_ndp_channel_info(pe_msg->bodyptr);
 		break;
 	case NDP_HOST_UPDATE:
 		nan_handle_host_update(pe_msg->bodyptr, &cmd.vdev);

@@ -110,6 +110,9 @@ static QDF_STATUS target_if_ndp_event_flush_cb(struct scheduler_msg *msg)
 	case NAN_PEER_PARAMS_RSP:
 		/* vdev_id in response, retrieved in dispatcher */
 		break;
+	case NDP_CHANNEL_INFO:
+		vdev = ((struct nan_ndp_channel_info_event *)ptr)->vdev;
+		break;
 	default:
 		break;
 	}
@@ -277,6 +280,9 @@ static QDF_STATUS target_if_ndp_event_dispatcher(struct scheduler_msg *msg)
 	case NAN_PEER_PARAMS_RSP:
 		/* Use dedicated dispatcher for peer params response */
 		return target_if_nan_peer_params_event_dispatcher(msg);
+	case NDP_CHANNEL_INFO:
+		vdev = ((struct nan_ndp_channel_info_event *)ptr)->vdev;
+		break;
 	default:
 		target_if_err("invalid msg type %d", msg->type);
 		status = QDF_STATUS_E_INVAL;
@@ -1903,6 +1909,63 @@ static int target_if_nan_next_dw_info_event_handler(ol_scn_t scn, uint8_t *data,
 	return qdf_status_to_os_return(status);
 }
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+static int target_if_ndp_channel_info_handler(ol_scn_t scn, uint8_t *data,
+				       uint32_t data_len)
+{
+	QDF_STATUS status;
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+	struct scheduler_msg msg = {0};
+	struct nan_ndp_channel_info_event *ev;
+	uint8_t i;
+
+	psoc = target_if_get_psoc_from_scn_hdl(scn);
+	if (!psoc) {
+		target_if_err("psoc is null");
+		return -EINVAL;
+	}
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return -EINVAL;
+	}
+
+	ev = qdf_mem_malloc(sizeof(*ev));
+	if (!ev)
+		return -ENOMEM;
+
+	qdf_mem_zero(ev, sizeof(*ev));
+	status = wmi_extract_ndp_channel_info(wmi_handle, data, ev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("parsing of event failed, %d", status);
+		qdf_mem_free(ev);
+		return -EINVAL;
+	}
+
+	for (i = 0; i < ev->num_channels; i++)
+		ev->ch[i].ch_width =
+		  target_if_wmi_chan_width_to_phy_ch_width(ev->ch[i].ch_width);
+
+	msg.bodyptr = ev;
+	msg.type = NDP_CHANNEL_INFO;
+	msg.callback = target_if_ndp_event_dispatcher;
+	msg.flush_callback = target_if_ndp_event_flush_cb;
+	target_if_debug("NDP_CHANNEL_INFO sent: vdev_id=%d, num_channels=%d",
+			wlan_vdev_get_id(ev->vdev), ev->num_channels);
+	status = scheduler_post_message(QDF_MODULE_ID_TARGET_IF,
+				QDF_MODULE_ID_TARGET_IF,
+				QDF_MODULE_ID_TARGET_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_ndp_event_flush_cb(&msg);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+#endif
+
 /**
  * target_if_nan_dfs_channel_availability_event_handler() - Handler for NAN
  *     DFS channel availability indication event
@@ -2078,6 +2141,13 @@ target_if_deregister_nan_std_mode_event_handler(struct wlan_objmgr_psoc *psoc)
 		status = ret;
 	}
 
+	ret = wmi_unified_unregister_event_handler(handle,
+				wmi_ndp_channel_info_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
 	return status;
 }
 
@@ -2199,6 +2269,16 @@ target_if_register_nan_std_mode_event_handler(struct wlan_objmgr_psoc *psoc)
 				wmi_nan_peer_params_cnf_event_id,
 				target_if_nan_peer_params_cnf_handler,
 				WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		target_if_nan_deregister_events(psoc);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(handle,
+		wmi_ndp_channel_info_event_id,
+		target_if_ndp_channel_info_handler,
+		WMI_RX_UMAC_CTX);
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		target_if_err("wmi event registration failed, ret: %d", ret);
 		target_if_nan_deregister_events(psoc);
