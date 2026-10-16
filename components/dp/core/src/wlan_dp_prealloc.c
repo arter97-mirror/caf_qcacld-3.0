@@ -1428,6 +1428,43 @@ dp_is_prealloc_ctx_mem_required(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
 	return true;
 }
 
+/**
+ * dp_prealloc_desc_type_is_skipped() - Return true if the descriptor type
+ *                                      should be skipped in the prealloc
+ *                                      registry when TX page pool is enabled.
+ * @ctrl_psoc: control psoc used to read the TX page-pool configuration
+ * @desc_type: QDF descriptor type (QDF_DP_TX_EXT_DESC_TYPE etc.)
+ *
+ * Skip the ext/TSO descriptor types when the memory optimization feature and
+ * TX page pool are enabled. The non-feature definition below preserves the
+ * existing preallocation behavior for other builds.
+ */
+#if defined(WLAN_FEATURE_DP_MEM_OPT) && defined(DP_FEATURE_TX_PAGE_POOL)
+static bool
+dp_prealloc_desc_type_is_skipped(
+	struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
+	uint32_t desc_type)
+{
+	bool tx_pp_enabled = false;
+	bool tx_pp_prealloc_en = false;
+
+	wlan_cfg_get_tx_pp_cfg(ctrl_psoc, &tx_pp_enabled, &tx_pp_prealloc_en);
+	if (!tx_pp_enabled)
+		return false;
+	return (desc_type == QDF_DP_TX_EXT_DESC_TYPE ||
+		desc_type == QDF_DP_TX_EXT_DESC_LINK_TYPE ||
+		desc_type == QDF_DP_TX_TSO_DESC_TYPE ||
+		desc_type == QDF_DP_TX_TSO_NUM_SEG_TYPE);
+}
+#else
+static bool dp_prealloc_desc_type_is_skipped(
+	struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
+	uint32_t desc_type)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT && DP_FEATURE_TX_PAGE_POOL */
+
 QDF_STATUS dp_prealloc_init(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 {
 	int i;
@@ -1499,6 +1536,13 @@ QDF_STATUS dp_prealloc_init(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 
 	for (i = 0; i < QDF_ARRAY_SIZE(g_dp_multi_page_allocs); i++) {
 		mp = &g_dp_multi_page_allocs[i];
+
+		if (dp_prealloc_desc_type_is_skipped(ctrl_psoc,
+						     mp->desc_type)) {
+			dp_info("i %d: skip prealloc, desc_type %d",
+				i, mp->desc_type);
+			continue;
+		}
 
 		mp->in_use = false;
 		dp_update_num_elements_by_desc_type(&cfg, mp->desc_type,
