@@ -429,6 +429,7 @@ void lim_send_reassoc_req_with_ft_ies_mgmt_frame(struct mac_context *mac_ctx,
 					     add_ie_len);
 	smd_rsnxe_required = pe_session->vdev &&
 			     wlan_vdev_is_smd_enabled(pe_session->vdev) &&
+			     lim_sec_profile_num_valid_for_smd(pe_session) &&
 			     lim_security_profile_has_smd_cap(pe_session);
 	if (smd_rsnxe_required || rsnxe_ptr) {
 		if (rsnxe_ptr) {

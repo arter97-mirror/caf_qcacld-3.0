@@ -247,6 +247,10 @@ typedef struct sLimMlmAssocInd {
 } tLimMlmAssocInd, *tpLimMlmAssocInd;
 
 #ifdef WLAN_FEATURE_11BN_SMD
+/* Valid security profile numbers for SMD are 0 through 7 inclusive */
+#define LIM_SMD_SP_NUM_MIN 0
+#define LIM_SMD_SP_NUM_MAX 7
+
 /**
  * struct lim_intersected_link_caps - Intersected capabilities for SMD link
  * @valid: Whether this structure contains valid data

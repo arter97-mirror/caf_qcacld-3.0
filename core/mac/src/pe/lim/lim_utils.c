@@ -10240,6 +10240,7 @@ static void lim_set_smd_cap_in_security_profile(struct pe_session *pe_session,
 
 	if (!pe_session || !sp ||
 	    !wlan_vdev_is_smd_enabled(pe_session->vdev) ||
+	    !lim_sec_profile_num_valid_for_smd(pe_session) ||
 	    !lim_security_profile_has_smd_cap(pe_session))
 		return;
 
