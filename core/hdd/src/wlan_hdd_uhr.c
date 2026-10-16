@@ -33,7 +33,6 @@
 #include "wlan_psoc_mlme_ucfg_api.h"
 #include "wlan_cmn_ieee80211.h"
 #include "wlan_psoc_mlme_api.h"
-
 #if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
 void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
 			    struct wma_tgt_cfg *cfg)
@@ -48,11 +47,10 @@ hdd_update_wiphy_uhr_caps_6ghz(struct hdd_context *hdd_ctx,
 {
 	struct ieee80211_supported_band *band_6g =
 		   hdd_ctx->wiphy->bands[HDD_NL80211_BAND_6GHZ];
-	uint8_t *phy_info = &hdd_ctx->iftype_data_6g->uhr_cap.phy.cap;
 	struct ieee80211_sband_iftype_data *iftype_sta;
 	struct ieee80211_sband_iftype_data *iftype_ap;
 
-	if (!band_6g || !phy_info) {
+	if (!band_6g) {
 		hdd_debug("6ghz not supported in wiphy");
 		return;
 	}
