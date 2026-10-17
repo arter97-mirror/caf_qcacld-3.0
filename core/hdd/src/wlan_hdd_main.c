@@ -12665,7 +12665,7 @@ QDF_STATUS hdd_start_all_adapters(struct hdd_context *hdd_ctx, bool rtnl_held)
 		case QDF_SAP_MODE:
 			ucfg_mlme_get_sap_internal_restart(hdd_ctx->psoc,
 							   &value);
-			if (value)
+			if (value && !hdd_ctx->skip_sap_restart_on_ssr)
 				hdd_start_ap_adapter(adapter, rtnl_held);
 
 			break;
@@ -16567,6 +16567,7 @@ static int hdd_context_init(struct hdd_context *hdd_ctx)
 
 	hdd_ctx->ioctl_scan_mode = eSIR_ACTIVE_SCAN;
 	hdd_ctx->max_intf_count = WLAN_MAX_VDEVS;
+	hdd_ctx->skip_sap_restart_on_ssr = false;
 
 	init_completion(&hdd_ctx->mc_sus_event_var);
 	init_completion(&hdd_ctx->ready_to_suspend);

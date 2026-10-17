@@ -1835,6 +1835,9 @@ hdd_convert_hang_reason(enum qdf_hang_reason reason)
 	case QDF_HOST_WAKEUP_REASON_PAGEFAULT:
 		ret_val = QCA_WLAN_HANG_HOST_WAKEUP_REASON_PAGE_FAULT;
 		break;
+	case QDF_USERSPACE_TRIGGERED_SSR:
+		ret_val = QCA_WLAN_HANG_USERSPACE_TRIGGERED_SSR;
+		break;
 	case QDF_REASON_UNSPECIFIED:
 	default:
 		ret_val = QCA_WLAN_HANG_REASON_UNSPECIFIED;
@@ -1879,13 +1882,22 @@ int wlan_hdd_send_hang_reason_event(struct hdd_context *hdd_ctx,
 
 	hang_reason = hdd_convert_hang_reason(reason);
 
-	if (nla_put_u32(vendor_event, QCA_WLAN_VENDOR_ATTR_HANG_REASON,
-			(uint32_t)hang_reason) ||
-	    nla_put(vendor_event, QCA_WLAN_VENDOR_ATTR_HANG_REASON_DATA,
-		    data_len, data)) {
-		hdd_err("QCA_WLAN_VENDOR_ATTR_HANG_REASON put fail");
-		wlan_cfg80211_vendor_free_skb(vendor_event);
-		return -EINVAL;
+	if (reason == QDF_USERSPACE_TRIGGERED_SSR) {
+		if (nla_put_u32(vendor_event, QCA_WLAN_VENDOR_ATTR_HANG_REASON,
+				(uint32_t)hang_reason)) {
+			hdd_err("QCA_WLAN_VENDOR_ATTR_HANG_REASON put fail");
+			wlan_cfg80211_vendor_free_skb(vendor_event);
+			return -EINVAL;
+		}
+	} else {
+		if (nla_put_u32(vendor_event, QCA_WLAN_VENDOR_ATTR_HANG_REASON,
+				(uint32_t)hang_reason) ||
+		    nla_put(vendor_event, QCA_WLAN_VENDOR_ATTR_HANG_REASON_DATA,
+			    data_len, data)) {
+			hdd_err("QCA_WLAN_VENDOR_ATTR_HANG_REASON put fail");
+			wlan_cfg80211_vendor_free_skb(vendor_event);
+			return -EINVAL;
+		}
 	}
 
 	wlan_cfg80211_vendor_event(vendor_event, GFP_KERNEL);
@@ -1895,6 +1907,85 @@ int wlan_hdd_send_hang_reason_event(struct hdd_context *hdd_ctx,
 }
 
 #undef HANG_REASON_INDEX
+
+/**
+ * __wlan_hdd_cfg80211_trigger_ssr() - Trigger userspace-requested SSR
+ * @wiphy: wiphy device pointer
+ * @wdev: wireless device pointer
+ * @data: vendor command data
+ * @data_len: data length
+ *
+ * Return: 0 on success or a negative errno on failure
+ */
+static int __wlan_hdd_cfg80211_trigger_ssr(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   const void *data,
+					   int data_len)
+{
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	int ret;
+
+	hdd_enter_dev(wdev->netdev);
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		goto exit;
+
+	if (cds_is_driver_unloading()) {
+		ret = -ESHUTDOWN;
+		goto exit;
+	}
+
+	if (cds_is_driver_recovering()) {
+		ret = -EALREADY;
+		goto exit;
+	}
+
+	if (cds_is_driver_in_bad_state() || cds_is_fw_down()) {
+		ret = -EIO;
+		goto exit;
+	}
+
+	if (!cds_is_self_recovery_enabled()) {
+		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
+	cds_trigger_recovery(QDF_USERSPACE_TRIGGERED_SSR);
+
+exit:
+	hdd_exit();
+
+	return ret;
+}
+
+/**
+ * wlan_hdd_cfg80211_trigger_ssr() - Trigger userspace-requested SSR
+ * @wiphy: wiphy device pointer
+ * @wdev: wireless device pointer
+ * @data: vendor command data
+ * @data_len: data length
+ *
+ * Return: 0 on success or a negative errno on failure
+ */
+static int wlan_hdd_cfg80211_trigger_ssr(struct wiphy *wiphy,
+					 struct wireless_dev *wdev,
+					 const void *data,
+					 int data_len)
+{
+	struct osif_psoc_sync *psoc_sync;
+	int ret;
+
+	ret = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
+	if (ret)
+		return ret;
+
+	ret = __wlan_hdd_cfg80211_trigger_ssr(wiphy, wdev, data, data_len);
+
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return ret;
+}
 
 /**
  * wlan_hdd_get_adjacent_chan_freq(): Gets next/previous channel
@@ -29991,6 +30082,15 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 				      QCA_WLAN_VENDOR_ATTR_GVP_MAX)
 	},
 	FEATURE_PREDICTIVE_ROAM_COMMANDS
+	{
+		.info.vendor_id = QCA_NL80211_VENDOR_ID,
+		.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_HANG,
+		.flags = WIPHY_VENDOR_CMD_NEED_WDEV |
+			 WIPHY_VENDOR_CMD_NEED_NETDEV |
+			 WIPHY_VENDOR_CMD_NEED_RUNNING,
+		.doit = wlan_hdd_cfg80211_trigger_ssr,
+		vendor_command_policy(VENDOR_CMD_RAW_DATA, 0)
+	},
 };
 
 struct hdd_context *hdd_cfg80211_wiphy_alloc(void)

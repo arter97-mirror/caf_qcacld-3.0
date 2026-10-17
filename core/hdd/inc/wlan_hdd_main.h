@@ -2299,6 +2299,8 @@ struct hdd_tx_powerboost {
  * @suspended: unused???
  * @is_pktlog_enabled: true if pktlog is enabled, used to start pktlog after
  *                     SSR/PDR if previously enabled
+ * @skip_sap_restart_on_ssr: true to skip SAP restart while recovering from a
+ *                           userspace-triggered SSR
  * @sap_lock: Lock to avoid race condition during start/stop bss
  * @oem_app_registered: OEM App registered or not
  * @oem_pid: OEM App Process ID when registered
@@ -2532,6 +2534,7 @@ struct hdd_context {
 	bool hdd_wlan_suspended;
 	bool suspended;
 	bool is_pktlog_enabled;
+	bool skip_sap_restart_on_ssr;
 	struct mutex sap_lock;
 
 #ifdef FEATURE_OEM_DATA_SUPPORT

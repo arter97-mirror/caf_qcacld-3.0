@@ -2457,7 +2457,7 @@ QDF_STATUS hdd_wlan_re_init(void)
 	hdd_info("WLAN host driver reinitiation completed!");
 
 	ucfg_mlme_get_sap_internal_restart(hdd_ctx->psoc, &value);
-	if (value)
+	if (value && !hdd_ctx->skip_sap_restart_on_ssr)
 		hdd_ssr_restart_sap(hdd_ctx);
 
 	hdd_tx_powerboost_reinit(hdd_ctx);
