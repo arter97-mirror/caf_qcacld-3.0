@@ -100,6 +100,9 @@ QDF_STATUS cm_abort_fw_roam(struct cnx_mgr *cm_ctx,
 	if (roam_req) {
 		source = roam_req->req.source;
 		bssid = roam_req->req.bssid;
+
+		if (cm_id == CM_ID_INVALID)
+			cm_id = roam_req->cm_id;
 	}
 
 	mlme_cm_osif_roam_abort_ind(cm_ctx->vdev);
