@@ -40706,6 +40706,9 @@ hdd_convert_cfgdot11mode_to_80211mode(enum csr_cfgdot11mode mode)
 	case eCSR_CFG_DOT11_MODE_11BE:
 	case eCSR_CFG_DOT11_MODE_11BE_ONLY:
 		return QCA_WLAN_802_11_MODE_11BE;
+	case eCSR_CFG_DOT11_MODE_11BN:
+	case eCSR_CFG_DOT11_MODE_11BN_ONLY:
+		return QCA_WLAN_802_11_MODE_11BN;
 	case eCSR_CFG_DOT11_MODE_ABG:
 	case eCSR_CFG_DOT11_MODE_AUTO:
 	default:
@@ -40736,6 +40739,9 @@ hdd_convert_phymode_to_80211mode(eCsrPhyMode mode)
 	case eCSR_DOT11_MODE_11be:
 	case eCSR_DOT11_MODE_11be_ONLY:
 		return QCA_WLAN_802_11_MODE_11BE;
+	case eCSR_DOT11_MODE_11bn:
+	case eCSR_DOT11_MODE_11bn_ONLY:
+		return QCA_WLAN_802_11_MODE_11BN;
 	case eCSR_DOT11_MODE_abg:
 	case eCSR_DOT11_MODE_AUTO:
 	default:

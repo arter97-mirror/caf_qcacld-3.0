@@ -100,6 +100,12 @@ static bus_bw_table_type bus_bw_table_default = {
 				       BUS_BW_LEVEL_7, BUS_BW_LEVEL_8,
 				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_10,
 				       BUS_BW_LEVEL_11},
+	[QCA_WLAN_802_11_MODE_11BN] = {BUS_BW_LEVEL_NONE, BUS_BW_LEVEL_1,
+				       BUS_BW_LEVEL_2, BUS_BW_LEVEL_3,
+				       BUS_BW_LEVEL_4, BUS_BW_LEVEL_6,
+				       BUS_BW_LEVEL_7, BUS_BW_LEVEL_8,
+				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_10,
+				       BUS_BW_LEVEL_11},
 };
 
 /*
@@ -145,6 +151,12 @@ static bus_bw_table_type bus_bw_table_low_latency = {
 				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
 				       BUS_BW_LEVEL_9},
 	[QCA_WLAN_802_11_MODE_11BE] = {BUS_BW_LEVEL_NONE, BUS_BW_LEVEL_9,
+				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
+				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
+				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
+				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
+				       BUS_BW_LEVEL_9},
+	[QCA_WLAN_802_11_MODE_11BN] = {BUS_BW_LEVEL_NONE, BUS_BW_LEVEL_9,
 				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
 				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
 				       BUS_BW_LEVEL_9, BUS_BW_LEVEL_9,
