@@ -8923,6 +8923,8 @@ static inline void hdd_adapter_destroy_vdev_info(struct hdd_adapter *adapter)
 	struct wlan_hdd_link_info *link_info;
 
 	hdd_adapter_for_each_link_info(adapter, link_info) {
+		qdf_cancel_work(
+			&link_info->ch_chng_info.chan_change_notify_work);
 		qdf_event_destroy(&link_info->acs_complete_event);
 		qdf_spinlock_destroy(&link_info->vdev_lock);
 	}
