@@ -10842,7 +10842,7 @@ update_adapter:
 
 	for (i = 0; i < NET_DEV_HOLD_ID_MAX; i++)
 		qdf_atomic_init(
-			&adapter->net_dev_hold_ref_count[NET_DEV_HOLD_ID_MAX]);
+			&adapter->net_dev_hold_ref_count[i]);
 
 	qdf_atomic_init(&adapter->is_probe_peer_pending);
 	/* Add it to the hdd's session list. */
