@@ -32072,8 +32072,9 @@ static void wlan_hdd_update_iface_combination(struct hdd_context *hdd_ctx,
 	uint8_t i, j = 0;
 	bool dbs_one_by_one, dbs_two_by_two;
 	struct wlan_objmgr_psoc *psoc = hdd_ctx->psoc;
-	bool no_p2p_concurrency;
-	bool sta_sap_p2p_concurrency, sta_p2p_ndp_conc;
+	bool no_p2p_concurrency, no_sap_nan_concurrency;
+	bool no_sta_sap_concurrency;
+	bool no_sta_nan_concurrency, sta_sap_p2p_concurrency, sta_p2p_ndp_conc;
 	bool sap_sta_nan_concurrency, sap_sap_sta_concurrency;
 	bool sta_sta_sap_sap_concurrency, sta_sap_sap_p2p_concurrency;
 	uint32_t iface_combination_bitmap;
@@ -32097,6 +32098,9 @@ static void wlan_hdd_update_iface_combination(struct hdd_context *hdd_ctx,
 	}
 
 	no_p2p_concurrency = cfg_get(psoc, CFG_NO_P2P_CONCURRENCY);
+	no_sta_nan_concurrency = cfg_get(psoc, CFG_NO_STA_NAN_CONCURRENCY);
+	no_sap_nan_concurrency = cfg_get(psoc, CFG_NO_SAP_NAN_CONCURRENCY);
+	no_sta_sap_concurrency = cfg_get(psoc, CFG_NO_STA_SAP_CONCURRENCY);
 	sta_sap_p2p_concurrency = cfg_get(psoc, CFG_STA_SAP_P2P_CONCURRENCY);
 	sap_sap_sta_concurrency = ucfg_mlme_is_dual_sap_sta_supported(psoc);
 	sap_sta_nan_concurrency = cfg_get(psoc,
@@ -32191,6 +32195,17 @@ static void wlan_hdd_update_iface_combination(struct hdd_context *hdd_ctx,
 			/* remove SAP NAN concurrency */
 			if (wlan_hdd_is_sap_nan_concurrency_present(i))
 				continue;
+		} else {
+			/* remove STA NAN concurrency */
+			if (no_sta_nan_concurrency &&
+			    wlan_hdd_is_sta_nan_concurrency_present(
+					wlan_hdd_iface_combination, i))
+				continue;
+
+			/* remove SAP NAN concurrency */
+			if (no_sap_nan_concurrency &&
+			    wlan_hdd_is_sap_nan_concurrency_present(i))
+				continue;
 		}
 
 		/*
@@ -32202,6 +32217,11 @@ static void wlan_hdd_update_iface_combination(struct hdd_context *hdd_ctx,
 					wlan_hdd_iface_combination, i) ||
 		    wlan_hdd_is_p2p_nan_sta_mon_conc_present(
 					wlan_hdd_iface_combination, i)))
+			continue;
+
+		/* remove STA SAP concurrency */
+		if (no_sta_sap_concurrency &&
+		    wlan_hdd_is_sta_sap_concurrency_present(i))
 			continue;
 
 		/* STA + P2P + NAN concurrency is present */
