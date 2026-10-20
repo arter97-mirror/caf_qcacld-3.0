@@ -32,6 +32,7 @@
 #include <wlan_objmgr_pdev_obj.h>
 #include <wlan_objmgr_vdev_obj.h>
 #include <wlan_cm_roam_api.h>
+#include "wlan_cm_tgt_if_tx_api.h"
 #include "wni_api.h"
 #include "connection_mgr/core/src/wlan_cm_roam.h"
 #include <wlan_mlo_mgr_sta.h>
@@ -240,10 +241,18 @@ cm_handle_disconnect_req(struct wlan_objmgr_vdev *vdev,
 	opmode = wlan_vdev_mlme_get_opmode(vdev);
 	if (opmode == QDF_STA_MODE &&
 	    !wlan_vdev_mlme_is_link_sta_vdev(vdev) &&
-	    req->req.source != CM_MLO_ROAM_INTERNAL_DISCONNECT)
+	    req->req.source != CM_MLO_ROAM_INTERNAL_DISCONNECT) {
 		wlan_cm_roam_state_change(pdev, vdev_id,
 					  WLAN_ROAM_DEINIT,
 					  REASON_DISCONNECTED);
+		/*
+		 * Release the roam auth-status wakelock/runtime-PM-prevent if
+		 * the vdev is disconnected while a FW auth-done notification
+		 * is still pending an ack/abort/fail from FW, else the lock
+		 * is leaked since FW never drives the release in this case.
+		 */
+		wlan_cm_tgt_allow_pm_after_auth_status(psoc, vdev_id);
+	}
 	if (rso_cfg->roam_scan_freq_lst.freq_list)
 		qdf_mem_free(rso_cfg->roam_scan_freq_lst.freq_list);
 	rso_cfg->roam_scan_freq_lst.freq_list = NULL;

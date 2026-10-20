@@ -1955,6 +1955,8 @@ struct wlan_rso_11i_params {
  * @r0kh_id: r0kh id
  * @mdid: mobility domain info
  * @enable_ft_over_ds: Flag to enable/disable FT-over-DS
+ * @is_roam_status_supported: Flag to indicate fw whether host/userspace
+ * supports the roam auth-status event (QCA_CONNECT_EXT_FEATURE_ROAM_STATUS)
  */
 struct wlan_rso_11r_params {
 	bool is_11r_assoc;
@@ -1966,6 +1968,7 @@ struct wlan_rso_11r_params {
 	uint8_t r0kh_id[WMI_ROAM_R0KH_ID_MAX_LEN];
 	struct mobility_domain_info mdid;
 	bool enable_ft_over_ds;
+	bool is_roam_status_supported;
 };
 
 /**
@@ -2662,6 +2665,20 @@ struct set_pcl_req {
 };
 
 /**
+ * struct roam_update_auth_status_params - roam update auth-status request
+ * @vdev_id: vdev on which the self-roam auth-status is being acked
+ * @bssid: candidate AP BSSID
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
+ */
+struct roam_update_auth_status_params {
+	uint8_t vdev_id;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
+};
+
+/**
  * struct roam_invoke_req - roam invoke request
  * @vdev_id: vdev for which the roaming has to be enabled/disabled
  * @target_bssid: target mac address
@@ -2719,6 +2736,14 @@ struct roam_invoke_req {
  *				  Device) roaming has started. notif_params1
  *				  contains the requested setup IEEE links
  *				  bitmap for target AP MLD
+ * @CM_ROAM_NOTIF_AUTH_DONE: indicate that roam authentication exchange is
+ *			     complete in firmware but association is not yet
+ *			     complete. Host must notify userspace to defer M1
+ *			     processing and acquire a wakelock until the auth
+ *			     status ack is sent to firmware.
+ * @CM_ROAM_NOTIF_AUTH_FAIL: indicate that roam authentication has failed.
+ *			     notif_params1 carries the failure status code.
+ *			     Host must release the auth-status wakelock.
  */
 enum cm_roam_notif {
 	CM_ROAM_NOTIF_INVALID = 0,
@@ -2735,6 +2760,23 @@ enum cm_roam_notif {
 	CM_ROAM_NOTIF_HO_FAIL,
 	CM_ROAM_NOTIF_SCAN_END,
 	CM_ROAM_NOTIF_ROAM_SMD_START,
+	CM_ROAM_NOTIF_AUTH_DONE,
+	CM_ROAM_NOTIF_AUTH_FAIL,
+};
+
+/**
+ * struct roam_auth_status_info - Roam auth-status info passed to osif/HDD to
+ * build the roam-status vendor event
+ * @notif: roam notification (auth done / auth fail / roam abort)
+ * @bssid: candidate AP link BSSID (from the roam event bss_info_param TLV)
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
+ */
+struct roam_auth_status_info {
+	enum cm_roam_notif notif;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
 };
 
 /**
@@ -2873,6 +2915,10 @@ enum roam_dispatcher_events {
  * @hw_mode_trans_ind: HW mode transition indication
  * @deauth_disassoc_frame: Deauth/disassoc frame received from AP
  * @rso_timer_stopped: RSO timer stopped
+ * @bssid: candidate AP link BSSID, populated from the roam event
+ *	   bss_info_param TLV (used for the roam auth-status indication)
+ * @is_mlo: whether the candidate AP is an MLO AP
+ * @mld_addr: candidate AP MLD address, valid only when @is_mlo is true
  * @num_vdev_repurpose_req: Number of vdev repurpose TLVs (priority ordered)
  * @vdev_repurpose_req: Array to handle up to 3 TLVs
  * @smd_transition_ie: SMD Transition IE from FW
@@ -2888,6 +2934,9 @@ struct roam_offload_roam_event {
 	struct cm_hw_mode_trans_ind *hw_mode_trans_ind;
 	uint8_t *deauth_disassoc_frame;
 	bool rso_timer_stopped;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
 #ifdef WLAN_FEATURE_11BN_SMD
 	uint8_t num_vdev_repurpose_req;
 	struct smd_vdev_repurpose_req vdev_repurpose_req[WLAN_MAX_ML_BSS_LINKS];
@@ -3061,6 +3110,9 @@ struct wlan_roam_synch_complete_params {
  * @send_roam_triggers:
  * @send_roam_disable_config: send roam disable config
  * @send_roam_invoke_cmd:
+ * @send_roam_update_auth_status: Send roam auth-status ack to FW
+ * @allow_pm_after_auth_status: Allow runtime PM suspend after the roam
+ * auth-status ack is sent to FW, or the roam fails/aborts/is disconnected
  * @send_roam_sync_complete_cmd:
  * @send_roam_rt_stats_config: Send roam events vendor command param value to FW
  * @send_roam_ho_delay_config: Send roam Hand-off delay value to FW
@@ -3107,6 +3159,10 @@ struct wlan_cm_roam_tx_ops {
 				struct roam_disable_cfg *req);
 	QDF_STATUS (*send_roam_invoke_cmd)(struct wlan_objmgr_vdev *vdev,
 					   struct roam_invoke_req *req);
+	QDF_STATUS (*send_roam_update_auth_status)(
+				struct wlan_objmgr_vdev *vdev,
+				struct roam_update_auth_status_params *params);
+	void (*allow_pm_after_auth_status)(struct wlan_objmgr_psoc *psoc);
 	QDF_STATUS (*send_roam_sync_complete_cmd)(
 				struct wlan_objmgr_vdev *vdev,
 				struct wlan_roam_synch_complete_params *params);

@@ -158,6 +158,21 @@ struct wmi_roam_auth_status_params {
 };
 
 /**
+ * struct wmi_roam_update_auth_status_params - Roam update auth-status params
+ * for WMI_ROAM_UPDATE_AUTH_STATUS_CMDID
+ * @vdev_id: Vdev on which the self-roam auth-status is being updated
+ * @bssid: Candidate AP BSSID
+ * @is_mlo: Whether the candidate AP is an MLO AP
+ * @mld_addr: Candidate AP MLD address, valid only when @is_mlo is true
+ */
+struct wmi_roam_update_auth_status_params {
+	uint32_t vdev_id;
+	struct qdf_mac_addr bssid;
+	bool is_mlo;
+	struct qdf_mac_addr mld_addr;
+};
+
+/**
  * struct wmi_invoke_neighbor_report_params - Invoke neighbor report request
  *	from IW to FW
  * @vdev_id: vdev id

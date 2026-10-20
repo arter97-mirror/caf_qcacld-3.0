@@ -30,6 +30,7 @@
 #include "wlan_mlo_mgr_sta.h"
 #include "wlan_mlo_mgr_link_switch.h"
 #include "../../core/src/wlan_cm_roam_i.h"
+#include "wlan_cm_tgt_if_tx_api.h"
 
 bool ucfg_is_rso_enabled(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id)
 {
@@ -841,3 +842,13 @@ void ucfg_cm_delete_crypto_keys_for_all_links(struct wlan_objmgr_vdev *vdev)
 	cm_delete_crypto_keys_for_all_links(vdev);
 }
 #endif /* WLAN_FEATURE_11BE_MLO */
+
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+QDF_STATUS
+ucfg_cm_roam_update_auth_status(struct wlan_objmgr_psoc *psoc,
+				struct roam_update_auth_status_params *params)
+{
+	return wlan_cm_tgt_send_roam_update_auth_status(psoc, params);
+}
+#endif
+

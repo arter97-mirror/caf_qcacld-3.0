@@ -3630,6 +3630,55 @@ cm_roam_vendor_handoff_event_handler(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+/**
+ * cm_roam_handle_auth_status() - Notify userspace of roam auth-status
+ * @roam_event: roam offload roam event carrying vdev, notif and the
+ *		candidate AP BSSID/MLD parsed from the bss_info_param TLV
+ *
+ * On CM_ROAM_NOTIF_AUTH_DONE, indicate to userspace (via the roam
+ * auth-status vendor event) that firmware auth is complete and userspace
+ * must defer M1 processing until association completes. On auth fail,
+ * notify userspace so it can exit the M1-deferral state. ROAM_ABORT is not
+ * indicated to userspace for now.
+ *
+ * The event is sent only if the supplicant advertised
+ * QCA_CONNECT_EXT_FEATURE_ROAM_STATUS support via QCA_NL80211_VENDOR_SUBCMD_
+ * CONNECT_EXT; otherwise the driver/firmware must not use
+ * QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS at all, since an unsupported
+ * supplicant will never ack it.
+ *
+ * Return: void
+ */
+static void
+cm_roam_handle_auth_status(struct roam_offload_roam_event *roam_event)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct roam_auth_status_info info = {0};
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(roam_event->psoc,
+						    roam_event->vdev_id,
+						    WLAN_MLME_CM_ID);
+	if (!vdev) {
+		mlme_err("vdev object is NULL for vdev %d",
+			 roam_event->vdev_id);
+		return;
+	}
+
+	if (!wlan_vdev_get_roam_status_supported(vdev)) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+		return;
+	}
+
+	info.notif = roam_event->notif;
+	info.bssid = roam_event->bssid;
+	info.is_mlo = roam_event->is_mlo;
+	info.mld_addr = roam_event->mld_addr;
+
+	mlme_cm_osif_roam_auth_status(vdev, &info);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+}
+
 QDF_STATUS
 cm_roam_event_handler(struct roam_offload_roam_event *roam_event)
 {
@@ -3661,6 +3710,16 @@ cm_roam_event_handler(struct roam_offload_roam_event *roam_event)
 						roam_event->vdev_id, true);
 		fallthrough;
 	case ROAM_REASON_INVALID:
+		/*
+		 * Notify userspace of the roam auth-status handshake:
+		 * AUTH_DONE enters the M1-deferral state, AUTH_FAIL exits it.
+		 * ROAM_ABORT is not indicated to userspace for now. The
+		 * wakelock for this handshake is managed in target_if on the
+		 * same notifs.
+		 */
+		if (roam_event->notif == CM_ROAM_NOTIF_AUTH_DONE ||
+		    roam_event->notif == CM_ROAM_NOTIF_AUTH_FAIL)
+			cm_roam_handle_auth_status(roam_event);
 		cm_handle_roam_offload_events(roam_event);
 		break;
 	case ROAM_REASON_RSO_STATUS:

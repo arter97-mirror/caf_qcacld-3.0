@@ -322,6 +322,22 @@ wmi_unified_send_roam_preauth_status(wmi_unified_t wmi_handle,
 				     struct wmi_roam_auth_status_params *param);
 
 /**
+ * wmi_unified_send_roam_update_auth_status() - Send roam update auth-status
+ * to target.
+ * @wmi_handle: wmi handle
+ * @param: Roam update auth-status params
+ *
+ * Sends WMI_ROAM_UPDATE_AUTH_STATUS_CMDID to acknowledge the roam auth-done
+ * notification from firmware during a self-roam. Called when userspace sends
+ * the auth-ack action on the roam-status vendor command.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wmi_unified_send_roam_update_auth_status(wmi_unified_t wmi_handle,
+			struct wmi_roam_update_auth_status_params *param);
+
+/**
  * wmi_unified_vdev_set_pcl_cmd  - Send Vdev PCL command to fw
  * @wmi_handle: WMI handle
  * @params: Set VDEV pcl parameters

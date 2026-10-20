@@ -974,6 +974,10 @@ wmi_convert_fw_notif_to_cm_notif(uint32_t fw_notif)
 		return CM_ROAM_NOTIF_SCAN_END;
 	case WMI_ROAM_NOTIF_ROAM_SMD_START:
 		return CM_ROAM_NOTIF_ROAM_SMD_START;
+	case WMI_ROAM_NOTIF_AUTH_SUCCESS:
+		return CM_ROAM_NOTIF_AUTH_DONE;
+	case WMI_ROAM_NOTIF_AUTH_FAIL:
+		return CM_ROAM_NOTIF_AUTH_FAIL;
 	default:
 		return CM_ROAM_NOTIF_INVALID;
 	}
@@ -1332,6 +1336,47 @@ wmi_fill_smd_roam_ies(wmi_unified_t wmi_handle,
 }
 #endif
 /**
+ * extract_roam_bss_info_param() - Extract candidate AP BSSID/MLD from the
+ * roam event bss_info_param TLV
+ * @param_buf: roam event param TLVs
+ * @roam_event: roam event data to populate
+ *
+ * The firmware fills a wmi_roam_bss_info_param array for the roam candidate.
+ * For an MLD candidate the entry with WMI_ROAM_BSS_INFO_FLAG_IS_MLD carries
+ * the MLD address, followed by per-link entries carrying link BSSIDs. For a
+ * non-MLD candidate a single entry carries the link BSSID. Populate the link
+ * BSSID and, if present, the MLD address into @roam_event.
+ *
+ * Return: void
+ */
+static void
+extract_roam_bss_info_param(WMI_ROAM_EVENTID_param_tlvs *param_buf,
+			    struct roam_offload_roam_event *roam_event)
+{
+	wmi_roam_bss_info_param *bss_info;
+	uint32_t i;
+
+	if (!param_buf->bss_info_param || !param_buf->num_bss_info_param)
+		return;
+
+	for (i = 0; i < param_buf->num_bss_info_param; i++) {
+		bss_info = &param_buf->bss_info_param[i];
+
+		if (bss_info->flags &
+		    (1 << WMI_ROAM_BSS_INFO_FLAG_IS_MLD)) {
+			WMI_MAC_ADDR_TO_CHAR_ARRAY(&bss_info->mac_addr,
+						   roam_event->mld_addr.bytes);
+			roam_event->is_mlo = true;
+			continue;
+		}
+		/* First link/non-MLD entry carries the link BSSID */
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&bss_info->mac_addr,
+					   roam_event->bssid.bytes);
+		break;
+	}
+}
+
+/**
  * extract_roam_event_tlv() - Extract the roam event
  * @wmi_handle: wmi handle
  * @evt_buf: Pointer to the event buffer
@@ -1446,6 +1491,13 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 		wmi_err("Failed to extract SMD Roam IEs: %d", status);
 		goto end;
 	}
+
+	if (wmi_event->notif_params1 &&
+	    roam_event->reason == ROAM_REASON_DEAUTH)
+		roam_event->deauth_disassoc_frame =
+			param_buf->deauth_disassoc_frame;
+
+	extract_roam_bss_info_param(param_buf, roam_event);
 end:
 	return status;
 }
@@ -5580,6 +5632,10 @@ wmi_fill_rso_tlvs(wmi_unified_t wmi_handle, uint8_t *buf,
 			roam_offload_11r->ft_over_ds_enable =
 				src_11r_info->enable_ft_over_ds;
 
+			if (src_11r_info->is_roam_status_supported)
+				WMI_SET_ROAM_OFFLOAD_FT_IM_AUTH_NOTIF_SUPPORT(
+						roam_offload_11r->flags);
+
 			if (akm == WMI_AUTH_OPEN) {
 				/*
 				 * If FT-Open ensure pmk length
@@ -7464,6 +7520,69 @@ send_roam_preauth_status_tlv(wmi_unified_t wmi_handle,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+/**
+ * send_roam_update_auth_status_tlv() - send roam update auth-status to fw
+ * @wmi_handle: wmi handle
+ * @params: roam update auth-status params
+ *
+ * Sends WMI_ROAM_UPDATE_AUTH_STATUS_CMDID to firmware to acknowledge the
+ * roam auth-done notification. Carries the candidate AP BSSID and, for MLO
+ * APs, the AP MLD address as an optional wmi_mac_addr array TLV (length 0
+ * for non-MLO APs).
+ *
+ * Return: QDF status
+ */
+static QDF_STATUS
+send_roam_update_auth_status_tlv(wmi_unified_t wmi_handle,
+				 struct wmi_roam_update_auth_status_params *params)
+{
+	wmi_roam_update_auth_status_fixed_param *cmd;
+	wmi_mac_addr *mld_addr;
+	wmi_buf_t buf;
+	uint32_t len;
+	uint8_t *buf_ptr;
+	uint32_t num_mld = params->is_mlo ? 1 : 0;
+
+	len = sizeof(*cmd) + WMI_TLV_HDR_SIZE + (num_mld * sizeof(wmi_mac_addr));
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_roam_update_auth_status_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(
+	    &cmd->tlv_header,
+	    WMITLV_TAG_STRUC_wmi_roam_update_auth_status_fixed_param,
+	    WMITLV_GET_STRUCT_TLVLEN(wmi_roam_update_auth_status_fixed_param));
+
+	cmd->vdev_id = params->vdev_id;
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(params->bssid.bytes,
+				   &cmd->candidate_ap_bssid);
+
+	buf_ptr += sizeof(wmi_roam_update_auth_status_fixed_param);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_FIXED_STRUC,
+		       num_mld * sizeof(wmi_mac_addr));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+
+	if (num_mld) {
+		mld_addr = (wmi_mac_addr *)buf_ptr;
+		WMI_CHAR_ARRAY_TO_MAC_ADDR(params->mld_addr.bytes, mld_addr);
+	}
+
+	wmi_debug("vdev_id:%d bssid:"QDF_MAC_ADDR_FMT" is_mlo:%d mld:"QDF_MAC_ADDR_FMT,
+		  cmd->vdev_id, QDF_MAC_ADDR_REF(params->bssid.bytes),
+		  params->is_mlo, QDF_MAC_ADDR_REF(params->mld_addr.bytes));
+
+	wmi_mtrace(WMI_ROAM_UPDATE_AUTH_STATUS_CMDID, cmd->vdev_id, 0);
+	if (wmi_unified_cmd_send(wmi_handle, buf, len,
+				 WMI_ROAM_UPDATE_AUTH_STATUS_CMDID)) {
+		wmi_buf_free(buf);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 #else
 static inline QDF_STATUS
 send_disconnect_roam_params_tlv(wmi_unified_t wmi_handle,
@@ -7482,6 +7601,13 @@ send_idle_roam_params_tlv(wmi_unified_t wmi_handle,
 static inline QDF_STATUS
 send_roam_preauth_status_tlv(wmi_unified_t wmi_handle,
 			     struct wmi_roam_auth_status_params *params)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline QDF_STATUS
+send_roam_update_auth_status_tlv(wmi_unified_t wmi_handle,
+				 struct wmi_roam_update_auth_status_params *params)
 {
 	return QDF_STATUS_E_FAILURE;
 }
@@ -7667,6 +7793,7 @@ void wmi_roam_attach_tlv(wmi_unified_t wmi_handle)
 	ops->send_idle_roam_params = send_idle_roam_params_tlv;
 	ops->send_disconnect_roam_params = send_disconnect_roam_params_tlv;
 	ops->send_roam_preauth_status = send_roam_preauth_status_tlv;
+	ops->send_roam_update_auth_status = send_roam_update_auth_status_tlv;
 	ops->extract_roam_event = extract_roam_event_tlv;
 
 	wmi_roam_smd_attach_tlv(wmi_handle);

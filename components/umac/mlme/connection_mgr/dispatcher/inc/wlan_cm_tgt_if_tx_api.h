@@ -340,6 +340,30 @@ wlan_cm_tgt_send_roam_invoke_req(struct wlan_objmgr_psoc *psoc,
 				 struct roam_invoke_req *roam_invoke_req);
 
 /**
+ * wlan_cm_tgt_send_roam_update_auth_status() - Send roam auth-status ack to FW
+ * @psoc: psoc pointer
+ * @params: roam update auth-status parameters
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_roam_update_auth_status(
+			struct wlan_objmgr_psoc *psoc,
+			struct roam_update_auth_status_params *params);
+
+/**
+ * wlan_cm_tgt_allow_pm_after_auth_status() - Allow runtime PM after the roam
+ * auth-status ack is sent to FW, or the roam fails/aborts/is disconnected
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_allow_pm_after_auth_status(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id);
+
+/**
  * wlan_cm_tgt_send_roam_sync_complete_cmd()  - Send roam sync command to FW
  * @psoc: psoc pointer
  * @params: roam synch complete params

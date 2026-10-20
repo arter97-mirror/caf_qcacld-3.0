@@ -229,8 +229,38 @@ int target_if_cm_roam_event(ol_scn_t scn, uint8_t *event, uint32_t len)
 			target_if_prevent_pm_during_roam(psoc);
 		else if (roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT)
 			target_if_allow_pm_after_roam(psoc);
+
+		/*
+		 * Roam auth-status handshake: hold the auth-status wakelock
+		 * when firmware indicates auth is done (userspace round-trip
+		 * pending) and release it on auth fail or roam abort. Only
+		 * acquire the wakelock if the supplicant advertised
+		 * QCA_CONNECT_EXT_FEATURE_ROAM_STATUS support, else the
+		 * driver/firmware must not wait on a handshake userspace
+		 * will never ack.
+		 */
+		if (roam_event->notif == CM_ROAM_NOTIF_AUTH_DONE) {
+			struct wlan_objmgr_vdev *vdev;
+			bool roam_status_supported = false;
+
+			vdev = wlan_objmgr_get_vdev_by_id_from_psoc(
+					psoc, roam_event->vdev_id,
+					WLAN_MLME_NB_ID);
+			if (vdev) {
+				roam_status_supported =
+					wlan_vdev_get_roam_status_supported(
+									vdev);
+				wlan_objmgr_vdev_release_ref(vdev,
+							     WLAN_MLME_NB_ID);
+			}
+			if (roam_status_supported)
+				target_if_prevent_pm_during_auth_status(psoc);
+		} else if (roam_event->notif == CM_ROAM_NOTIF_AUTH_FAIL ||
+			 roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT)
+			target_if_allow_pm_after_auth_status(psoc);
 	} else if (roam_event->reason == ROAM_REASON_HO_FAILED) {
 		target_if_allow_pm_after_roam(psoc);
+		target_if_allow_pm_after_auth_status(psoc);
 		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);
 	} else if (roam_event->reason == ROAM_REASON_DEAUTH) {
 		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);
