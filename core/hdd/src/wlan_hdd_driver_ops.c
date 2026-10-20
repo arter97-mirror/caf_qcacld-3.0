@@ -1432,6 +1432,13 @@ static int __wlan_hdd_bus_suspend(struct wow_enable_params wow_params,
 		return err;
 	}
 
+	/*
+	 * Stop the bus bandwidth work synchronously once DP is quiesced and
+	 * before WoW enable is sent, so that an in-flight handler completes
+	 * and the work is not re-armed while FW is being suspended.
+	 */
+	ucfg_dp_bus_bw_compute_timer_stop(hdd_ctx->psoc);
+
 	if (ucfg_ipa_is_tx_pending(hdd_ctx->pdev)) {
 		hdd_err("failed due to pending IPA TX comps");
 		err = -EBUSY;
@@ -1535,6 +1542,7 @@ late_hif_resume:
 	}
 
 resume_dp:
+	ucfg_dp_bus_bw_compute_timer_try_start(hdd_ctx->psoc);
 	status = ucfg_dp_bus_resume(dp_soc, OL_TXRX_PDEV_ID);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		wlan_hdd_trigger_cds_recovery(QDF_RESUME_TIMEOUT);
@@ -1720,6 +1728,7 @@ int wlan_hdd_bus_resume(enum qdf_suspend_type type)
 		goto out;
 	}
 
+	ucfg_dp_bus_bw_compute_timer_try_start(hdd_ctx->psoc);
 	dp_soc = cds_get_context(QDF_MODULE_ID_SOC);
 	qdf_status = ucfg_dp_bus_resume(dp_soc, OL_TXRX_PDEV_ID);
 	status = qdf_status_to_os_return(qdf_status);
