@@ -1657,7 +1657,7 @@ nan_increment_ndp_sessions(struct wlan_objmgr_psoc *psoc,
 {
 	struct wlan_objmgr_peer *peer;
 	struct nan_peer_priv_obj *peer_nan_obj;
-	uint32_t active_ndp_sessions;
+	uint32_t active_ndp_sessions, idx;
 
 	peer = wlan_objmgr_get_peer_by_mac(psoc,
 					   peer_ndi_mac->bytes,
@@ -1677,6 +1677,19 @@ nan_increment_ndp_sessions(struct wlan_objmgr_psoc *psoc,
 	qdf_spin_lock_bh(&peer_nan_obj->lock);
 
 	active_ndp_sessions = peer_nan_obj->active_ndp_sessions;
+
+	/* Do not count an instance id that is already active */
+	for (idx = 0; idx < active_ndp_sessions && idx < MAX_NDP_SESSIONS;
+	     idx++) {
+		if (peer_nan_obj->ndp_instance_id[idx] == ndp_instance_id) {
+			qdf_spin_unlock_bh(&peer_nan_obj->lock);
+			nan_err("NDP instance id:%d already active",
+				ndp_instance_id);
+			wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+			return QDF_STATUS_E_ALREADY;
+		}
+	}
+
 	/*
 	 * Store the first channel info in NDP Confirm as the home channel info
 	 * and store it in the peer private object.
@@ -1685,10 +1698,16 @@ nan_increment_ndp_sessions(struct wlan_objmgr_psoc *psoc,
 		qdf_mem_copy(&peer_nan_obj->home_chan_info, ndp_chan_info,
 			     sizeof(struct nan_datapath_channel_info));
 
-	if (active_ndp_sessions < MAX_NDP_SESSIONS)
-		peer_nan_obj->ndp_instance_id[active_ndp_sessions] =
-								ndp_instance_id;
+	if (active_ndp_sessions >= MAX_NDP_SESSIONS) {
+		qdf_spin_unlock_bh(&peer_nan_obj->lock);
+		nan_err("Max NDP sessions (%d) reached for peer:"
+			QDF_MAC_ADDR_FMT, MAX_NDP_SESSIONS,
+			QDF_MAC_ADDR_REF(peer_ndi_mac->bytes));
+		wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+		return QDF_STATUS_E_RESOURCES;
+	}
 
+	peer_nan_obj->ndp_instance_id[active_ndp_sessions] = ndp_instance_id;
 	peer_nan_obj->active_ndp_sessions++;
 	nan_debug("Number of active session = %d for peer:"QDF_MAC_ADDR_FMT,
 		  peer_nan_obj->active_ndp_sessions,
@@ -1724,9 +1743,11 @@ static QDF_STATUS nan_decrement_ndp_sessions(struct wlan_objmgr_psoc *psoc,
 	}
 
 	qdf_spin_lock_bh(&peer_nan_obj->lock);
-	if (!peer_nan_obj->active_ndp_sessions) {
+	if (!peer_nan_obj->active_ndp_sessions ||
+	    peer_nan_obj->active_ndp_sessions > MAX_NDP_SESSIONS) {
 		qdf_spin_unlock_bh(&peer_nan_obj->lock);
-		nan_err("Active NDP sessions already zero!");
+		nan_err("Invalid active NDP sessions count %d",
+			peer_nan_obj->active_ndp_sessions);
 		wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1736,21 +1757,20 @@ static QDF_STATUS nan_decrement_ndp_sessions(struct wlan_objmgr_psoc *psoc,
 	     ndp_session_idx++) {
 		if (peer_nan_obj->ndp_instance_id[ndp_session_idx] ==
 		    ndp_instance_id) {
-			if (peer_nan_obj->active_ndp_sessions <=
-			    MAX_NDP_SESSIONS)
-				peer_nan_obj->ndp_instance_id[ndp_session_idx] =
-					peer_nan_obj->ndp_instance_id[peer_nan_obj->active_ndp_sessions - 1];
-			else
-				peer_nan_obj->ndp_instance_id[ndp_session_idx] =
-					peer_nan_obj->ndp_instance_id[MAX_NDP_SESSIONS - 1];
+			peer_nan_obj->ndp_instance_id[ndp_session_idx] =
+				peer_nan_obj->ndp_instance_id[peer_nan_obj->active_ndp_sessions - 1];
 
 			break;
 		}
 	}
 
-	if (ndp_session_idx == peer_nan_obj->active_ndp_sessions)
+	if (ndp_session_idx == peer_nan_obj->active_ndp_sessions) {
+		qdf_spin_unlock_bh(&peer_nan_obj->lock);
 		nan_err("NDP instance id:%d not found in peer active sessions",
 			ndp_instance_id);
+		wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	peer_nan_obj->active_ndp_sessions--;
 	nan_debug("Number of active session = %d for peer:"QDF_MAC_ADDR_FMT,
