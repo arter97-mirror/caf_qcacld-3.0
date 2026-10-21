@@ -309,6 +309,11 @@ static void action_oui_load_config(struct action_oui_psoc_priv *psoc_priv)
 			      cfg_get(psoc, CFG_ACTION_OUI_DISABLE_DYNAMIC_SMPS),
 			      ACTION_OUI_MAX_STR_LEN);
 	}
+
+	qdf_str_lcopy(psoc_priv->action_oui_str
+		      [ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP],
+		      cfg_get(psoc, CFG_ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP),
+		      ACTION_OUI_MAX_STR_LEN);
 }
 
 static void action_oui_parse_config(struct wlan_objmgr_psoc *psoc)
