@@ -531,6 +531,8 @@ enum roam_fail_params {
  * @ROAM_FAIL_REASON_TTLM_REQUIRED: Roaming is not triggered as TTLM is required
  * @ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED: Roaming is not triggered as
  * linkreconfig is required.
+ * @ROAM_FAIL_REASON_IDLE_SCREEN_ON: Idle roam handoff is aborted due to
+ * screen on.
  * @ROAM_FAIL_REASON_UNKNOWN: Default reason
  */
 enum wlan_roam_failure_reason_code {
@@ -578,6 +580,7 @@ enum wlan_roam_failure_reason_code {
 	ROAM_FAIL_REASON_MLD_EXTRA_SCAN_REQUIRED,
 	ROAM_FAIL_REASON_TTLM_REQUIRED,
 	ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED,
+	ROAM_FAIL_REASON_IDLE_SCREEN_ON,
 	ROAM_FAIL_REASON_UNKNOWN = 255,
 };
 

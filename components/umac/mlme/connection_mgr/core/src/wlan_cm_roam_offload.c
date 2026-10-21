@@ -7639,6 +7639,7 @@ void cm_roam_result_info_event(struct wlan_objmgr_psoc *psoc,
 	 * ROAM_FAIL_REASON_CURR_AP_STILL_OK
 	 * ROAM_FAIL_REASON_SCAN_START
 	 * ROAM_FAIL_REASON_UNABLE_TO_START_ROAM_HO
+	 * ROAM_FAIL_REASON_IDLE_SCREEN_ON
 	 */
 	wlan_diag_event.is_roam_successful = true;
 
@@ -7654,7 +7655,8 @@ void cm_roam_result_info_event(struct wlan_objmgr_psoc *psoc,
 	    res->fail_reason == ROAM_FAIL_REASON_UNABLE_TO_START_ROAM_HO ||
 	    res->fail_reason == ROAM_FAIL_REASON_MLD_EXTRA_SCAN_REQUIRED ||
 	    res->fail_reason == ROAM_FAIL_REASON_TTLM_REQUIRED ||
-	    res->fail_reason == ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED)
+	    res->fail_reason == ROAM_FAIL_REASON_LINKRECONFIG_REQUIRED ||
+	    res->fail_reason == ROAM_FAIL_REASON_IDLE_SCREEN_ON)
 		wlan_diag_event.is_roam_successful = false;
 
 	for (i = 0; i < scan_data->num_ap; i++) {
