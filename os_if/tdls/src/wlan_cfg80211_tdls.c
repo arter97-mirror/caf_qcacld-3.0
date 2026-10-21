@@ -257,8 +257,7 @@ tdls_fill_chan_freq_from_supported_ch_list(struct wlan_objmgr_pdev *pdev,
 
 		if (wlan_reg_is_6ghz_chan_freq(freq) &&
 		    !tdls_is_6g_freq_allowed(pdev, freq)) {
-			osif_debug("skipping non-psc or non-vlp freq %d",
-				   freq);
+			osif_debug("skipping non-vlp freq %d", freq);
 			continue;
 		}
 
@@ -282,8 +281,7 @@ tdls_fill_chan_freq_from_supported_ch_list(struct wlan_objmgr_pdev *pdev,
 
 			if (wlan_reg_is_6ghz_chan_freq(freq) &&
 			    !tdls_is_6g_freq_allowed(pdev, freq)) {
-				osif_debug("skipping non-psc or non-vlp freq %d",
-					   freq);
+				osif_debug("skipping non-vlp freq %d", freq);
 				continue;
 			}
 

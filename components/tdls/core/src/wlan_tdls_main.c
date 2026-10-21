@@ -1142,8 +1142,7 @@ bool tdls_is_6g_freq_allowed(struct wlan_objmgr_pdev *pdev,
 		return false;
 
 	chan_idx = wlan_reg_get_chan_enum_for_freq(freq);
-	if (wlan_reg_is_6ghz_psc_chan_freq(freq) &&
-	    wlan_reg_is_freq_idx_enabled(pdev, chan_idx, REG_CLI_DEF_VLP))
+	if (wlan_reg_is_freq_idx_enabled(pdev, chan_idx, REG_CLI_DEF_VLP))
 		is_allowed = true;
 
 	return is_allowed;

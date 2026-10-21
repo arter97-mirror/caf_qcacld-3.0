@@ -326,8 +326,7 @@ static void populate_dot11f_tdls_offchannel_params(
 
 		if (wlan_reg_is_6ghz_chan_freq(ch_freq)) {
 			if (!tdls_is_6g_freq_allowed(mac->pdev, ch_freq)) {
-				pe_debug("6 GHz freq non VLP or non PSC %d",
-					 ch_freq);
+				pe_debug("6 GHz freq non VLP %d", ch_freq);
 				continue;
 			} else {
 				num_6g_chans += 1;

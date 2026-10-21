@@ -1019,12 +1019,6 @@ static void tdls_update_off_chan_peer_caps(struct tdls_vdev_priv_obj *vdev_obj,
 						  REG_CLI_DEF_VLP))
 			continue;
 
-		if (wlan_reg_is_6ghz_chan_freq(peer_freq) &&
-		    !wlan_reg_is_6ghz_psc_chan_freq(peer_freq)) {
-			tdls_debug("skipping non-psc channel %d", peer_freq);
-			continue;
-		}
-
 		if (peer->pref_off_chan_freq == peer_freq)
 			break;
 

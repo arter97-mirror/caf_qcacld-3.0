@@ -129,7 +129,7 @@ void tdls_update_6g_power(struct wlan_objmgr_vdev *vdev,
 	 * is allowed.
 	 */
 	if (!tdls_is_6g_freq_allowed(pdev, freq)) {
-		tdls_err("VLP not supported or non-psc freq %d", freq);
+		tdls_err("VLP not supported for freq %d", freq);
 		return;
 	}
 
