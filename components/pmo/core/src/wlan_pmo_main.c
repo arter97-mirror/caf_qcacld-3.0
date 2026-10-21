@@ -146,6 +146,11 @@ static void wlan_pmo_runtime_pm_init_cfg(struct wlan_objmgr_psoc *psoc,
 					 struct pmo_psoc_cfg *psoc_cfg)
 {
 	psoc_cfg->runtime_pm_delay = cfg_get(psoc, CFG_PMO_RUNTIME_PM_DELAY);
+	psoc_cfg->tbtt_nack_rtpm_delay =
+		cfg_get(psoc, CFG_PMO_TBTT_NACK_RTPM_DELAY);
+
+	if (psoc_cfg->tbtt_nack_rtpm_delay > psoc_cfg->runtime_pm_delay)
+		psoc_cfg->tbtt_nack_rtpm_delay = psoc_cfg->runtime_pm_delay;
 }
 #else
 static void wlan_pmo_runtime_pm_init_cfg(struct wlan_objmgr_psoc *psoc,

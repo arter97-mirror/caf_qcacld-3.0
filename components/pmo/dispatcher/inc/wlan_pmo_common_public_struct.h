@@ -394,6 +394,7 @@ enum pmo_page_fault_action {
  * @default_power_save_mode: default power save mode for psoc
  * @suspend_mode: suspend mode for psoc
  * @runtime_pm_delay: set runtime pm's inactivity timer
+ * @tbtt_nack_rtpm_delay: runtime PM delay after a WoW TBTT NACK
  * @extwow_goto_suspend: true when extended WoW enabled else false
  * @extwow_app1_wakeup_pin_num: set wakeup1 PIN number
  * @extwow_app2_wakeup_pin_num: set wakeup2 PIN number
@@ -492,6 +493,7 @@ struct pmo_psoc_cfg {
 	enum pmo_suspend_mode suspend_mode;
 #ifdef FEATURE_RUNTIME_PM
 	uint32_t runtime_pm_delay;
+	uint32_t tbtt_nack_rtpm_delay;
 #endif
 #ifdef WLAN_FEATURE_EXTWOW_SUPPORT
 	bool extwow_goto_suspend;

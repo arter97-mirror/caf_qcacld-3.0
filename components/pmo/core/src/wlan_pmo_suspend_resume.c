@@ -1385,7 +1385,8 @@ void pmo_core_psoc_apply_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc)
 	}
 
 	if (pmo_core_get_tbtt_nack(psoc_ctx))
-		hif_rtpm_set_wow_tbtt_nack_delay(WOW_TBTT_NACK_RETRY_RTPM_DELAY);
+		hif_rtpm_set_wow_tbtt_nack_delay(
+			psoc_ctx->psoc_cfg.tbtt_nack_rtpm_delay);
 }
 
 QDF_STATUS pmo_core_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
