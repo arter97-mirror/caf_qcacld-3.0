@@ -17684,6 +17684,18 @@ void sme_update_score_config(mac_handle_t mac_handle, eCsrPhyMode phy_mode,
 	if (bval)
 		config.beamformee_cap = 1;
 
+	bval = false;
+	status = wlan_mlme_get_vht_tx_su_beamformer(mac_ctx->psoc, &bval);
+	if (QDF_IS_STATUS_ERROR(status))
+		sme_err("unable to get VHT SU beamformer capability");
+	else
+		config.beamformer_cap = bval;
+
+#ifdef WLAN_FEATURE_11AX
+	config.he_beamformer_cap = config.he_cap &&
+		mac_ctx->mlme_cfg->he_caps.dot11_he_cap.su_beamformer;
+#endif
+
 	ucfg_mlme_get_channel_bonding_24ghz(mac_ctx->psoc,
 					    &channel_bonding_mode);
 	config.bw_above_20_24ghz = channel_bonding_mode;
