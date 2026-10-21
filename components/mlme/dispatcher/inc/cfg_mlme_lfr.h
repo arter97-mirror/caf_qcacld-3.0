@@ -3292,6 +3292,35 @@ enum roam_bg_scan {
 #define LFR_SUBNET_DETECTION_ALL
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/*
+ * <ini>
+ * security_profile9_smd_enable - Enable Security Profile 9 SMD roaming
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This INI enables SMD roaming support for Security Profile 9
+ * (SAE-EXT-KEY). Profiles 0 through 7 are unaffected.
+ *
+ * Related: None.
+ *
+ * Supported Feature: Security Profile / SMD roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SECURITY_PROFILE9_SMD_ENABLE CFG_INI_BOOL( \
+		"security_profile9_smd_enable", \
+		true, \
+		"Enable Security Profile 9 SMD roaming")
+
+#define SECURITY_PROFILE_ALL CFG(CFG_SECURITY_PROFILE9_SMD_ENABLE)
+#else
+#define SECURITY_PROFILE_ALL
+#endif
+
 #if defined(WLAN_SAE_SINGLE_PMK) && defined(WLAN_FEATURE_ROAM_OFFLOAD)
 /*
  * <ini>
@@ -3795,6 +3824,7 @@ enum roam_bg_scan {
 	LFR_ESE_ALL \
 	LFR_SUBNET_DETECTION_ALL \
 	SAE_SINGLE_PMK_ALL \
+	SECURITY_PROFILE_ALL \
 	ROAM_REASON_VSIE_ALL \
 	CFG(CFG_LFR_BEACONLOSS_TIMEOUT_ON_WAKEUP) \
 	CFG(CFG_LFR_BEACONLOSS_TIMEOUT_ON_SLEEP) \

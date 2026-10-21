@@ -246,6 +246,10 @@ typedef struct sLimMlmAssocInd {
 #endif
 } tLimMlmAssocInd, *tpLimMlmAssocInd;
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+#define LIM_SP_SAE_EXT_KEY 9
+#endif
+
 #ifdef WLAN_FEATURE_11BN_SMD
 /* Valid security profile numbers for SMD are 0 through 7 inclusive */
 #define LIM_SMD_SP_NUM_MIN 0

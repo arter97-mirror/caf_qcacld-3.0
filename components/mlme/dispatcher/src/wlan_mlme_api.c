@@ -6204,6 +6204,19 @@ void wlan_mlme_clear_sae_single_pmk_info(struct wlan_objmgr_vdev *vdev,
 }
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+bool wlan_mlme_is_security_profile9_smd_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_mlme_psoc_ext_obj *mlme_obj;
+
+	mlme_obj = mlme_get_psoc_ext_obj(psoc);
+	if (!mlme_obj)
+		return cfg_default(CFG_SECURITY_PROFILE9_SMD_ENABLE);
+
+	return mlme_obj->cfg.lfr.sp9_smd_enable;
+}
+#endif
+
 char *mlme_get_roam_fail_reason_str(enum wlan_roam_failure_reason_code result)
 {
 	switch (result) {

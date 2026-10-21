@@ -4026,6 +4026,24 @@ void wlan_mlme_clear_sae_single_pmk_info(struct wlan_objmgr_vdev *vdev,
 }
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/**
+ * wlan_mlme_is_security_profile9_smd_enabled() - Check if Security Profile 9
+ * SMD roaming is enabled
+ * @psoc: Pointer to Global psoc
+ *
+ * Return: True if Security Profile 9 SMD roaming is enabled
+ */
+bool wlan_mlme_is_security_profile9_smd_enabled(
+		struct wlan_objmgr_psoc *psoc);
+#else
+static inline bool
+wlan_mlme_is_security_profile9_smd_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif
+
 /**
  * mlme_get_roam_fail_reason_str() - Get fail string from enum
  * WMI_ROAM_FAIL_REASON_ID

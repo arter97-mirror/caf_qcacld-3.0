@@ -2451,6 +2451,7 @@ struct fw_scan_channels {
  * performs periodic partial scans till roaming succeeds or RSSI recovers
  * above threshold.
  * @security_profile_support: support for Security Profile element
+ * @sp9_smd_enable: enable SMD roaming for Security Profile 9
  * @reconnect_disallow_period: duration after which STA is allowed
  * to reconnect to the same BSSID sending DEAUTH/DISASSOC frames.
  * @neighbor_lookup_rssi_threshold_5ghz: lookup rssi threshold for 5GHz band
@@ -2612,6 +2613,7 @@ struct wlan_mlme_lfr_cfg {
 	bool disable_btm_cfg;
 #ifdef WLAN_FEATURE_SECURITY_PROFILE
 	bool security_profile_support;
+	bool sp9_smd_enable;
 #endif
 };
 

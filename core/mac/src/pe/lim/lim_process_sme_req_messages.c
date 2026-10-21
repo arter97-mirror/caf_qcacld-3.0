@@ -4562,8 +4562,10 @@ lim_append_rsnxe_to_assoc_ie(struct cm_vdev_join_req *req,
  * @ap_rsnxe: AP's full RSNXE IE (with EID+len header), or NULL
  * @ap_rsnxe_len: length of AP RSNXE IE including type+len header
  * @auth_mode: bitmask of negotiated auth modes
+ * @profile_assoc_encryption: whether SP9 encrypted association is enabled
  *
- * Returns 5 when the STA should include the SMD cap bit (11bi connection,
+ * Returns 5 when the STA should include the SMD cap bit (11bi or SP9
+ * encrypted-association connection,
  * AP advertises the SMD bit, and the vdev has SMD enabled). Returns 0 if
  * SMD conditions are not met, signalling the caller to fall back to the
  * standard 11bi/non-11bi lengths.
@@ -4572,9 +4574,10 @@ lim_append_rsnxe_to_assoc_ie(struct cm_vdev_join_req *req,
 static uint8_t lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
 					     const uint8_t *ap_rsnxe,
 					     uint8_t ap_rsnxe_len,
-					     int32_t auth_mode)
+					     int32_t auth_mode,
+					     bool profile_assoc_encryption)
 {
-	if (lim_is_11bi_auth_mode(auth_mode) &&
+	if ((lim_is_11bi_auth_mode(auth_mode) || profile_assoc_encryption) &&
 	    ap_rsnxe && ap_rsnxe_len == 5 &&
 	    (ap_rsnxe[LIM_RSNXE_SMD_CAP_OCTET_OFFSET] & LIM_RSNXE_SMD_CAP_BIT) &&
 	    wlan_vdev_is_smd_enabled(session->vdev)) {
@@ -4585,10 +4588,12 @@ static uint8_t lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
 	return 0;
 }
 #else
-static inline uint8_t lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
-						    const uint8_t *ap_rsnxe,
-						    uint8_t ap_rsnxe_len,
-						    int32_t auth_mode)
+static inline uint8_t
+lim_get_smd_rsnxe_rebuild_len(struct pe_session *session,
+			      const uint8_t *ap_rsnxe,
+			      uint8_t ap_rsnxe_len,
+			      int32_t auth_mode,
+			      bool profile_assoc_encryption)
 {
 	return 0;
 }
@@ -4607,6 +4612,8 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	uint8_t rsn_gen;
 	uint8_t sp_ext_rsn[32];
+	bool profile_assoc_encryption;
+	bool is_11bi;
 
 	akm = wlan_crypto_get_param(session->vdev, WLAN_CRYPTO_PARAM_KEY_MGMT);
 	if (akm == -1 ||
@@ -4625,6 +4632,11 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 					  WLAN_CRYPTO_PARAM_AUTH_MODE);
 	if (auth_mode == -1)
 		auth_mode = 0;
+
+	profile_assoc_encryption =
+		lim_is_security_profile9_smd_enabled(session);
+	is_11bi = lim_is_11bi_auth_mode(auth_mode) ||
+		  profile_assoc_encryption;
 
 	/*
 	 * Userspace may send RSNXE also in connect request irrespective
@@ -4687,8 +4699,9 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 	 * in the first octet. It leads to the creation of an empty RSNXE.
 	 */
 	if (!(rsnxe[2] & 0xF0)) {
-		if (QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH)) {
-			pe_debug("auth mode is 8021X_IN_AUTH, retain RSNXE");
+		if (QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH) ||
+		    profile_assoc_encryption) {
+			pe_debug("11bi/profile auth mode, retain RSNXE");
 		} else {
 			pe_debug("None of the caps are set in 1st octet, strip RSNXE");
 			goto end;
@@ -4721,28 +4734,20 @@ lim_strip_rsnx_ie(struct mac_context *mac_ctx,
 		len = 1;
 		goto rebuild_rsnxe;
 	case 4:
-		if (lim_is_11bi_auth_mode(auth_mode))
+		if (is_11bi)
 			len = 4;
 		else
 			len = 2;
 		pe_debug("AP RSNXE len 4: 11bi=%d rebuild len=%d",
-			 lim_is_11bi_auth_mode(auth_mode), len);
+			 is_11bi, len);
 		goto rebuild_rsnxe;
 	case 5:
-		/*
-		 * 5-byte AP RSNXE with SMD cap: for 11bi+SMD connections,
-		 * rebuild with len=5 so the SMD bit is preserved. For 11bi
-		 * connections without SMD conditions, fall back to len=4.
-		 * For non-11bi connections, use len=2.
-		 */
+		/* Preserve the SMD octet when the AP advertises it. */
 		len = lim_get_smd_rsnxe_rebuild_len(session, ap_rsnxe,
-						    ap_rsnxe_len, auth_mode);
-		if (!len) {
-			if (lim_is_11bi_auth_mode(auth_mode))
-				len = 4;
-			else
-				len = 2;
-		}
+						    ap_rsnxe_len, auth_mode,
+						    profile_assoc_encryption);
+		if (!len)
+			len = is_11bi ? 4 : 2;
 		goto rebuild_rsnxe;
 	default:
 		break;
