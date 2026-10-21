@@ -89,6 +89,12 @@ _target_chipset_map = {
         "kiwi-v2",
         "qca6750",
     ],
+    "honu": [
+        "fig",
+        "fig-v2",
+        "kiwi-v2",
+        "peach-v2",
+    ],
     "chora": [
         "wcn7750",
         "wcn6450",
@@ -102,6 +108,7 @@ _target_chipset_map = {
     ]
 }
 _target_chipset_map["art16k"] = _target_chipset_map["art"]
+_target_chipset_map["honu16k"] = _target_chipset_map["honu"]
 
 _chipset_hw_map = {
     "kiwi-v2": "BERYLLIUM",
