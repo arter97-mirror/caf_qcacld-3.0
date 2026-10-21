@@ -861,7 +861,7 @@ __wlan_hdd_cfg80211_apf_offload(struct wiphy *wiphy,
 		return ret_val;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 

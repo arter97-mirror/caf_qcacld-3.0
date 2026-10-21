@@ -8055,7 +8055,7 @@ static int hdd_driver_command(struct wlan_hdd_link_info *link_info,
 	hdd_enter();
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 
