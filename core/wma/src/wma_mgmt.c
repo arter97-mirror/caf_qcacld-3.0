@@ -1790,6 +1790,10 @@ static void wma_set_smd_capability(struct wlan_objmgr_vdev *vdev,
 
 	smd_ctx = mlo_dev_ctx->smd_ctx;
 	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+	if (qdf_is_macaddr_zero(&smd_ctx->smd_identifier)) {
+		qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+		return;
+	}
 
 	WLAN_ADDR_COPY(req->smd_id,
 		       smd_ctx->smd_identifier.bytes);
