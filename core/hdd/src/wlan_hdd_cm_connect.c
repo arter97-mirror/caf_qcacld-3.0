@@ -56,6 +56,7 @@
 #include "wlan_osif_request_manager.h"
 #include <wlan_dp_ucfg_api.h>
 #include "wlan_psoc_mlme_ucfg_api.h"
+#include "wlan_psoc_mlme_api.h"
 #include "wlan_action_oui_ucfg_api.h"
 #include "wlan_hdd_ioctl.h"
 #include "wlan_hdd_stats.h"
@@ -564,6 +565,7 @@ hdd_get_partner_link_freqs_from_scan_res(struct scan_cache_node *cur_node,
  * hdd_update_standard_for_connect() - Update standard version for connect
  * @hdd_ctx: hdd context
  * @req: connect request parameter
+ * @adapter: hdd adapter
  * @vdev: vdev
  *
  * If user sets flag ASSOC_REQ_DISABLE_EHT/ASSOC_REQ_DISABLE_HE in connect
@@ -574,11 +576,17 @@ hdd_get_partner_link_freqs_from_scan_res(struct scan_cache_node *cur_node,
 static void
 hdd_update_standard_for_connect(struct hdd_context *hdd_ctx,
 				struct cfg80211_connect_params *req,
+				struct hdd_adapter *adapter,
 				struct wlan_objmgr_vdev *vdev)
 {
-	WMI_HOST_WIFI_STANDARD std = WMI_HOST_WIFI_STANDARD_8;
+	WMI_HOST_WIFI_STANDARD std;
+	WMI_HOST_WIFI_STANDARD cur_std;
+	bool uhr_cap = false;
 	uint8_t vdev_id;
 	int ret;
+
+	wlan_psoc_mlme_get_11bn_capab(hdd_ctx->psoc, &uhr_cap);
+	std = uhr_cap ? WMI_HOST_WIFI_STANDARD_8 : WMI_HOST_WIFI_STANDARD_7;
 
 	if (req->flags & ASSOC_REQ_DISABLE_HE) {
 		hdd_debug("user he is disabled");
@@ -589,8 +597,20 @@ hdd_update_standard_for_connect(struct hdd_context *hdd_ctx,
 		std = WMI_HOST_WIFI_STANDARD_6E;
 	}
 
-	/* Don't override the phymode configured via usercommand */
-	if (mlme_get_vdev_wifi_std(vdev) <= std)
+	cur_std = mlme_get_vdev_wifi_std(vdev);
+
+	/* Don't override phymode explicitly set via user vendor command.
+	 * user_phy_mode is non-AUTO only when the user has deliberately
+	 * restricted the phymode via hdd_set_vdev_phy_mode(); the default
+	 * zero value (AUTO) means no explicit restriction, so per-connect
+	 * EHT flags must always be applied regardless of prior connect state.
+	 */
+	if (adapter->user_phy_mode != QCA_WLAN_VENDOR_PHY_MODE_AUTO &&
+	    cur_std <= std)
+		return;
+
+	/* No FW command needed if already at the desired standard */
+	if (cur_std == std)
 		return;
 
 	vdev_id	= wlan_vdev_get_id(vdev);
@@ -609,6 +629,7 @@ hdd_update_standard_for_connect(struct hdd_context *hdd_ctx,
 static void
 hdd_update_standard_for_connect(struct hdd_context *hdd_ctx,
 				struct cfg80211_connect_params *req,
+				struct hdd_adapter *adapter,
 				struct wlan_objmgr_vdev *vdev)
 {
 }
@@ -1055,7 +1076,7 @@ int wlan_hdd_cm_connect(struct wiphy *wiphy,
 	params.dot11mode_filter = hdd_get_dot11mode_filter(hdd_ctx);
 
 	hdd_update_scan_ie_for_connect(adapter, &params);
-	hdd_update_standard_for_connect(hdd_ctx, req, vdev);
+	hdd_update_standard_for_connect(hdd_ctx, req, adapter, vdev);
 	if (hdd_ctx->dar_data.dar_stats_support_by_fw) {
 		dar_config = WFA_CAPA_RADIO_COUNTER_STATS |
 					WFA_CAPA_CONTROL_PLANE_STATS |

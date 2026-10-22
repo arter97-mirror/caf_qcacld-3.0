@@ -1506,8 +1506,15 @@ WMI_HOST_WIFI_STANDARD mlme_get_vdev_wifi_std(struct wlan_objmgr_vdev *vdev)
 		return WMI_HOST_WIFI_STANDARD_7;
 	}
 
-	if (!mlme_priv->is_user_std_set)
-		return WMI_HOST_WIFI_STANDARD_7;
+	if (!mlme_priv->is_user_std_set) {
+		struct wlan_objmgr_psoc *psoc;
+		bool uhr_cap = false;
+
+		psoc = wlan_vdev_get_psoc(vdev);
+		if (psoc)
+			wlan_psoc_mlme_get_11bn_capab(psoc, &uhr_cap);
+		return uhr_cap ? WMI_HOST_WIFI_STANDARD_8 : WMI_HOST_WIFI_STANDARD_7;
+	}
 
 	return mlme_priv->wifi_std;
 }
