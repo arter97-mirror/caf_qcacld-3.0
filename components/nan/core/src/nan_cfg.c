@@ -35,6 +35,26 @@ void nan_dw_time_cfg_init(struct wlan_objmgr_psoc *psoc,
 {}
 #endif
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * nan_offload_cfg_init() - Initialize NAN offload config param
+ * @psoc: Pointer to PSOC Object
+ * @nan_obj: Pointer to NAN private object
+ *
+ * This function initialize NAN config params
+ */
+static void nan_offload_cfg_init(struct wlan_objmgr_psoc *psoc,
+				 struct nan_psoc_priv_obj *nan_obj)
+{
+	nan_obj->cfg_param.nan_offload = cfg_get(psoc, CFG_NAN_OFFLOAD);
+}
+#else
+static inline
+void nan_offload_cfg_init(struct wlan_objmgr_psoc *psoc,
+			  struct nan_psoc_priv_obj *nan_obj)
+{}
+#endif
+
 /**
  * nan_cfg_init() - Initialize NAN config params
  * @psoc: Pointer to PSOC Object
@@ -60,6 +80,7 @@ static void nan_cfg_init(struct wlan_objmgr_psoc *psoc,
 	nan_obj->cfg_param.disable_6g_nan = cfg_get(psoc, CFG_DISABLE_6G_NAN);
 	nan_obj->cfg_param.enable_nan_eht_cap =
 					cfg_get(psoc, CFG_NAN_ENABLE_EHT_CAP);
+	nan_offload_cfg_init(psoc, nan_obj);
 	nan_obj->cfg_param.support_sta_sap_ndp = cfg_get(
 						psoc,
 						CFG_SAP_STA_NDP_CONCURRENCY);

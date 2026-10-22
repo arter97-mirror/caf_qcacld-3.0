@@ -295,6 +295,31 @@
 					0, \
 					"Disable NAN Support in 6GHz")
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/*
+ * <ini>
+ * gnan_offload - Enable/Disable NAN offload
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to enable or disable NAN offload.
+ * 1 - enable NAN offload
+ * 0 - disable NAN offload
+ *
+ * Related: None
+ *
+ * Supported Feature: NAN
+ *
+ * Usage: Internal/External
+ *
+ * </ini>
+ */
+#define CFG_NAN_OFFLOAD CFG_INI_BOOL("gnan_offload", \
+				     0, \
+				     "Enable NAN Offload")
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
 /*
  * <ini>
  * g_nan_enable_eht_cap- enable/disable NAN EHT CAP
@@ -383,12 +408,19 @@
 #define CFG_NAN_DP
 #endif
 
-#define CFG_NAN_ALL     CFG_NAN_DISC \
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+#define CFG_NAN_OFFLOAD_ENTRY CFG(CFG_NAN_OFFLOAD)
+#else
+#define CFG_NAN_OFFLOAD_ENTRY
+#endif
+
+#define CFG_NAN_ALL	CFG_NAN_DISC \
 			CFG_NAN_DP \
 			CFG(CFG_NDP_MAX_SESSIONS) \
 			CFG(CFG_NDI_MAX_SUPPORT) \
 			CFG(CFG_NAN_FEATURE_CONFIG) \
 			CFG(CFG_NAN_ENABLE_EHT_CAP) \
+			CFG_NAN_OFFLOAD_ENTRY \
 			CFG(CFG_NAN_CONFIG) \
 			CFG(CFG_NAN_DW_TIME)
 

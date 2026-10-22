@@ -29,6 +29,7 @@
 #include "qdf_status.h"
 #include <nan_public_structs.h>
 #include <wlan_cp_stats_chipset_stats.h>
+#include "cfg_nan_api.h"
 
 #ifdef WLAN_FEATURE_NAN
 
@@ -644,4 +645,19 @@ nan_get_ndp_peer_delete_ctx(struct wlan_objmgr_psoc *psoc)
 	return nan_obj->ndp_peer_delete_ctx;
 }
 #endif /* FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE && WLAN_FEATURE_NAN */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * wlan_nan_is_offload_enabled() - get NAN offload enable status
+ *
+ * @psoc: PSOC object
+ *
+ * Return: true if NAN offload is enabled, false otherwise
+ */
+static inline bool
+wlan_nan_is_offload_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return cfg_nan_is_offload_enabled(psoc);
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
 #endif /* _WLAN_NAN_API_H_ */
