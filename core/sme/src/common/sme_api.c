@@ -11921,6 +11921,7 @@ void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
 	struct csr_roam_session *session;
 	struct wlan_mlme_uhr_caps *mlme_uhr_cap;
 	struct wlan_objmgr_vdev *vdev;
+	tDot11fIEeht_cap *mlme_eht_cap;
 
 	session = CSR_GET_SESSION(mac_ctx, vdev_id);
 	if (!session) {
@@ -11928,6 +11929,7 @@ void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
 		return;
 	}
 
+	mlme_eht_cap = &mac_ctx->mlme_cfg->eht_caps.dot11_eht_cap;
 	mlme_uhr_cap = &mac_ctx->mlme_cfg->mlme_uhr_caps;
 	sme_debug("set UHR caps testbed defaults");
 	mlme_uhr_cap->dps_present = 0;
@@ -11958,12 +11960,13 @@ void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
 	mlme_uhr_cap->bounded_ess = 0;
 	mlme_uhr_cap->btm_assurance = 0;
 	mlme_uhr_cap->cobf_support = 0;
-	mlme_uhr_cap->max_nss_rx_ndp_sounding_80mhz = 0;
-	mlme_uhr_cap->max_nss_rx_dl_mumimo_80mhz = 0;
-	mlme_uhr_cap->max_nss_rx_ndp_sounding_160mhz = 0;
-	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_160mhz = 0;
-	mlme_uhr_cap->max_nss_rx_ndp_sounding_320mhz = 0;
-	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_320mhz = 0;
+	/* Advertise 8SS support for testbed UHR STA */
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_80mhz = 1;
+	mlme_uhr_cap->max_nss_rx_dl_mumimo_80mhz = 1;
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_160mhz = 1;
+	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_160mhz = 1;
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_320mhz = 1;
+	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_320mhz = 1;
 	mlme_uhr_cap->elr_rx_support = 0;
 	mlme_uhr_cap->elr_tx_support = 0;
 	mlme_uhr_cap->partial_bw_dl_mumimo_support = 0;
@@ -11987,6 +11990,17 @@ void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
 	mlme_uhr_cap->dru_dbw40_pbw_ge80_support = 0;
 	mlme_uhr_cap->dru_dbw60_pbw_ge80_support = 0;
 	mlme_uhr_cap->dru_rru_hybrid_support = 0;
+
+	/* Advertise > 4SS support for testbed UHR STA */
+	mlme_eht_cap->bfee_ss_le_80mhz = 7;
+	mlme_eht_cap->bfee_ss_160mhz = 7;
+	mlme_eht_cap->bfee_ss_320mhz = 7;
+	csr_update_session_eht_cap(mac_ctx, session);
+
+	mac_ctx->eht_cap_2g.bfee_ss_le_80mhz = 7;
+	mac_ctx->eht_cap_5g.bfee_ss_le_80mhz = 7;
+	mac_ctx->eht_cap_5g.bfee_ss_160mhz = 7;
+	mac_ctx->eht_cap_5g.bfee_ss_320mhz = 7;
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
 						     WLAN_LEGACY_SME_ID);
