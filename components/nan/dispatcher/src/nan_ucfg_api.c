@@ -980,7 +980,7 @@ ucfg_nan_disable_ndi(struct wlan_objmgr_psoc *psoc, uint32_t ndi_vdev_id)
 	int err;
 	static const struct osif_request_params params = {
 		.priv_size = 0,
-		.timeout_ms = 2000,
+		.timeout_ms = 5000,
 	};
 
 	if (ucfg_nan_is_fw_support_standard_mode(psoc)) {
