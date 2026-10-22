@@ -3645,6 +3645,7 @@ lim_save_and_advertise_max_he_bw(struct mac_context *mac_ctx,
 				 tDot11fIEhe_cap *saved)
 {
 	bool is_band_2g;
+	uint8_t cb_mode;
 
 	saved->chan_width_0 = session->he_config.chan_width_0;
 	saved->chan_width_1 = session->he_config.chan_width_1;
@@ -3656,8 +3657,21 @@ lim_save_and_advertise_max_he_bw(struct mac_context *mac_ctx,
 
 	is_band_2g = WLAN_REG_IS_24GHZ_CH_FREQ(session->curr_op_freq);
 	if (is_band_2g) {
-		session->he_config.chan_width_0 =
-			mac_ctx->he_cap_2g.chan_width_0;
+		cb_mode = lim_get_cb_mode_for_freq(mac_ctx, session,
+						   session->curr_op_freq);
+		/* Mirror HT behavior: only advertise 40 MHz HE capability when
+		 * the effective channel bonding policy permits it.
+		 * lim_get_cb_mode_for_freq() covers the INI, per-vdev
+		 * force_20mhz_in_24ghz, and sta_in_20mhz flags. */
+		if (cb_mode == WNI_CFG_CHANNEL_BONDING_MODE_DISABLE)
+			session->he_config.chan_width_0 = 0;
+		else
+			session->he_config.chan_width_0 =
+				mac_ctx->he_cap_2g.chan_width_0;
+
+		pe_debug("vdev %d 2.4GHz cb_mode %d, chan_width_0 %d",
+			 session->vdev_id, cb_mode,
+			 session->he_config.chan_width_0);
 	} else {
 		session->he_config.chan_width_1 =
 			mac_ctx->he_cap_5g.chan_width_1;
