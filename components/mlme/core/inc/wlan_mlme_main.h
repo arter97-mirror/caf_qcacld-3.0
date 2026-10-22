@@ -205,9 +205,6 @@ struct sae_auth_retry {
  * @allow_kickout: True if the peer can be kicked out. Peer can't be kicked
  *                 out if it is being steered
  * @nss: Peer NSS
- * @peer_set_key_wakelock: wakelock to protect peer set key op with firmware
- * @peer_set_key_runtime_wakelock: runtime pm wakelock for set key
- * @is_key_wakelock_set: flag to check if key wakelock is pending to release
  * @assoc_rsp: assoc rsp IE received during connection
  * @peer_ind_bw: peer indication channel bandwidth
  */
@@ -225,9 +222,6 @@ struct peer_mlme_priv_obj {
 	bool allow_kickout;
 #endif
 	uint8_t nss;
-	qdf_wake_lock_t peer_set_key_wakelock;
-	qdf_runtime_lock_t peer_set_key_runtime_wakelock;
-	bool is_key_wakelock_set;
 	struct element_info assoc_rsp;
 	enum phy_ch_width peer_ind_bw;
 };
@@ -833,9 +827,6 @@ struct enhance_roam_info {
  * @country_ie_for_all_band: take all band channel info in country ie
  * @mlme_ap: SAP related vdev private configurations
  * @is_single_link_mlo_roam: Single link mlo roam flag
- * @bss_color_change_wakelock: wakelock to complete bss color change
- *				operation on bss color collision detection
- * @bss_color_change_runtime_lock: runtime lock to complete bss color change
  * @disconnect_runtime_lock: runtime lock to complete disconnection
  * @best_6g_power_type: best 6g power type
  * @mac_id: vdev mac_id
@@ -910,8 +901,6 @@ struct mlme_legacy_priv {
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_ROAM_OFFLOAD)
 	bool is_single_link_mlo_roam;
 #endif
-	qdf_wake_lock_t bss_color_change_wakelock;
-	qdf_runtime_lock_t bss_color_change_runtime_lock;
 	qdf_runtime_lock_t disconnect_runtime_lock;
 	enum reg_6g_ap_type best_6g_power_type;
 	uint32_t mac_id;
@@ -1594,7 +1583,7 @@ QDF_STATUS wlan_mlme_get_mac_vdev_id(struct wlan_objmgr_pdev *pdev,
 
 /**
  * wlan_acquire_peer_key_wakelock -api to get key wakelock
- * @pdev: pdev
+ * @vdev: pointer to vdev object
  * @mac_addr: peer mac addr
  *
  * This function acquires wakelock and prevent runtime pm during key
@@ -1602,12 +1591,12 @@ QDF_STATUS wlan_mlme_get_mac_vdev_id(struct wlan_objmgr_pdev *pdev,
  *
  * Return: None
  */
-void wlan_acquire_peer_key_wakelock(struct wlan_objmgr_pdev *pdev,
+void wlan_acquire_peer_key_wakelock(struct wlan_objmgr_vdev *vdev,
 				    uint8_t *mac_addr);
 
 /**
  * wlan_release_peer_key_wakelock -api to release key wakelock
- * @pdev: pdev
+ * @vdev: pointer to vdev object
  * @mac_addr: peer mac addr
  *
  * This function releases wakelock and allow runtime pm after key
@@ -1615,7 +1604,7 @@ void wlan_acquire_peer_key_wakelock(struct wlan_objmgr_pdev *pdev,
  *
  * Return: None
  */
-void wlan_release_peer_key_wakelock(struct wlan_objmgr_pdev *pdev,
+void wlan_release_peer_key_wakelock(struct wlan_objmgr_vdev *vdev,
 				    uint8_t *mac_addr);
 
 /**

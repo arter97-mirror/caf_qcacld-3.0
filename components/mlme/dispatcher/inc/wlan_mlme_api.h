@@ -5247,4 +5247,5 @@ QDF_STATUS
 wlan_mlme_set_sap_dfs_puncture(struct wlan_objmgr_psoc *psoc,
 			       bool enable_sap_dfs_puncture);
 
+
 #endif /* _WLAN_MLME_API_H_ */
