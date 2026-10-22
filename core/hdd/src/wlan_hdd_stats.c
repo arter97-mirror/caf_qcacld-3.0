@@ -7894,7 +7894,7 @@ wlan_hdd_update_mld_peer_sinfo(struct hdd_adapter *adapter,
 			       struct station_info *sinfo)
 {
 	/* Update the rate info for link with best RSSI */
-	if (sinfo->signal > hdd_sinfo->signal)
+	if (sinfo->signal && (sinfo->signal > hdd_sinfo->signal))
 		wlan_hdd_update_mlo_rate_info(hdd_sinfo, sinfo);
 
 	/* Send cumulative Tx/Rx packets and bytes data
