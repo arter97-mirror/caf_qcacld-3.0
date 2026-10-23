@@ -1034,7 +1034,7 @@ int wlan_hdd_wondertap_init(void **handle,
 
 	if (p2p_dev_adapter &&
 	    qdf_atomic_test_bit(SME_SESSION_OPENED,
-				p2p_dev_adapter->deflink->link_flags))
+				&p2p_dev_adapter->deflink->link_flags))
 		wt_ctx->max_wt_peers_allowed = wt_ctx->max_wt_peers_allowed - 1;
 
 	*handle = (void *)wt_ctx->magic;
