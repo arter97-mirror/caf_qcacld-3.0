@@ -4238,8 +4238,11 @@ static void hdd_cm_roam_connect_complete(struct wlan_objmgr_vdev *vdev)
 	if (hdd_ctx) {
 		link_info = hdd_get_link_info_by_vdev(hdd_ctx,
 						      wlan_vdev_get_id(vdev));
-		if (link_info)
+		if (link_info) {
 			hdd_apf_reset_history(link_info->adapter);
+			wlan_hdd_clear_rx_rate_stats(link_info);
+			link_info->adapter->sta_stats_cached_timestamp = 0;
+		}
 	}
 
 	mlo_roam_connect_complete(vdev);

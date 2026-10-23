@@ -8760,7 +8760,6 @@ wlan_hdd_refill_actual_rate(struct station_info *sinfo,
 	uint32_t rx_mcs = link_info->hdd_stats.class_a_stat.rx_mcs_index;
 	bool is_uhr_elr = link_info->hdd_stats.class_a_stat.rx_is_uhr_elr;
 
-	sinfo->rxrate.nss = link_info->hdd_stats.class_a_stat.rx_nss;
 	if (preamble == DOT11_A || preamble == DOT11_B) {
 		/* Clear rxrate which may have been set previously */
 		qdf_mem_zero(&sinfo->rxrate, sizeof(sinfo->rxrate));
@@ -8770,13 +8769,17 @@ wlan_hdd_refill_actual_rate(struct station_info *sinfo,
 		return;
 	} else if (qdf_unlikely(preamble == INVALID_PREAMBLE)) {
 		/*
-		 * If preamble is invalid, it means that DP has not received
-		 * a data frame since assoc or roaming so there is no rates.
-		 * In this case, using FW rates which was set previously.
+		 * DP has not received a data frame since assoc or roaming.
+		 * Clear any stale FW-cached rate written by the caller to
+		 * prevent an out-of-range mcs reaching cfg80211 and
+		 * triggering WARN_ON in cfg80211_calculate_bitrate.
 		 */
-		hdd_debug("Driver failed to get rate, reporting FW rate");
+		qdf_mem_zero(&sinfo->rxrate, sizeof(sinfo->rxrate));
+		hdd_debug("No DP RX since roam, clearing stale RX rate");
 		return;
 	}
+
+	sinfo->rxrate.nss = link_info->hdd_stats.class_a_stat.rx_nss;
 
 	if (rx_mcs == INVALID_MCS_IDX) {
 		hdd_warn("Invalid rx mcs index, reporting FW rate");
@@ -11435,6 +11438,18 @@ void wlan_hdd_get_peer_rx_rate_stats(struct wlan_hdd_link_info *link_info)
 	hdd_stats->class_a_stat.rx_bw = peer_stats->rx.bw_info;
 
 	qdf_mem_free(peer_stats);
+}
+
+void wlan_hdd_clear_rx_rate_stats(struct wlan_hdd_link_info *link_info)
+{
+	struct hdd_stats *hdd_stats = &link_info->hdd_stats;
+
+	hdd_stats->class_a_stat.rx_rate = 0;
+	hdd_stats->class_a_stat.rx_mcs_index = INVALID_MCS_IDX;
+	hdd_stats->class_a_stat.rx_nss = 0;
+	hdd_stats->class_a_stat.rx_preamble = INVALID_PREAMBLE;
+	hdd_stats->class_a_stat.rx_gi = 0;
+	hdd_stats->class_a_stat.rx_bw = 0;
 }
 #endif
 
