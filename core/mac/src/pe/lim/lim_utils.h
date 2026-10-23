@@ -3604,6 +3604,20 @@ bool lim_is_ap_power_type_6g_invalid(struct pe_session *session);
 void lim_send_conc_params_update(void);
 
 /**
+ * lim_update_p2p_go_scc_rts_profile() - Update RTS profile for P2P GO+STA SCC
+ * @mac:        pointer to mac context
+ * @go_session: the P2P GO pe_session
+ *
+ * Sends RTS profile 0x11 when all connected GC peers support 11ax, or the
+ * default profile 0x21 when any GC peer is sub-11ax.  Called at SCC startup
+ * and on every GC connect/disconnect.
+ *
+ * Return: void
+ */
+void lim_update_p2p_go_scc_rts_profile(struct mac_context *mac,
+				       struct pe_session *go_session);
+
+/**
  * lim_is_self_and_peer_ocv_capable() - check whether OCV capable
  * @mac:        pointer to mac data
  * @pe_session: pointer to pe session
