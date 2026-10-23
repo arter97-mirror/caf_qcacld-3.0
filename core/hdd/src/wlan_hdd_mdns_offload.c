@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -128,7 +128,7 @@ __wlan_hdd_cfg80211_set_mdns_offload(struct wiphy *wiphy,
 		return errno;
 
 	if (hdd_get_conparam() == QDF_GLOBAL_FTM_MODE) {
-		hdd_err_rl("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK_RL();
 		return -EINVAL;
 	}
 

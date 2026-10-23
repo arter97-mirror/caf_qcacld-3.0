@@ -448,6 +448,11 @@ enum hdd_nb_cmd_id {
 	QDF_TRACE_ENTER(QDF_MODULE_ID_HDD, "enter(%s)", (dev)->name)
 #define hdd_exit() QDF_TRACE_EXIT(QDF_MODULE_ID_HDD, "exit")
 
+#define HDD_LOG_FTM_MODE_CHECK() \
+	hdd_err("Command not allowed in FTM mode")
+#define HDD_LOG_FTM_MODE_CHECK_RL() \
+	hdd_err_rl("Command not allowed in FTM mode")
+
 #define WLAN_HDD_GET_PRIV_PTR(__dev__) \
 		(struct hdd_adapter *)(netdev_priv((__dev__)))
 

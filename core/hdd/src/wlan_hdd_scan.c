@@ -510,7 +510,7 @@ static int __wlan_hdd_cfg80211_scan(struct wlan_hdd_link_info *link_info,
 	}
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 
@@ -1042,7 +1042,7 @@ static int __wlan_hdd_cfg80211_vendor_scan(struct wiphy *wiphy,
 	hdd_enter_dev(wdev->netdev);
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EPERM;
 	}
 
@@ -1303,7 +1303,7 @@ static int __wlan_hdd_vendor_abort_scan(
 	int ret;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 
@@ -1512,7 +1512,7 @@ int wlan_hdd_sched_scan_stop(struct net_device *dev)
 	struct wlan_hdd_link_info *link_info;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 
@@ -1691,7 +1691,7 @@ static void __wlan_hdd_cfg80211_abort_scan(struct wiphy *wiphy,
 	hdd_enter_dev(dev);
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return;
 	}
 

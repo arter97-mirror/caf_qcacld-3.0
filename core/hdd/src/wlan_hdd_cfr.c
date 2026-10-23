@@ -2742,7 +2742,7 @@ static int __wlan_hdd_cfg80211_peer_cfr_capture_cfg(struct wiphy *wiphy,
 		return ret;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EPERM;
 	}
 

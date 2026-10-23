@@ -986,7 +986,7 @@ int wlan_hdd_cm_connect(struct wiphy *wiphy,
 	hdd_enter();
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 

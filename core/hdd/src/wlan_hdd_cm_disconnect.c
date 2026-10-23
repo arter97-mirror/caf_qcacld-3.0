@@ -448,7 +448,7 @@ int wlan_hdd_cm_disconnect(struct wiphy *wiphy,
 	struct wlan_hdd_link_info *link_info = adapter->deflink;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EINVAL;
 	}
 

@@ -276,7 +276,7 @@ static int __wlan_hdd_get_sar_power_limits(struct wiphy *wiphy,
 	hdd_enter();
 
 	if (hdd_get_conparam() == QDF_GLOBAL_FTM_MODE) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EPERM;
 	}
 
@@ -874,7 +874,7 @@ static int __wlan_hdd_set_sar_power_limits(struct wiphy *wiphy,
 	hdd_enter();
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK();
 		return -EPERM;
 	}
 

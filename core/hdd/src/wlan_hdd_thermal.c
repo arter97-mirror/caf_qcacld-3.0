@@ -658,7 +658,7 @@ __wlan_hdd_cfg80211_set_thermal_mitigation_policy(struct wiphy *wiphy,
 		return -EINVAL;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
-		hdd_err_rl("Command not allowed in FTM mode");
+		HDD_LOG_FTM_MODE_CHECK_RL();
 		return -EPERM;
 	}
 
