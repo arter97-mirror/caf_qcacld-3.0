@@ -546,20 +546,6 @@ static bool lim_is_11bi_auth_mode(int32_t auth_mode)
 	       QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH);
 }
 
-/**
- * lim_set_vdev_auth_algo() - Set vdev auth algorithm from mlme config
- * @vdev: vdev object
- * @auth_type: auth type from wep_params configuration
- *
- * Sets the vdev crypto auth algorithm parameter to the configured auth
- * type so that 11bi auth mode is visible to the crypto layer.
- */
-static inline void lim_set_vdev_auth_algo(struct wlan_objmgr_vdev *vdev,
-					  uint8_t auth_type)
-{
-	wlan_crypto_set_vdev_param(vdev, WLAN_CRYPTO_PARAM_AUTH_ALGO,
-				   auth_type);
-}
 #else
 static inline tAniAuthType lim_get_11bi_auth_type(int32_t auth_mode,
 						  int32_t akm)
@@ -571,11 +557,22 @@ static inline bool lim_is_11bi_auth_mode(int32_t auth_mode)
 {
 	return false;
 }
+#endif /* WLAN_FEATURE_11BI_SECURITY */
 
+/**
+ * lim_set_vdev_auth_algo() - Set vdev auth algorithm from mlme config
+ * @vdev: vdev object
+ * @auth_type: auth type from wep_params configuration
+ *
+ * Sets the vdev crypto auth algorithm parameter to the configured auth
+ * type so that the auth mode is visible to the crypto layer.
+ */
 static inline void lim_set_vdev_auth_algo(struct wlan_objmgr_vdev *vdev,
 					  uint8_t auth_type)
-{}
-#endif /* WLAN_FEATURE_11BI_SECURITY */
+{
+	wlan_crypto_set_vdev_param(vdev, WLAN_CRYPTO_PARAM_AUTH_ALGO,
+				   auth_type);
+}
 
 static void lim_set_privacy(struct mac_context *mac_ctx,
 			    struct pe_session *session,
