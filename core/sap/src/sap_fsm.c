@@ -657,18 +657,21 @@ bool sap_plus_sap_cac_skip(struct mac_context *mac,
 		struct sap_context *sap_context =
 			mac->sap.sapCtxList[intf].sap_context;
 
-		if (!sap_context)
-			continue;
 		if (mac->sap.sapCtxList[intf].sapPersona != QDF_SAP_MODE &&
 		    mac->sap.sapCtxList[intf].sapPersona != QDF_P2P_GO_MODE)
+			continue;
+		if (!sap_context ||
+		    QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
 			continue;
 		if (sap_context->isCacEndNotified &&
 		    sap_context->chan_freq == chan_freq &&
 		    sap_operating_on_dfs(mac, sap_context)) {
 			sap_debug("SAP vid %d CAC can skip due to CAC completed on SAP vid %d",
 				  sap_ctx->sessionId, sap_context->sessionId);
+			wlansap_context_put(sap_context);
 			return true;
 		}
+		wlansap_context_put(sap_context);
 	}
 
 	return false;
@@ -3330,7 +3333,8 @@ bool sap_is_dfs_cac_wait_state(struct sap_context *sap_ctx)
  *
  * Finds and gets the context of a SAP session in CAC wait state.
  *
- * Return: Valid SAP context on success, else NULL
+ * Return: SAP context with a reference held on success, else NULL. The caller
+ * must release the reference with wlansap_context_put().
  */
 static struct sap_context *sap_find_cac_wait_session(mac_handle_t handle)
 {
@@ -3339,19 +3343,25 @@ static struct sap_context *sap_find_cac_wait_session(mac_handle_t handle)
 	struct sap_context *sap_ctx;
 
 	for (i = 0; i < SAP_MAX_NUM_SESSION; i++) {
+		if (mac->sap.sapCtxList[i].sapPersona != QDF_SAP_MODE &&
+		    mac->sap.sapCtxList[i].sapPersona != QDF_P2P_GO_MODE)
+			continue;
+
 		sap_ctx = mac->sap.sapCtxList[i].sap_context;
-		if (((QDF_SAP_MODE == mac->sap.sapCtxList[i].sapPersona)
-		    ||
-		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[i].sapPersona)) &&
-		    (sap_is_dfs_cac_wait_state(sap_ctx))) {
+		if (!sap_ctx ||
+		    QDF_IS_STATUS_ERROR(wlansap_context_get(sap_ctx)))
+			continue;
+
+		if (sap_is_dfs_cac_wait_state(sap_ctx)) {
 			sap_debug("found SAP in cac wait state");
+			/* Keep the reference for the caller to release. */
 			return sap_ctx;
 		}
-		if (sap_ctx) {
-			sap_debug("sapdfs: mode:%d intf:%d state:%d",
-				  mac->sap.sapCtxList[i].sapPersona, i,
-				  sap_ctx->fsm_state);
-		}
+
+		sap_debug("sapdfs: mode:%d intf:%d state:%d",
+			  mac->sap.sapCtxList[i].sapPersona, i,
+			  sap_ctx->fsm_state);
+		wlansap_context_put(sap_ctx);
 	}
 
 	return NULL;
@@ -3365,12 +3375,13 @@ void sap_cac_reset_notify(mac_handle_t mac_handle)
 	for (intf = 0; intf < SAP_MAX_NUM_SESSION; intf++) {
 		struct sap_context *sap_context =
 			mac->sap.sapCtxList[intf].sap_context;
-		if (((QDF_SAP_MODE == mac->sap.sapCtxList[intf].sapPersona)
-		    ||
-		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[intf].sapPersona))
-		    && mac->sap.sapCtxList[intf].sap_context) {
+		if (((mac->sap.sapCtxList[intf].sapPersona == QDF_SAP_MODE) ||
+		     (mac->sap.sapCtxList[intf].sapPersona == QDF_P2P_GO_MODE)) &&
+		    sap_context &&
+		    QDF_IS_STATUS_SUCCESS(wlansap_context_get(sap_context))) {
 			sap_context->isCacStartNotified = false;
 			sap_context->isCacEndNotified = false;
+			wlansap_context_put(sap_context);
 		}
 	}
 }
@@ -3400,30 +3411,31 @@ static QDF_STATUS sap_cac_start_notify(mac_handle_t mac_handle)
 		struct sap_context *sap_context =
 			mac->sap.sapCtxList[intf].sap_context;
 
-		if (((QDF_SAP_MODE == mac->sap.sapCtxList[intf].sapPersona)
-		    ||
-		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[intf].sapPersona))
-		    && mac->sap.sapCtxList[intf].sap_context &&
-		    (false == sap_context->isCacStartNotified)) {
-			/* Don't start CAC for non-dfs channel, its violation */
-			if (!sap_operating_on_dfs(
-					mac,
-					mac->sap.sapCtxList[intf].sap_context))
-				continue;
-			sap_debug("sapdfs: Signaling eSAP_DFS_CAC_START to HDD for sapctx[%pK]",
-				  sap_context);
-
-			qdf_status = sap_signal_hdd_event(sap_context, NULL,
-							  eSAP_DFS_CAC_START,
-							  (void *)
-							  eSAP_STATUS_SUCCESS);
-			if (QDF_STATUS_SUCCESS != qdf_status) {
-				sap_err("Failed setting isCacStartNotified on interface[%d]",
-					 intf);
-				return qdf_status;
-			}
-			sap_context->isCacStartNotified = true;
+		if (!(((mac->sap.sapCtxList[intf].sapPersona == QDF_SAP_MODE) ||
+		       (mac->sap.sapCtxList[intf].sapPersona == QDF_P2P_GO_MODE)) &&
+		      sap_context))
+			continue;
+		if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
+			continue;
+		if (sap_context->isCacStartNotified ||
+		    !sap_operating_on_dfs(mac, sap_context)) {
+			wlansap_context_put(sap_context);
+			continue;
 		}
+		sap_debug("sapdfs: Signaling eSAP_DFS_CAC_START to HDD for sapctx[%pK]",
+			  sap_context);
+
+		qdf_status = sap_signal_hdd_event(sap_context, NULL,
+						  eSAP_DFS_CAC_START,
+						  (void *)eSAP_STATUS_SUCCESS);
+		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+			sap_err("Failed setting isCacStartNotified on interface[%d]",
+				 intf);
+			wlansap_context_put(sap_context);
+			return qdf_status;
+		}
+		sap_context->isCacStartNotified = true;
+		wlansap_context_put(sap_context);
 	}
 	return qdf_status;
 }
@@ -3470,77 +3482,82 @@ QDF_STATUS sap_cac_end_notify(mac_handle_t mac_handle,
 		struct sap_context *sap_context =
 			mac->sap.sapCtxList[intf].sap_context;
 
-		if (((QDF_SAP_MODE == mac->sap.sapCtxList[intf].sapPersona)
-		    ||
-		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[intf].sapPersona))
-		    && mac->sap.sapCtxList[intf].sap_context &&
-		    (false == sap_context->isCacEndNotified) &&
-		    sap_is_dfs_cac_wait_state(sap_context)) {
-			sap_context = mac->sap.sapCtxList[intf].sap_context;
-			/* Don't check CAC for non-dfs channel */
-			if (!sap_operating_on_dfs(
-					mac,
-					mac->sap.sapCtxList[intf].sap_context))
-				continue;
-
-			/* If this is an end notification of a pre cac, the
-			 * SAP must not start beaconing and must delete the
-			 * temporary interface created for pre cac and switch
-			 * the original SAP to the pre CAC channel.
-			 */
-			if (wlan_pre_cac_get_status(mac->psoc)) {
-				wlansap_pre_cac_end_notify(sap_context,
-							   mac, intf);
-				/* pre CAC is not allowed with any concurrency.
-				 * So, we can break from here.
-				 */
-				break;
-			}
-
-			qdf_status = sap_signal_hdd_event(sap_context, NULL,
-							  eSAP_DFS_CAC_END,
-							  (void *)
-							  eSAP_STATUS_SUCCESS);
-			if (QDF_STATUS_SUCCESS != qdf_status) {
-				sap_err("failed setting isCacEndNotified on interface[%d]",
-					 intf);
-				return qdf_status;
-			}
-			sap_context->isCacEndNotified = true;
-			sap_context->sap_radar_found_status = false;
-			sap_debug("sapdfs: Start beacon request on sapctx[%pK]",
-				  sap_context);
-
-			/* Start beaconing on the new channel */
-			wlansap_start_beacon_req(sap_context);
-
-			/* Transition from SAP_STARTING to SAP_STARTED
-			 * (both without substates)
-			 */
-			sap_context->fsm_state = SAP_STARTED;
-			sap_debug("sap_fsm: vdev %d: SAP_STARTING => SAP_STARTED, freq %d",
-				  sap_context->vdev_id, sap_context->chan_freq);
-
-			/*Action code for transition */
-			qdf_status = sap_signal_hdd_event(sap_context, roamInfo,
-							  eSAP_START_BSS_EVENT,
-							  (void *)
-							  eSAP_STATUS_SUCCESS);
-			if (QDF_STATUS_SUCCESS != qdf_status) {
-				sap_err("Failed setting isCacEndNotified on interface[%d]",
-					 intf);
-				return qdf_status;
-			}
-
-			/*
-			 * CAC wait prevent SAP restart, check if need
-			 * restart SAP after CAC end
-			 */
-			is_acs = sap_context->acs_cfg &&
-				 sap_context->acs_cfg->acs_mode;
-			policy_mgr_check_concurrent_intf_and_restart_sap(mac->psoc,
-									 is_acs);
+		if (!(((mac->sap.sapCtxList[intf].sapPersona == QDF_SAP_MODE) ||
+		       (mac->sap.sapCtxList[intf].sapPersona == QDF_P2P_GO_MODE)) &&
+		      sap_context))
+			continue;
+		if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
+			continue;
+		if (sap_context->isCacEndNotified ||
+		    !sap_is_dfs_cac_wait_state(sap_context)) {
+			wlansap_context_put(sap_context);
+			continue;
 		}
+
+		/* Don't check CAC for non-dfs channel */
+		if (!sap_operating_on_dfs(mac, sap_context)) {
+			wlansap_context_put(sap_context);
+			continue;
+		}
+
+		/* If this is an end notification of a pre cac, the
+		 * SAP must not start beaconing and must delete the
+		 * temporary interface created for pre cac and switch
+		 * the original SAP to the pre CAC channel.
+		 */
+		if (wlan_pre_cac_get_status(mac->psoc)) {
+			wlansap_pre_cac_end_notify(sap_context, mac, intf);
+			/* pre CAC is not allowed with any concurrency.
+			 * So, we can break from here.
+			 */
+			wlansap_context_put(sap_context);
+			break;
+		}
+
+		qdf_status = sap_signal_hdd_event(sap_context, NULL,
+						  eSAP_DFS_CAC_END,
+						  (void *)eSAP_STATUS_SUCCESS);
+		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+			sap_err("failed setting isCacEndNotified on interface[%d]",
+				 intf);
+			wlansap_context_put(sap_context);
+			return qdf_status;
+		}
+		sap_context->isCacEndNotified = true;
+		sap_context->sap_radar_found_status = false;
+		sap_debug("sapdfs: Start beacon request on sapctx[%pK]",
+			  sap_context);
+
+		/* Start beaconing on the new channel */
+		wlansap_start_beacon_req(sap_context);
+
+		/* Transition from SAP_STARTING to SAP_STARTED
+		 * (both without substates)
+		 */
+		sap_context->fsm_state = SAP_STARTED;
+		sap_debug("sap_fsm: vdev %d: SAP_STARTING => SAP_STARTED, freq %d",
+			  sap_context->vdev_id, sap_context->chan_freq);
+
+		/*Action code for transition */
+		qdf_status = sap_signal_hdd_event(sap_context, roamInfo,
+						  eSAP_START_BSS_EVENT,
+						  (void *)eSAP_STATUS_SUCCESS);
+		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+			sap_err("Failed setting isCacEndNotified on interface[%d]",
+				 intf);
+			wlansap_context_put(sap_context);
+			return qdf_status;
+		}
+
+		/*
+		 * CAC wait prevent SAP restart, check if need
+		 * restart SAP after CAC end
+		 */
+		is_acs = sap_context->acs_cfg &&
+				sap_context->acs_cfg->acs_mode;
+		policy_mgr_check_concurrent_intf_and_restart_sap(mac->psoc,
+								 is_acs);
+		wlansap_context_put(sap_context);
 	}
 
 	return qdf_status;
@@ -5308,6 +5325,8 @@ void sap_dfs_cac_timer_callback(void *data)
 	sap_event.u2 = 0;
 
 	sap_fsm(sap_ctx, &sap_event);
+	/* Release the reference returned by sap_find_cac_wait_session(). */
+	wlansap_context_put(sap_ctx);
 }
 
 /*
@@ -5640,15 +5659,19 @@ uint8_t sap_get_total_number_sap_intf(mac_handle_t mac_handle)
 	struct sap_context *sap_context;
 
 	for (intf = 0; intf < SAP_MAX_NUM_SESSION; intf++) {
-		if (((QDF_SAP_MODE == mac->sap.sapCtxList[intf].sapPersona)
-		    ||
-		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[intf].sapPersona))
-		    && mac->sap.sapCtxList[intf].sap_context) {
+		if (((mac->sap.sapCtxList[intf].sapPersona == QDF_SAP_MODE) ||
+		     (mac->sap.sapCtxList[intf].sapPersona == QDF_P2P_GO_MODE)) &&
+		    mac->sap.sapCtxList[intf].sap_context) {
 			sap_context =
 				mac->sap.sapCtxList[intf].sap_context;
-			if (!sap_is_active(sap_context))
+			if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
 				continue;
+			if (!sap_is_active(sap_context)) {
+				wlansap_context_put(sap_context);
+				continue;
+			}
 			intf_count++;
+			wlansap_context_put(sap_context);
 		}
 	}
 	return intf_count;
@@ -5671,6 +5694,7 @@ bool is_concurrent_sap_ready_for_channel_change(mac_handle_t mac_handle,
 {
 	struct mac_context *mac = MAC_CONTEXT(mac_handle);
 	struct sap_context *sap_context;
+	bool is_ready;
 	uint8_t intf = 0;
 
 	for (intf = 0; intf < SAP_MAX_NUM_SESSION; intf++) {
@@ -5678,18 +5702,25 @@ bool is_concurrent_sap_ready_for_channel_change(mac_handle_t mac_handle,
 		    ||
 		    (QDF_P2P_GO_MODE == mac->sap.sapCtxList[intf].sapPersona))
 		    && mac->sap.sapCtxList[intf].sap_context) {
-			sap_context =
+			 sap_context =
 				mac->sap.sapCtxList[intf].sap_context;
-			if (!sap_is_active(sap_context))
+			if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
 				continue;
+			if (!sap_is_active(sap_context)) {
+				wlansap_context_put(sap_context);
+				continue;
+			}
 			if (sap_context == sap_ctx) {
 				sap_err("sapCtx matched [%pK]", sap_ctx);
+				wlansap_context_put(sap_context);
 				continue;
-			} else {
-				sap_err("concurrent sapCtx[%pK] didn't matche with [%pK]",
-					 sap_context, sap_ctx);
-				return sap_context->is_sap_ready_for_chnl_chng;
 			}
+
+			sap_err("concurrent sapCtx[%pK] didn't matche with [%pK]",
+				sap_context, sap_ctx);
+			is_ready = sap_context->is_sap_ready_for_chnl_chng;
+			wlansap_context_put(sap_context);
+			return is_ready;
 		}
 	}
 	return false;
@@ -5732,13 +5763,20 @@ bool sap_is_conc_sap_doing_scc_dfs(mac_handle_t mac_handle,
 		if (!mac->sap.sapCtxList[intf].sap_context)
 			continue;
 		sap_ctx = mac->sap.sapCtxList[intf].sap_context;
-		if (!sap_is_active(sap_ctx))
+		if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_ctx)))
 			continue;
+		if (!sap_is_active(sap_ctx)) {
+			wlansap_context_put(sap_ctx);
+			continue;
+		}
 		/* if same SAP contexts then skip to next context */
-		if (sap_ctx == given_sapctx)
+		if (sap_ctx == given_sapctx) {
+			wlansap_context_put(sap_ctx);
 			continue;
+		}
 		if (given_sapctx->chan_freq == sap_ctx->chan_freq)
 			scc_dfs_counter++;
+		wlansap_context_put(sap_ctx);
 	}
 
 	/* Found atleast two of the beaconing entities doing SCC DFS */
