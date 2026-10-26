@@ -5778,6 +5778,8 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 		} else {
 			sta->ch_width = CH_WIDTH_20MHZ;
 		}
+
+		ht_caps.maxRxAMPDUFactor = vht_caps.maxAMPDULenExp;
 		pe_debug("vdev:%d vhtSuppChWidth %hu htSuppChWidth %hu ch_width %d",
 			 pe_session->vdev_id, sta->vhtSupportedChannelWidthSet,
 			 sta->htSupportedChannelWidthSet, sta->ch_width);
