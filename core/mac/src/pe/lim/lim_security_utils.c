@@ -101,6 +101,9 @@ lim_is_auth_algo_supported(struct mac_context *mac, tAniAuthType authType,
 			else
 				algoEnable = false;
 
+			if (algoEnable && authType == eSIR_SHARED_KEY)
+				algoEnable = wep_params->is_shared_key_auth;
+
 		} else {
 			algoEnable = wep_params->is_shared_key_auth;
 		}
