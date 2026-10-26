@@ -9942,6 +9942,9 @@ void lim_update_sta_uhr_capable(struct mac_context *mac,
 		add_sta_params->uhr_capable =
 			sta_ds->mlmStaContext.uhr_capable &&
 				session_entry->uhr_capable;
+	else if (sta_ds->staType == STA_ENTRY_TDLS_PEER)
+		/* UHR caps are not exchanged in TDLS setup frames */
+		add_sta_params->uhr_capable = 0;
 	else
 		add_sta_params->uhr_capable = session_entry->uhr_capable;
 
