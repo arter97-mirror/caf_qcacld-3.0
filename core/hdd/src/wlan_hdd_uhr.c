@@ -33,14 +33,17 @@
 #include "wlan_psoc_mlme_ucfg_api.h"
 #include "wlan_cmn_ieee80211.h"
 #include "wlan_psoc_mlme_api.h"
-#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
+
+#ifdef WLAN_FEATURE_11BN
 void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
 			    struct wma_tgt_cfg *cfg)
 {
 	sme_update_tgt_uhr_cap(hdd_ctx->mac_handle, cfg);
 	ucfg_mlme_update_tgt_uhr_cap(hdd_ctx->psoc, cfg);
 }
+#endif
 
+#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
 static void
 hdd_update_wiphy_uhr_caps_6ghz(struct hdd_context *hdd_ctx,
 			       struct wlan_mlme_uhr_caps *uhr_cap)
