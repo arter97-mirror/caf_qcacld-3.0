@@ -9,6 +9,7 @@ targets = [
     "neo-la",
     "pineapple",
     "seraph",
+    "shikra",
     "sun",
     "vienna",
     "chora",

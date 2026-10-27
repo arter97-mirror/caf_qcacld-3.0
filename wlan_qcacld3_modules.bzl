@@ -105,7 +105,10 @@ _target_chipset_map = {
     "glymur": [
         "kiwi-v2",
         "wcn7760",
-    ]
+    ],
+    "shikra": [
+        "wlan",
+    ],
 }
 _target_chipset_map["art16k"] = _target_chipset_map["art"]
 _target_chipset_map["honu16k"] = _target_chipset_map["honu"]
@@ -129,6 +132,7 @@ _chipset_hw_map = {
     "qca6574au-3": "ROME-SDIO",
     "adrastea" : "ADRASTEA",
     "wcn8750" : "BORON",
+    "wlan" : "ADRASTEA",
 }
 
 _chipset_header_map = {
@@ -195,6 +199,8 @@ _chipset_header_map = {
     "wcn8750" : [
 	"api/hw/wcn8750/v1",
 	"cmn/hal/wifi3.0/wcn8750",
+    ],
+    "wlan" : [
     ],
 }
 
@@ -2920,7 +2926,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
 
     srcs = native.glob(iglobs) + _fixed_srcs
 
-    if target == "sdxkova":
+    if target == "sdxkova" or target == "shikra":
         out = "wlan.ko"
     elif target == "sa510m" or target == "sa510m.1g":
         out = "{}.ko".format(chipset)
@@ -2930,7 +2936,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     kconfig = "Kconfig"
     defconfig = ":configs/{}_defconfig_generate_{}".format(tvc, variant)
 
-    if chipset == "qca6750" or chipset == "wcn7750" or chipset == "wcn6450" or chipset == "adrastea" or chipset == "wcn8750":
+    if chipset == "qca6750" or chipset == "wcn7750" or chipset == "wcn6450" or chipset == "adrastea" or chipset == "wcn8750" or chipset == "wlan":
         deps += [
             "//vendor/qcom/opensource/wlan/platform:{}_icnss2".format(tv),
         ]
@@ -2963,7 +2969,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "//dataipa:{}_{}_ipam".format(target, variant),
         ]
 
-    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le" and target != "hamoa_la" and target != "glymur" and target != "pebble-le" and target != "honu" and target != "honu16k":
+    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le" and target != "hamoa_la" and target != "glymur" and target != "pebble-le" and target != "honu" and target != "honu16k" and target != "shikra":
         deps = deps + [
             "//vendor/qcom/opensource/dataipa:include_headers",
             "//vendor/qcom/opensource/dataipa:{}_{}_ipam".format(target, variant),
@@ -3097,7 +3103,7 @@ def define_dist(target, variant, chipsets):
             destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
         )
 
-    if target != "sdxkova" and target != "alor-le" and target != "pebble-le":
+    if target != "sdxkova" and target != "alor-le" and target != "pebble-le" and target != "shikra":
         pkg_files(
             name = tv + "_dist_files",
             srcs = dataList,
