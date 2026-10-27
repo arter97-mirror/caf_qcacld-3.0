@@ -581,7 +581,7 @@ extract_big_data_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 #ifdef WLAN_FEATURE_POWER_STATISTICS
 /* Maximum entries based on hardware constraints */
 #define WMI_MAX_POWER_STATS_ENTRIES     10  /* Max pdevs + buffer */
-#define WMI_MAX_TX_RATE_STATS_ENTRIES   50  /* Max rates + buffer */
+#define WMI_MAX_TX_RATE_STATS_ENTRIES   55  /* Max rates + buffer */
 
 /**
  * extract_power_datapath_stats_event_tlv() - Extract power/datapath stats event
