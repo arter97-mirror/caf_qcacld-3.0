@@ -5047,13 +5047,14 @@ policy_mgr_get_pref_force_scc_freq(struct wlan_objmgr_psoc *psoc,
 
 	qdf_mem_free(intersect_pcl);
 
+	is_dbs = policy_mgr_is_hw_dbs_capable(psoc);
+
 	if ((acs_band == QCA_ACS_MODE_IEEE80211B ||
 	     acs_band == QCA_ACS_MODE_IEEE80211G) &&
-	     WLAN_REG_IS_24GHZ_CH_FREQ(sap_ch_freq))
+	     WLAN_REG_IS_24GHZ_CH_FREQ(sap_ch_freq) && is_dbs)
 		allow_2ghz_only = true;
 
 	ll_lt_sap_freq = policy_mgr_get_ll_sap_freq(psoc);
-	is_dbs = policy_mgr_is_hw_dbs_capable(psoc);
 
 	if (wlan_nan_is_disc_active(psoc))
 		nan_scc_freq = policy_mgr_get_sap_scc_freq_nan_present(psoc);
