@@ -5597,13 +5597,12 @@ static void hdd_features_deinit(struct hdd_context *hdd_ctx)
 /**
  * hdd_deconfigure_cds() -De-Configure cds
  * @hdd_ctx:	HDD context
- * @is_recovery: Is recovery in progress
  *
  * Deconfigure Cds modules before WLAN firmware is down.
  *
  * Return: 0 on success and errno on failure.
  */
-static int hdd_deconfigure_cds(struct hdd_context *hdd_ctx, bool is_recovery)
+static int hdd_deconfigure_cds(struct hdd_context *hdd_ctx)
 {
 	QDF_STATUS qdf_status;
 	int ret = 0;
@@ -5618,7 +5617,7 @@ static int hdd_deconfigure_cds(struct hdd_context *hdd_ctx, bool is_recovery)
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status))
 		hdd_debug("Failed to deregister mode change cb with Policy Manager");
 
-	qdf_status = cds_disable(hdd_ctx->psoc, is_recovery);
+	qdf_status = cds_disable(hdd_ctx->psoc);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		hdd_err("Failed to Disable the CDS Modules! :%d",
 			qdf_status);
@@ -6188,7 +6187,7 @@ int hdd_wlan_start_modules(struct hdd_context *hdd_ctx, bool reinit)
 	return 0;
 
 deconfigure_cds:
-	hdd_deconfigure_cds(hdd_ctx, reinit);
+	hdd_deconfigure_cds(hdd_ctx);
 sched_disable:
 	/*
 	 * Disable scheduler 1st so that scheduler thread doesn't send messages
@@ -6197,7 +6196,7 @@ sched_disable:
 	dispatcher_disable();
 	hdd_destroy_sysfs_files();
 	hdd_tx_powerboost_deinit(hdd_ctx);
-	cds_post_disable();
+	cds_post_disable(hdd_ctx->psoc, reinit);
 unregister_notifiers:
 	hdd_unregister_notifiers(hdd_ctx);
 
@@ -19727,7 +19726,7 @@ int hdd_configure_cds(struct hdd_context *hdd_ctx, bool is_recovery)
 	return 0;
 
 cds_disable:
-	cds_disable(hdd_ctx->psoc, is_recovery);
+	cds_disable(hdd_ctx->psoc);
 	ucfg_ipa_uc_ol_deinit(hdd_ctx->pdev);
 out:
 	return -EINVAL;
@@ -19845,7 +19844,7 @@ int hdd_wlan_stop_modules(struct hdd_context *hdd_ctx, bool ftm_mode)
 			ucfg_dp_direct_link_deinit(hdd_ctx->psoc,
 						   is_recovery_stop);
 
-		if (hdd_deconfigure_cds(hdd_ctx, is_recovery_stop)) {
+		if (hdd_deconfigure_cds(hdd_ctx)) {
 			hdd_err("Failed to de-configure CDS");
 			QDF_ASSERT(0);
 			ret = -EINVAL;
@@ -19867,14 +19866,13 @@ int hdd_wlan_stop_modules(struct hdd_context *hdd_ctx, bool ftm_mode)
 	hdd_debug("Closing CDS modules!");
 
 	if (hdd_get_conparam() != QDF_GLOBAL_EPPING_MODE) {
-		qdf_status = cds_post_disable();
+		qdf_status = cds_post_disable(hdd_ctx->psoc, is_recovery_stop);
 		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 			hdd_err("Failed to process post CDS disable! :%d",
 				qdf_status);
 			ret = -EINVAL;
 			QDF_ASSERT(0);
 		}
-
 		hdd_unregister_notifiers(hdd_ctx);
 		/* De-register the SME callbacks */
 		hdd_deregister_cb(hdd_ctx);
@@ -22942,8 +22940,7 @@ QDF_STATUS hdd_component_psoc_enable(struct wlan_objmgr_psoc *psoc)
 	return status;
 }
 
-void hdd_component_psoc_disable(struct wlan_objmgr_psoc *psoc,
-				bool is_recovery)
+void hdd_component_psoc_disable(struct wlan_objmgr_psoc *psoc)
 {
 	ucfg_ll_sap_psoc_disable(psoc);
 	ucfg_fwol_psoc_disable(psoc);
@@ -22956,8 +22953,12 @@ void hdd_component_psoc_disable(struct wlan_objmgr_psoc *psoc,
 	nan_psoc_disable(psoc);
 	disa_psoc_disable(psoc);
 	ocb_psoc_disable(psoc);
+}
 
-	if (!is_recovery)
+void hdd_component_psoc_post_disable(struct wlan_objmgr_psoc *psoc,
+				     bool is_recovery)
+{
+	if (psoc && !is_recovery)
 		ucfg_action_oui_psoc_disable(psoc);
 }
 

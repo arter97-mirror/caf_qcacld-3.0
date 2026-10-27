@@ -5464,13 +5464,20 @@ QDF_STATUS hdd_component_psoc_enable(struct wlan_objmgr_psoc *psoc);
 /**
  * hdd_component_psoc_disable() - Trigger psoc disable for CLD Components
  * @psoc: Pointer to psoc object
+ *
+ * Return: None
+ */
+void hdd_component_psoc_disable(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * hdd_component_psoc_post_disable() - Trigger psoc disable post cds disable
+ * @psoc: Pointer to psoc object
  * @is_recovery: Is recovery in progress
  *
  * Return: None
  */
-void hdd_component_psoc_disable(struct wlan_objmgr_psoc *psoc,
-				bool is_recovery);
-
+void hdd_component_psoc_post_disable(struct wlan_objmgr_psoc *psoc,
+				     bool is_recovery);
 /**
  * hdd_component_pdev_open() - Trigger pdev open for CLD Components
  * @pdev: Pointer to pdev object
