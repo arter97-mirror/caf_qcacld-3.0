@@ -4774,6 +4774,21 @@ bool lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
 					   const uint8_t *sp_ie);
 
 /**
+ * lim_is_security_profile9_smd_enabled() - Check if SP9 SMD is enabled
+ * @session: PE session
+ *
+ * Return: true if the session uses encrypted association for SP9
+ */
+static inline bool
+lim_is_security_profile9_smd_enabled(struct pe_session *session)
+{
+	return session && session->vdev &&
+	       session->sec_profile_num == LIM_SP_SAE_EXT_KEY &&
+	       wlan_mlme_is_security_profile9_smd_enabled(
+			wlan_vdev_get_psoc(session->vdev));
+}
+
+/**
  * lim_sec_profile_num_valid_for_smd() - Check if session Security Profile number
  * is in the valid range [LIM_SMD_SP_NUM_MIN, LIM_SMD_SP_NUM_MAX]
  * @session: PE session
@@ -4834,6 +4849,12 @@ lim_override_ap_rsnxe_from_security_profile(
 static inline bool
 lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
 				      const uint8_t *sp_ie)
+{
+	return false;
+}
+
+static inline bool
+lim_is_security_profile9_smd_enabled(struct pe_session *session)
 {
 	return false;
 }

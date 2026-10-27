@@ -3689,6 +3689,19 @@ static void mlme_init_seamless_roam_cfg(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+static void mlme_init_security_profile_cfg(struct wlan_objmgr_psoc *psoc,
+					   struct wlan_mlme_lfr_cfg *lfr)
+{
+	lfr->sp9_smd_enable = cfg_get(psoc, CFG_SECURITY_PROFILE9_SMD_ENABLE);
+}
+#else
+static void mlme_init_security_profile_cfg(struct wlan_objmgr_psoc *psoc,
+					   struct wlan_mlme_lfr_cfg *lfr)
+{
+}
+#endif
+
 static void mlme_init_lfr_cfg(struct wlan_objmgr_psoc *psoc,
 			      struct wlan_mlme_lfr_cfg *lfr)
 {
@@ -3904,6 +3917,7 @@ static void mlme_init_lfr_cfg(struct wlan_objmgr_psoc *psoc,
 	mlme_init_bmiss_timeout(psoc, lfr);
 	lfr->hs20_btm_offload_disable = cfg_get(psoc,
 						CFG_HS_20_BTM_OFFLOAD_DISABLE);
+	mlme_init_security_profile_cfg(psoc, lfr);
 	mlme_init_roam_periodic_scan_interval(psoc, lfr);
 	mlme_init_seamless_roam_cfg(psoc, lfr);
 }
