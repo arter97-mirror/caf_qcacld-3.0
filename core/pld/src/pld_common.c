@@ -2392,6 +2392,43 @@ int pld_is_fw_down(struct device *dev)
 	return ret;
 }
 
+int pld_check_device_down(struct device *dev)
+{
+	int ret = 0;
+	enum pld_bus_type type = pld_get_bus_type(dev);
+	struct device *ifdev;
+
+	switch (type) {
+	case PLD_BUS_TYPE_SNOC:
+		ret = pld_snoc_is_fw_down(dev);
+		break;
+	case PLD_BUS_TYPE_SNOC_FW_SIM:
+		ret = pld_snoc_fw_sim_is_fw_down(dev);
+		break;
+	case PLD_BUS_TYPE_PCIE_FW_SIM:
+	case PLD_BUS_TYPE_IPCI_FW_SIM:
+		break;
+	case PLD_BUS_TYPE_PCIE:
+		ret = pld_pcie_check_device_down(dev);
+		break;
+	case PLD_BUS_TYPE_SDIO:
+		break;
+	case PLD_BUS_TYPE_USB:
+		ifdev = pld_get_if_dev(dev);
+		ret = pld_usb_is_fw_down(ifdev);
+		break;
+	case PLD_BUS_TYPE_IPCI:
+		ret = pld_ipci_is_fw_down(dev);
+		break;
+	default:
+		pr_err("Invalid device type %d\n", type);
+		ret = -EINVAL;
+		break;
+	}
+
+	return ret;
+}
+
 #ifdef CONFIG_ENABLE_LOW_POWER_MODE
 int pld_is_low_power_mode(struct device *dev)
 {

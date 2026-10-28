@@ -409,7 +409,7 @@ QDF_STATUS cds_init(void)
 	gp_cds_context->qdf_ctx = &g_qdf_ctx;
 
 	qdf_register_self_recovery_callback(cds_trigger_recovery_psoc);
-	qdf_register_fw_down_callback(cds_is_fw_down);
+	qdf_register_fw_down_callback(cds_check_device_down);
 	qdf_register_is_driver_unloading_callback(cds_is_driver_unloading);
 	qdf_register_is_driver_state_module_stop_callback(
 					cds_is_driver_state_module_stop);
@@ -2956,6 +2956,25 @@ bool cds_is_fw_down(void)
 		return false;
 
 	return pld_is_fw_down(qdf_ctx->dev);
+}
+
+/**
+ * cds_check_device_down() - Is FW down or not
+ *
+ * Same as cds_is_fw_down(), but additionally checks live MHI exec env
+ * state for bus types that support it, to detect FW-down earlier.
+ *
+ * Return: true if FW is down and false otherwise.
+ */
+bool cds_check_device_down(void)
+{
+	qdf_device_t qdf_ctx;
+
+	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
+	if (!qdf_ctx)
+		return false;
+
+	return pld_check_device_down(qdf_ctx->dev);
 }
 
 /**
