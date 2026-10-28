@@ -891,6 +891,64 @@ wlan_dp_stc_check_ping_activity(struct wlan_dp_stc *dp_stc,
 	}
 }
 
+/**
+ * enum wlan_dp_stc_rtpm_vote_op - STC RTPM vote operation
+ * @WLAN_DP_STC_RTPM_GET: acquire an RTPM vote for an active STC flow
+ * @WLAN_DP_STC_RTPM_PUT: release an RTPM vote after the last STC flow
+ * @WLAN_DP_STC_RTPM_NO_ACTION: retry the operation indicated by the vote
+ *			       counter sign
+ */
+enum wlan_dp_stc_rtpm_vote_op {
+	WLAN_DP_STC_RTPM_GET,
+	WLAN_DP_STC_RTPM_PUT,
+	WLAN_DP_STC_RTPM_NO_ACTION,
+};
+
+/**
+ * wlan_dp_stc_check_n_update_rtpm_vote() - Update the STC RTPM vote
+ * @dp_stc: STC context
+ * @op: get, put, or monitor-work retry operation
+ *
+ * Monitor work retries get for a negative vote counter and put for a
+ * positive vote counter.
+ */
+static inline void
+wlan_dp_stc_check_n_update_rtpm_vote(struct wlan_dp_stc *dp_stc,
+				     enum wlan_dp_stc_rtpm_vote_op op)
+{
+	QDF_STATUS status;
+
+	if (op == WLAN_DP_STC_RTPM_GET ||
+	    (dp_stc->rtpm_vote_cnt < 0 &&
+	     op == WLAN_DP_STC_RTPM_NO_ACTION)) {
+		if (dp_stc->rtpm_vote_cnt > 0) {
+			dp_stc->rtpm_vote_cnt = 0;
+			return;
+		}
+
+		status = hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_DP_STC);
+		if (QDF_IS_STATUS_ERROR(status))
+			dp_stc->rtpm_vote_cnt = -1;
+		else
+			dp_stc->rtpm_vote_cnt = 0;
+	}
+
+	if (op == WLAN_DP_STC_RTPM_PUT ||
+	    (dp_stc->rtpm_vote_cnt > 0 &&
+	     op == WLAN_DP_STC_RTPM_NO_ACTION)) {
+		if (dp_stc->rtpm_vote_cnt < 0) {
+			dp_stc->rtpm_vote_cnt = 0;
+			return;
+		}
+
+		status = hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_DP_STC);
+		if (QDF_IS_STATUS_ERROR(status))
+			dp_stc->rtpm_vote_cnt = 1;
+		else
+			dp_stc->rtpm_vote_cnt = 0;
+	}
+}
+
 static inline void
 wlan_dp_stc_inc_traffic_type(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_peer_traffic_context *peer_tc,
@@ -933,7 +991,8 @@ wlan_dp_stc_inc_traffic_type(struct wlan_dp_stc *dp_stc,
 
 	if (dp_stc->rtpm_control && is_rtpm_flow &&
 	    (++dp_stc->rtpm_control_flow_cnt == 1))
-		hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_DP_STC);
+		wlan_dp_stc_check_n_update_rtpm_vote(dp_stc,
+						     WLAN_DP_STC_RTPM_GET);
 }
 
 static inline void
@@ -978,7 +1037,8 @@ wlan_dp_stc_dec_traffic_type(struct wlan_dp_stc *dp_stc,
 
 	if (dp_stc->rtpm_control && is_rtpm_flow &&
 	    !(--dp_stc->rtpm_control_flow_cnt))
-		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_DP_STC);
+		wlan_dp_stc_check_n_update_rtpm_vote(dp_stc,
+						     WLAN_DP_STC_RTPM_PUT);
 }
 
 static inline void
@@ -1904,6 +1964,10 @@ static void wlan_dp_stc_flow_monitor_work_handler(void *arg)
 	uint16_t peer_id;
 	bool start_timer = false, candidate_selected = false;
 	uint8_t max_allowed_stages = 0;
+
+	if (dp_stc->rtpm_vote_cnt)
+		wlan_dp_stc_check_n_update_rtpm_vote(dp_stc,
+						     WLAN_DP_STC_RTPM_NO_ACTION);
 
 	/*
 	 * 1) Monitor TX/RX flows
@@ -3592,6 +3656,7 @@ QDF_STATUS wlan_dp_stc_attach(struct wlan_dp_psoc_context *dp_ctx)
 
 	WLAN_DP_STC_PTR(dp_ctx) = dp_stc;
 	dp_stc->dp_ctx = dp_ctx;
+	dp_stc->rtpm_vote_cnt = 0;
 
 	/* Init timer */
 	qdf_hrtimer_init(&dp_stc->flow_sampling_timer,
@@ -3666,7 +3731,8 @@ QDF_STATUS wlan_dp_stc_detach(struct wlan_dp_psoc_context *dp_ctx)
 
 	if (dp_stc->rtpm_control) {
 		if (dp_stc->rtpm_control_flow_cnt)
-			hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_DP_STC);
+			wlan_dp_stc_check_n_update_rtpm_vote(dp_stc,
+							     WLAN_DP_STC_RTPM_PUT);
 		hif_rtpm_deregister(HIF_RTPM_ID_DP_STC);
 	}
 
