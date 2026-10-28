@@ -29025,9 +29025,9 @@ static int pack_power_stats_struct_based(
 		return ret;
 	}
 
-	/* Fill chip power stats per core */
+	/* Fill chip power stats */
 	chip_stats.wlan_pwr_on_time =
-		cp_stats->wlan_soc_pwr_on_time;
+		cp_stats->power_stats[0].wlan_pwr_on_time;
 	chip_stats.sleep_levels_num =
 		cp_stats->wlan_soc_sleep_levels_num;
 
