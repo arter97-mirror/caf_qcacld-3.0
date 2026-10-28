@@ -1978,6 +1978,14 @@ static QDF_STATUS lim_send_tdls_dis_rsp_frame(struct mac_context *mac,
 	nBytes = nPayload + sizeof(tSirMacMgmtHdr) + addIeLen +
 		 eht_cap_ie_len + mlo_ie_len;
 
+	if (nBytes > USHRT_MAX) {
+		pe_err("nBytes %u overflow, drop TDLS Discovery Response",
+		       nBytes);
+		qdf_mem_free(eht_cap_ie);
+		qdf_mem_free(tdls_dis_rsp);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	/* Ok-- try to allocate memory from MGMT PKT pool */
 	qdf_status = cds_packet_alloc((uint16_t) nBytes, (void **)&pFrame,
 				(void **)&pPacket);
