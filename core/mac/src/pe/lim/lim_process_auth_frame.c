@@ -315,7 +315,7 @@ static void lim_process_auth_open_system_algo(struct mac_context *mac_ctx,
 }
 
 #ifdef WLAN_FEATURE_FILS_SK_SAP
-static void
+static bool
 lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 				tpSirMacMgmtHdr mac_hdr,
 				tSirMacAuthFrameBody *rx_auth_frm_body,
@@ -336,7 +336,7 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 	if (!auth_node) {
 		pe_warn("Max pre-auth nodes reached SA: " QDF_MAC_ADDR_FMT,
 			QDF_MAC_ADDR_REF(mac_hdr->sa));
-		return;
+		return true;
 	}
 	qdf_mem_copy((uint8_t *)auth_node->peerMacAddr,
 		     mac_hdr->sa, sizeof(tSirMacAddr));
@@ -353,7 +353,7 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 	if (!fils_info) {
 		pe_err("Failed to allocate memory for Fils Info Structure");
 		lim_release_pre_auth_node(mac_ctx, auth_node);
-		return;
+		return true;
 	}
 
 	lim_add_pre_auth_node(mac_ctx, auth_node);
@@ -374,7 +374,7 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 		auth_frame->authStatusCode = STATUS_UNSPECIFIED_FAILURE;
 		lim_send_auth_mgmt_frame(mac_ctx, auth_frame, mac_hdr->sa,
 					 LIM_NO_WEP_IN_FC, pe_session);
-		return;
+		return true;
 	}
 
 	/*
@@ -387,15 +387,19 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 	lim_send_auth_mgmt_frame(mac_ctx, auth_frame, mac_hdr->sa,
 				 LIM_NO_WEP_IN_FC,
 				 pe_session);
+
+	return true;
 }
 #else
-static inline void
+static inline bool
 lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 				tpSirMacMgmtHdr mac_hdr,
 				tSirMacAuthFrameBody *rx_auth_frm_body,
 				tSirMacAuthFrameBody *auth_frame,
 				struct pe_session *pe_session)
-{}
+{
+	return false;
+}
 #endif
 
 #ifdef WLAN_FEATURE_SAE
@@ -1145,10 +1149,17 @@ static void lim_process_auth_frame_type1(struct mac_context *mac_ctx,
 				rx_auth_frm_body, auth_frame, pe_session);
 			break;
 		case SIR_FILS_SK_WITHOUT_PFS:
-			lim_process_fils_auth_req_frame(mac_ctx, mac_hdr,
-							rx_auth_frm_body,
-							auth_frame, pe_session);
-			break;
+			/*
+			 * If FILS SK SAP is supported and the frame is handled,
+			 * stop here. Otherwise fallthrough to reject the auth
+			 * algorithm with 'not supported' status code.
+			 */
+			if (lim_process_fils_auth_req_frame(mac_ctx, mac_hdr,
+							    rx_auth_frm_body,
+							    auth_frame,
+							    pe_session))
+				break;
+			fallthrough;
 		default:
 			pe_err("rx Auth frm for unsupported auth algo %d "
 				QDF_MAC_ADDR_FMT,
