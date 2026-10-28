@@ -215,7 +215,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 					hdd_err("WoWL pattern '%s' already configured for vdev %d",
 						g_hdd_wowl_ptrns[vdev_id][i], vdev_id);
 					ptrn += len;
-					goto release_vdev_ref;
+					goto loop_end;
 				}
 			}
 		}
@@ -233,7 +233,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 			hdd_err("Malformed pattern string. Skip!");
 			invalid_ptrn = true;
 			ptrn += len;
-			goto release_vdev_ref;
+			goto loop_end;
 		}
 
 		/* Extract the pattern size */
@@ -250,7 +250,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 			hdd_err("Invalid length specified. Skip!");
 			invalid_ptrn = true;
 			ptrn += len;
-			goto release_vdev_ref;
+			goto loop_end;
 		}
 
 		/* compute the offset of tokenizer after the pattern */
@@ -260,7 +260,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 			hdd_err("Malformed pattern string..skip!");
 			invalid_ptrn = true;
 			ptrn += len;
-			goto release_vdev_ref;
+			goto loop_end;
 		}
 
 		/* compute the end of pattern string */
@@ -270,7 +270,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 			hdd_err("Malformed pattern string...skip!");
 			invalid_ptrn = true;
 			ptrn += len;
-			goto release_vdev_ref;
+			goto loop_end;
 		}
 
 		temp = ptrn;
@@ -324,8 +324,7 @@ bool hdd_add_wowl_ptrn(struct hdd_adapter *adapter, const char *ptrn)
 		}
 		dump_hdd_wowl_ptrn(&wow_pattern);
 
-release_vdev_ref:
-		hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_POWER_ID);
+loop_end:
 		if (*ptrn == WOWL_INTER_PTRN_TOKENIZER) {
 			/* move past the tokenizer */
 			ptrn += 1;
@@ -335,6 +334,9 @@ release_vdev_ref:
 			break;
 		}
 	}
+
+	/* vdev ref is taken once, so release it once on all exit paths */
+	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_POWER_ID);
 
 	if (invalid_ptrn || ptrn_exist)
 		return false;
