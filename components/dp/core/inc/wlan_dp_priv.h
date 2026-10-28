@@ -207,6 +207,7 @@ struct dp_affn_override_params {
  * @is_ndp_bw_flow_ctrl_enabled: Indicates whether NDP bw flow ctrl is enabled
  * @haps_config: Store the HAPS power save config
  *  or not
+ * @is_passthru_amsdu_supported: AMSDU support in passthru
  */
 struct wlan_dp_psoc_cfg {
 	bool tx_orphan_enable;
@@ -317,6 +318,9 @@ struct wlan_dp_psoc_cfg {
 
 #ifdef WLAN_HAPS_ENABLE
 	uint32_t haps_config;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	bool is_passthru_amsdu_supported;
 #endif
 };
 
