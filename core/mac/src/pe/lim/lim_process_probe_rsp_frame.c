@@ -169,7 +169,7 @@ void lim_process_gen_probe_rsp_frame(struct mac_context *mac_ctx,
 	struct wlan_frame_hdr *header;
 	QDF_STATUS status;
 
-	if (!bcn_probe || !len) {
+	if (!bcn_probe || len < sizeof(struct wlan_frame_hdr)) {
 		pe_err("bcn_probe is null or invalid len %d", len);
 		return;
 	}
