@@ -1525,6 +1525,9 @@ wlan_hdd_wondertap_get_capabilities(void *handle,
 		features->bits.ampdu_aggregation = 1;
 	}
 
+	if (hdd_ctx->passthru_cap_bitmap & WLAN_HDD_PASSTHRU_AMSDU_CAP_BIT)
+		features->bits.amsdu_aggregation = 1;
+
 	return ret;
 }
 

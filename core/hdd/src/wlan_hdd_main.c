@@ -2431,6 +2431,10 @@ static void hdd_update_passthru_capability(struct hdd_context *hdd_ctx,
 	if (cfg->is_passthru_ampdu_ra_supported)
 		hdd_ctx->passthru_cap_bitmap |=
 					WLAN_HDD_PASSTHRU_AMPDU_RA_CAP_BIT;
+
+	if (cfg->is_passthru_amsdu_supported)
+		hdd_ctx->passthru_cap_bitmap |=
+					WLAN_HDD_PASSTHRU_AMSDU_CAP_BIT;
 }
 #else
 static inline void hdd_update_passthru_capability(struct hdd_context *hdd_ctx,
