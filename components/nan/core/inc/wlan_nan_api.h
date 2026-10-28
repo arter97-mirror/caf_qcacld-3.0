@@ -38,6 +38,344 @@
 /* don't allow FW to send NAN event */
 #define NAN_INVALID_DW_TIME 0
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/* -----------------------------------------------------------------------
+ * NAN Follow-up OAF frame parsing
+ *
+ * DOC: NAN Follow-up Over-the-Air Frame (OAF) parsing declarations.
+ *
+ * This implements in-driver parsing of received NAN public action frames
+ * carrying NAN Pairing Bootstrapping (NPBA) or Shared Key Descriptor
+ * attributes, mirroring the hostap logic:
+ *
+ *   wpa_supplicant/nan_supplicant.c  wpas_nan_de_receive()
+ *   src/nan/nan.c                    nan_process_followup()
+ *   src/nan/nan_util.c               nan_parse_attrs()
+ *   src/nan/nan_bootstrap.c          nan_bootstrap_handle_rx()
+ *   src/nan/nan_pairing.c            nan_pairing_followup_rx()
+ *
+ * Call chain:
+ *   nan_process_followup_ind()
+ *     └─ nan_followup_parse_oaf_attrs()  [OAF NAN attribute loop]
+ *           ├─ has_npba  ──► nan_followup_bootstrap_handle_rx()
+ *           └─ has_shared_key_desc ──► nan_followup_pairing_rx()
+ *
+ * OAF NAN attribute IDs used (Wi-Fi Aware spec v4.0, Table 27):
+ *   NAN_OAF_ATTR_NPBA            (0x1e/30) - NAN Pairing Bootstrapping Attr
+ *   NAN_OAF_ATTR_SHARED_KEY_DESC (0x22/34) - Shared Key Descriptor
+ *   NAN_OAF_ATTR_EXT_SERVICE_INFO(0x1d/29) - Extended SSI
+ *   NAN_OAF_ATTR_SDEA            (0x18/24) - SDEA control
+ *
+ * There is no standalone "Service Info" attribute ID. For a Follow-up
+ * frame, the Service Specific Info (SSI) is instead an optional sub-field
+ * nested inside the SDA (attr id 0x03) body.
+ * -----------------------------------------------------------------------
+ */
+
+/* -----------------------------------------------------------------------
+ * NPBA (NAN Pairing Bootstrapping Attribute) type values
+ * Wi-Fi Aware Spec v4.0, Table 111
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_PBA_TYPE_ADVERTISE - NPBA type: Advertise (ignored on RX) */
+#define NAN_PBA_TYPE_ADVERTISE   0
+/** NAN_PBA_TYPE_REQUEST - NPBA type: Bootstrap Request */
+#define NAN_PBA_TYPE_REQUEST     1
+/** NAN_PBA_TYPE_RESPONSE - NPBA type: Bootstrap Response */
+#define NAN_PBA_TYPE_RESPONSE    2
+
+/* NPBA status values */
+/** NAN_PBA_STATUS_ACCEPTED - Bootstrap accepted */
+#define NAN_PBA_STATUS_ACCEPTED  0
+/** NAN_PBA_STATUS_REJECTED - Bootstrap rejected */
+#define NAN_PBA_STATUS_REJECTED  1
+/** NAN_PBA_STATUS_COMEBACK - Comeback required */
+#define NAN_PBA_STATUS_COMEBACK  2
+
+/** NAN_BOOTSTRAP_COOKIE_MAX_LEN - Maximum comeback cookie length */
+#define NAN_BOOTSTRAP_COOKIE_MAX_LEN  64
+
+/**
+ * struct nan_followup_npba - Parsed NAN Pairing Bootstrapping Attribute
+ *
+ * @dialog_token: Dialog token from the NPBA
+ * @type: NPBA type (NAN_PBA_TYPE_REQUEST / NAN_PBA_TYPE_RESPONSE)
+ * @status: NPBA status (NAN_PBA_STATUS_ACCEPTED/REJECTED/COMEBACK)
+ * @reason_code: Reason code (valid when status == REJECTED)
+ * @pbm: Pairing Bootstrapping Method bitmap (LE16)
+ * @comeback_after: Comeback-after time in TU (valid when status == COMEBACK
+ *                  and type == RESPONSE)
+ * @cookie: Pointer to comeback cookie data (points into original buffer,
+ *          valid when status == COMEBACK)
+ * @cookie_len: Length of comeback cookie in bytes
+ */
+struct nan_followup_npba {
+	uint8_t  dialog_token;
+	uint8_t  type;
+	uint8_t  status;
+	uint8_t  reason_code;
+	uint16_t pbm;
+	uint16_t comeback_after;
+	const uint8_t *cookie;
+	uint8_t  cookie_len;
+};
+
+/**
+ * struct nan_followup_attrs - Attributes parsed from NAN_MSG_ID_FOLLOWUP_IND
+ *
+ * @peer_addr:          Peer NMI (NAN Management Interface) MAC address
+ * @has_peer_addr:      True if NAN_TLV_TYPE_MAC_ADDRESS was found
+ * @match_handle:       Match handle from tNanFollowupIndParams
+ *
+ * @npba:               Parsed NPBA fields (valid when has_npba is true)
+ * @has_npba:           True if NAN_TLV_TYPE_BOOTSTRAPPING_PARAMS was found
+ *                      and successfully parsed
+ *
+ * @shared_key_desc:    Pointer to Shared Key Descriptor data (points into
+ *                      the original event buffer; valid when
+ *                      has_shared_key_desc is true)
+ * @shared_key_desc_len: Length of Shared Key Descriptor in bytes
+ * @has_shared_key_desc: True if NAN_TLV_TYPE_NAN_SHARED_KEY_DESC_ATTR found
+ *
+ * @ssi:                Service Specific Info payload (points into event buf)
+ * @ssi_len:            Length of @ssi in bytes
+ * @has_ssi:            True if NAN_TLV_TYPE_SERVICE_SPECIFIC_INFO found
+ *
+ * @ext_ssi:            Extended SSI payload (points into event buf)
+ * @ext_ssi_len:        Length of @ext_ssi in bytes
+ * @has_ext_ssi:        True if NAN_TLV_TYPE_EXT_SERVICE_SPECIFIC_INFO found
+ *
+ * @sdea_ctrl:          SDEA control field (lower 16 OTA bits of
+ *                      tNanSdeaCtrlParamsTlv); valid when has_sdea is true
+ * @has_sdea:           True if NAN_TLV_TYPE_SDEA_CTRL_PARAMS found
+ *
+ * @pairing_setup:      True if peer's NAN pairing setup bit is set
+ *                      (tNanPairingParamsMatchTlv.pairing_setup_required)
+ * @pairing_cache:      True if peer's NPK/NIK caching bit is set
+ *                      (tNanPairingParamsMatchTlv.npk_nik_caching_required)
+ * @has_pairing_params: True if NAN_TLV_TYPE_PAIRING_MATCH_PARAMS found
+ *
+ * @csid:               NAN Cipher Suite ID from NAN_TLV_TYPE_NAN_CSID_EXT
+ *                      (or NAN_TLV_TYPE_NAN_CSID as fallback); valid when
+ *                      has_csid is true
+ * @has_csid:           True if a CSID TLV was found
+ *
+ * @rssi:               Received signal strength in dBm (signed)
+ * @has_rssi:           True if NAN_TLV_TYPE_RECEIVED_RSSI_VALUE found
+ */
+struct nan_followup_attrs {
+	struct qdf_mac_addr peer_addr;
+	bool has_peer_addr;
+	uint32_t match_handle;
+
+	struct nan_followup_npba npba;
+	bool has_npba;
+
+	const uint8_t *shared_key_desc;
+	uint16_t shared_key_desc_len;
+	bool has_shared_key_desc;
+
+	const uint8_t *ssi;
+	uint8_t ssi_len;
+	bool has_ssi;
+
+	const uint8_t *ext_ssi;
+	uint16_t ext_ssi_len;
+	bool has_ext_ssi;
+
+	uint16_t sdea_ctrl;
+	bool has_sdea;
+
+	bool pairing_setup;
+	bool pairing_cache;
+	bool has_pairing_params;
+
+	uint32_t csid;
+	bool has_csid;
+
+	int8_t rssi;
+	bool has_rssi;
+};
+
+/* -----------------------------------------------------------------------
+ * Firmware TLV helpers
+ *
+ * The NAN firmware uses a 4-byte TLV header:
+ *   [2 bytes LE type][2 bytes LE length][<length> bytes data]
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_FW_TLV_HDR_SIZE - Size of the firmware TLV header in bytes */
+#define NAN_FW_TLV_HDR_SIZE  4
+
+/**
+ * nan_fw_tlv_type() - Extract TLV type from firmware TLV header
+ * @tlv: Pointer to the start of the TLV (type field)
+ *
+ * Return: 16-bit TLV type (little-endian)
+ */
+static inline uint16_t nan_fw_tlv_type(const uint8_t *tlv)
+{
+	return (uint16_t)(tlv[0] | ((uint16_t)tlv[1] << 8));
+}
+
+/**
+ * nan_fw_tlv_len() - Extract TLV length from firmware TLV header
+ * @tlv: Pointer to the start of the TLV (type field)
+ *
+ * Return: 16-bit TLV length (little-endian)
+ */
+static inline uint16_t nan_fw_tlv_len(const uint8_t *tlv)
+{
+	return (uint16_t)(tlv[2] | ((uint16_t)tlv[3] << 8));
+}
+
+/* -----------------------------------------------------------------------
+ * Shared Key Descriptor (SKD) constants
+ *
+ * Wire layout of the Shared Key Descriptor (from the attribute data):
+ *
+ *   struct nan_shared_key { ...header... u8 key[]; }
+ *   struct wpa_eapol_key  { u8 descriptor_type;
+ *                           u8 key_info[2];   <- BE16 flags
+ *                           ...
+ *                           u8 key_data[];    <- [2B BE len][encrypted blob] }
+ * -----------------------------------------------------------------------
+ */
+
+/* Offsets within the Shared Key Descriptor attribute data */
+#define NAN_SKD_KEY_INFO_OFFSET    1   /* byte offset to key_info[2] in
+					* wpa_eapol_key (after descriptor_type)
+					*/
+#define NAN_SKD_KEY_INFO_SIZE      2   /* key_info is 2 bytes (BE16) */
+
+/* WPA key_info flag bits (from IEEE 802.11 / WPA spec).
+ * Named with EAPOL_ prefix to match the existing driver convention used in
+ * qca-wifi-host-cmn/qdf/linux/src/qdf_nbuf.c (EAPOL_WPA_KEY_INFO_*).
+ */
+#define EAPOL_WPA_KEY_INFO_KEY_TYPE      BIT(3)   /* 1 = pairwise, 0 = group */
+#define EAPOL_WPA_KEY_INFO_ENCR_KEY_DATA BIT(12)  /* encrypted key data */
+
+/* Minimum wpa_eapol_key size before key_data_len field:
+ * descriptor_type(1) + key_info(2) + key_length(2) + replay_counter(8)
+ * + key_nonce(32) + key_iv(16) + key_rsc(8) + reserved(8) + key_mic(16)
+ * = 93 bytes
+ */
+#define NAN_EAPOL_KEY_FIXED_LEN    93
+
+/**
+ * NAN_SHARED_KEY_HDR_SIZE - Size of nan_shared_key header in bytes.
+ *
+ * The nan_shared_key structure is defined in hostap but not in the driver.
+ * This value is assumed to be 4 bytes based on the Wi-Fi Aware spec.
+ * If nan_shared_key is ever defined in the driver, replace this constant
+ * with sizeof(struct nan_shared_key) and add a BUILD_BUG_ON to verify.
+ */
+#define NAN_SHARED_KEY_HDR_SIZE    4
+
+/* Minimum Shared Key Descriptor attribute length:
+ * nan_shared_key header (NAN_SHARED_KEY_HDR_SIZE) + wpa_eapol_key fixed
+ * (NAN_EAPOL_KEY_FIXED_LEN) + 2B key_data_len = 99 bytes
+ */
+#define NAN_SKD_MIN_ATTR_LEN       (NAN_SHARED_KEY_HDR_SIZE + \
+				    NAN_EAPOL_KEY_FIXED_LEN + 2)
+
+/* Loose sanity check for the TLV parser: at minimum a few header bytes
+ * must be present before accepting the TLV. The strict structural check
+ * (NAN_SKD_MIN_ATTR_LEN = 99 bytes) is applied in nan_followup_pairing_rx()
+ * after the TLV has been accepted by the loop.
+ */
+#define NAN_SKD_SANITY_MIN_LEN     32
+
+/* -----------------------------------------------------------------------
+ * NAN Over-the-Air Follow-up (OAF) frame layout constants
+ *
+ * Buffer layout passed from lim_process_action_frame_no_session():
+ *   buf = (uint8_t *)mac_hdr,  buf_len = frame_len + sizeof(tSirMacMgmtHdr)
+ *
+ * NAN SDF (Service Discovery Frame) — OUI type 0x13:
+ *   Offset  Size  Field
+ *   ------  ----  -----------------------------------------------
+ *     0     24    tSirMacMgmtHdr  (802.11 management header)
+ *    24      1    category  (0x04 = Public Action)
+ *    25      1    actionID  (0x09 = Vendor Specific Public Action)
+ *    26      4    OUI       (50:6f:9a:13 = WFA NAN SDF)
+ *    30     var   NAN attributes: [attr_id:u8][attr_len:u16 LE][data...]
+ *
+ * Note: Unlike the NAN Action Frame (NAF, OUI type 0x18) which has
+ * OuiSubType and dialogToken fields after the 4-byte OUI, the NAN SDF
+ * carries NAN attributes immediately after the 4-byte OUI.
+ * tSirMacVendorSpecificPublicActionFrameHdr includes OuiSubType and
+ * dialogToken (2 extra bytes), so we use offsetof(OuiSubType) instead
+ * of sizeof() to stop at the end of the 4-byte OUI.
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_OAF_HDR_SIZE - Bytes to skip to reach the first NAN attribute */
+#define NAN_OAF_HDR_SIZE  \
+	(sizeof(tSirMacMgmtHdr) + \
+	 offsetof(tSirMacVendorSpecificPublicActionFrameHdr, OuiSubType))
+
+/* -----------------------------------------------------------------------
+ * NAN OAF attribute IDs (Wi-Fi Aware spec v4.0, Table 27)
+ * Wire format per attribute: [attr_id:u8][attr_len:u16 LE][attr_body...]
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_OAF_ATTR_EXT_SERVICE_INFO - Extended Service Specific Info */
+#define NAN_OAF_ATTR_EXT_SERVICE_INFO  0x1d
+/** NAN_OAF_ATTR_SDEA - Service Descriptor Extension Attribute */
+#define NAN_OAF_ATTR_SDEA              0x18
+/** NAN_OAF_ATTR_NPBA - NAN Pairing Bootstrapping Attribute */
+#define NAN_OAF_ATTR_NPBA              0x1e
+/** NAN_OAF_ATTR_SHARED_KEY_DESC - Shared Key Descriptor */
+#define NAN_OAF_ATTR_SHARED_KEY_DESC   0x22
+
+/* -----------------------------------------------------------------------
+ * NAN OAF attribute header size
+ * Each attribute: [attr_id:1][attr_len:2 LE][attr_body...]
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_OAF_ATTR_HDR_SIZE - Bytes occupied by attr_id + attr_len fields */
+#define NAN_OAF_ATTR_HDR_SIZE  3
+
+/* -----------------------------------------------------------------------
+ * NAN NPBA OAF wire layout (Wi-Fi Aware spec v4.0, Table 111)
+ * Byte layout of the NPBA attr_body (after the 3-byte attr header):
+ *
+ *   Offset  Size  Field
+ *   ------  ----  -----------------------------------------
+ *     0      1    dialog_token
+ *     1      1    type_status  (bits[7:4]=type, bits[3:0]=status)
+ *     2      1    reason_code  (valid when status == REJECTED)
+ *     3      2    pbm          bootstrapping method bitmap (LE16)
+ *     5      2    comeback_after (LE16, TU; valid when status == COMEBACK)
+ *
+ * Minimum length before optional comeback_after: 5 bytes.
+ * -----------------------------------------------------------------------
+ */
+
+/** NAN_OAF_NPBA_MIN_LEN - Minimum NPBA body length (no comeback_after) */
+#define NAN_OAF_NPBA_MIN_LEN  5
+
+/**
+ * nan_process_followup_ind() - Entry point for NAN OAF Follow-up frame
+ * @psoc: PSOC object
+ * @buf: Buffer starting at tSirMacMgmtHdr (mac_hdr pointer from lim)
+ * @buf_len: Total length = frame_len + sizeof(tSirMacMgmtHdr)
+ *
+ * Parses NAN attributes from a received NAN OAF public action frame and
+ * dispatches to the bootstrap or pairing handler as appropriate.
+ *
+ * Return: QDF_STATUS_SUCCESS if the frame was consumed, error otherwise
+ */
+QDF_STATUS nan_process_followup_ind(struct wlan_objmgr_psoc *psoc,
+				    const uint8_t *buf, uint32_t buf_len);
+
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
 struct wlan_objmgr_psoc;
 
 /**
