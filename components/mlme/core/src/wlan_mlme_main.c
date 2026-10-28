@@ -3410,12 +3410,13 @@ static void mlme_init_nss_chains(struct wlan_objmgr_psoc *psoc,
 			cfg_get(psoc, CFG_BETTER_CHAIN_RSSI_THRESHOLD_CONFIG);
 }
 
-static void mlme_init_wep_cfg(struct wlan_mlme_wep_cfg *wep_params)
+static void mlme_init_wep_cfg(struct wlan_objmgr_psoc *psoc,
+			      struct wlan_mlme_wep_cfg *wep_params)
 {
 	wep_params->is_privacy_enabled = cfg_default(CFG_PRIVACY_ENABLED);
 	wep_params->auth_type = cfg_default(CFG_AUTHENTICATION_TYPE);
 	wep_params->is_shared_key_auth =
-			cfg_default(CFG_SHARED_KEY_AUTH_ENABLE);
+			cfg_get(psoc, CFG_SHARED_KEY_AUTH_ENABLE);
 	wep_params->is_auth_open_system =
 			cfg_default(CFG_OPEN_SYSTEM_AUTH_ENABLE);
 
@@ -4151,7 +4152,7 @@ QDF_STATUS mlme_cfg_on_psoc_enable(struct wlan_objmgr_psoc *psoc)
 	mlme_init_acs_cfg(psoc, &mlme_cfg->acs);
 	mlme_init_power_cfg(psoc, &mlme_cfg->power);
 	mlme_init_oce_cfg(psoc, &mlme_cfg->oce);
-	mlme_init_wep_cfg(&mlme_cfg->wep_params);
+	mlme_init_wep_cfg(psoc, &mlme_cfg->wep_params);
 	mlme_init_wifi_pos_cfg(psoc, &mlme_cfg->wifi_pos_cfg);
 	mlme_init_wps_params_cfg(psoc, &mlme_cfg->wps_params);
 	mlme_init_fe_wlm_in_cfg(psoc, &mlme_cfg->wlm_config);
