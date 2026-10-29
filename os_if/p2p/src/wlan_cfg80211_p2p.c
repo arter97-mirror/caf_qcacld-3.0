@@ -165,6 +165,7 @@ static void wlan_p2p_rx_callback(void *user_data,
 	struct wlan_objmgr_vdev *vdev = NULL, *assoc_vdev;
 	struct vdev_osif_priv *osif_priv;
 	struct wireless_dev *wdev;
+	struct net_device *netdev;
 	enum QDF_OPMODE opmode;
 	uint8_t *dst_macaddr = NULL;
 	struct qdf_mac_addr p2p_mac_addr = {0};
@@ -227,8 +228,11 @@ static void wlan_p2p_rx_callback(void *user_data,
 	qdf_mem_copy(match, rx_frame->buf + hdr_len,
 		     QDF_MIN(MGMT_FRAME_MATCH_LEN,
 			     rx_frame->frame_len - hdr_len));
-	osif_debug("Indicate frame over nl80211, idx:%d and interface %s FC: 0x%x match: %02x%02x%02x%02x%02x%02x",
-		   wdev->netdev->ifindex, wdev->netdev->name, rx_frame->buf[0],
+	netdev = hdd_wdev_get_netdev(wdev);
+	osif_debug("Indicate frame over nl80211, idx:%d and interface %s iftype %d FC: 0x%x match: %02x%02x%02x%02x%02x%02x",
+		   netdev ? netdev->ifindex : -1,
+		   netdev ? netdev->name : "no-netdev",
+		   wdev->iftype, rx_frame->buf[0],
 		   match[0], match[1], match[2], match[3], match[4], match[5]);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
