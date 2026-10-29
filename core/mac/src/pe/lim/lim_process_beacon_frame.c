@@ -498,7 +498,9 @@ void lim_process_beacon_mlo(struct mac_context *mac_ctx,
 	uint8_t *per_sta_pro;
 	uint32_t per_sta_pro_len;
 	uint8_t *sta_pro;
-	uint32_t sta_pro_len;
+	uint32_t sta_pro_len, hdr_sz;
+	uint32_t min_per_sta_pro_len = sizeof(struct subelem_header) +
+				       WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE + 1;
 	uint16_t stacontrol, chan_space;
 	struct ieee80211_channelswitch_ie *csa_ie;
 	struct ieee80211_extendedchannelswitch_ie *xcsa_ie;
@@ -622,14 +624,34 @@ void lim_process_beacon_mlo(struct mac_context *mac_ctx,
 		per_sta_pro = bcn_ptr->mlo_ie.mlo_ie.sta_profile[i].data;
 		/* Append one byte to get the element length  */
 		per_sta_pro_len = bcn_ptr->mlo_ie.mlo_ie.sta_profile[i].num_data;
+		/*
+		 * Validate the per-STA profile is long enough to hold the
+		 * subelement header, STA control field and the STA info length
+		 * byte before dereferencing them.
+		 */
+		if (!per_sta_pro || per_sta_pro_len < min_per_sta_pro_len) {
+			pe_err("vdev %d: per-STA profile too short (%u)",
+			       session->vdev_id, per_sta_pro_len);
+			continue;
+		}
+
 		stacontrol = *(uint16_t *)(per_sta_pro + sizeof(struct subelem_header));
 		sta_info_len = *(uint8_t *)(per_sta_pro +
 				sizeof(struct subelem_header) + WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE);
-		/* IE ID + LEN + STA control STA info len*/
-		sta_pro = per_sta_pro + sizeof(struct subelem_header) +
-			WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE + sta_info_len;
-		sta_pro_len = per_sta_pro_len - sizeof(struct subelem_header) -
-				WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE - sta_info_len;
+		{
+			hdr_sz = sizeof(struct subelem_header) +
+				 WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE +
+				 sta_info_len;
+
+			if (per_sta_pro_len < hdr_sz) {
+				pe_err("vdev %d: per-STA profile too short (%u)",
+				       session->vdev_id, per_sta_pro_len);
+				continue;
+			}
+			/* IE ID + LEN + STA control + STA info len */
+			sta_pro = per_sta_pro + hdr_sz;
+			sta_pro_len = per_sta_pro_len - hdr_sz;
+		}
 		link_id = QDF_GET_BITS(
 			    stacontrol,
 			    WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX,
