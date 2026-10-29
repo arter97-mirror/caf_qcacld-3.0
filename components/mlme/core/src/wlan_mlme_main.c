@@ -405,59 +405,118 @@ mlme_fill_freq_in_scan_start_request(struct wlan_objmgr_vdev *vdev,
 	return QDF_STATUS_SUCCESS;
 }
 
-#ifdef WLAN_FEATURE_11BE
-static enum scan_phy_mode mlme_get_scan_phy_mode(void)
-{
-	return SCAN_PHY_MODE_11BE_EHT160;
-}
-
+#ifdef WLAN_FEATURE_11BN
+/**
+ * wlan_scan_get_11bn_scan_phy_mode() - get 11bn scan phymode from ch phymode
+ * @ch_phymode: channel phymode
+ *
+ * Return: scan phymode, SCAN_PHY_MODE_UNKNOWN if @ch_phymode is not an
+ *       11bn phymode that has a scan phymode equivalent
+ */
 static enum scan_phy_mode
-wlan_scan_get_11be_scan_phy_mode(enum wlan_phymode ch_phymode)
+wlan_scan_get_11bn_scan_phy_mode(enum wlan_phymode ch_phymode)
 {
-	enum scan_phy_mode scan_phymode;
-
 	switch (ch_phymode) {
-	case WLAN_PHYMODE_11BEA_EHT20:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT20;
-		break;
-	case WLAN_PHYMODE_11BEG_EHT20:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT20_2G;
-		break;
-	case WLAN_PHYMODE_11BEA_EHT40:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT40;
-		break;
-	case WLAN_PHYMODE_11BEG_EHT40PLUS:
-	case WLAN_PHYMODE_11BEG_EHT40MINUS:
-	case WLAN_PHYMODE_11BEG_EHT40:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT40_2G;
-		break;
-	case WLAN_PHYMODE_11BEA_EHT80:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT80;
-		break;
-	case WLAN_PHYMODE_11BEG_EHT80:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT80_2G;
-		break;
-	case WLAN_PHYMODE_11BEA_EHT160:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT160;
-		break;
-	case WLAN_PHYMODE_11BEA_EHT320:
-		scan_phymode = SCAN_PHY_MODE_11BE_EHT320;
-		break;
+	case WLAN_PHYMODE_11BNA_UHR20:
+		return SCAN_PHY_MODE_11BN_UHR20;
+	case WLAN_PHYMODE_11BNG_UHR20:
+		return SCAN_PHY_MODE_11BN_UHR20_2G;
+	case WLAN_PHYMODE_11BNA_UHR40:
+		return SCAN_PHY_MODE_11BN_UHR40;
+	case WLAN_PHYMODE_11BNG_UHR40PLUS:
+	case WLAN_PHYMODE_11BNG_UHR40MINUS:
+	case WLAN_PHYMODE_11BNG_UHR40:
+		return SCAN_PHY_MODE_11BN_UHR40_2G;
+	case WLAN_PHYMODE_11BNA_UHR80:
+		return SCAN_PHY_MODE_11BN_UHR80;
+	case WLAN_PHYMODE_11BNA_UHR160:
+		return SCAN_PHY_MODE_11BN_UHR160;
+	case WLAN_PHYMODE_11BNA_UHR320:
+		return SCAN_PHY_MODE_11BN_UHR320;
 	default:
-		scan_phymode = SCAN_PHY_MODE_UNKNOWN;
-		break;
+		/* no scan phymode exists for 2G UHR80 */
+		return SCAN_PHY_MODE_UNKNOWN;
 	}
-
-	return scan_phymode;
 }
 #else
-static inline enum scan_phy_mode mlme_get_scan_phy_mode(void)
+static inline enum scan_phy_mode
+wlan_scan_get_11bn_scan_phy_mode(enum wlan_phymode ch_phymode)
 {
 	return SCAN_PHY_MODE_UNKNOWN;
 }
+#endif /* WLAN_FEATURE_11BN */
 
+#ifdef WLAN_FEATURE_11BE
+/**
+ * wlan_scan_get_11be_scan_phy_mode() - get 11be scan phymode from ch phymode
+ * @ch_phymode: channel phymode
+ *
+ * Return: scan phymode, SCAN_PHY_MODE_UNKNOWN if @ch_phymode is not an
+ *       11be phymode that has a scan phymode equivalent
+ */
+static enum scan_phy_mode
+wlan_scan_get_11be_scan_phy_mode(enum wlan_phymode ch_phymode)
+{
+	switch (ch_phymode) {
+	case WLAN_PHYMODE_11BEA_EHT20:
+		return SCAN_PHY_MODE_11BE_EHT20;
+	case WLAN_PHYMODE_11BEG_EHT20:
+		return SCAN_PHY_MODE_11BE_EHT20_2G;
+	case WLAN_PHYMODE_11BEA_EHT40:
+		return SCAN_PHY_MODE_11BE_EHT40;
+	case WLAN_PHYMODE_11BEG_EHT40PLUS:
+	case WLAN_PHYMODE_11BEG_EHT40MINUS:
+	case WLAN_PHYMODE_11BEG_EHT40:
+		return SCAN_PHY_MODE_11BE_EHT40_2G;
+	case WLAN_PHYMODE_11BEA_EHT80:
+		return SCAN_PHY_MODE_11BE_EHT80;
+	case WLAN_PHYMODE_11BEA_EHT160:
+		return SCAN_PHY_MODE_11BE_EHT160;
+	case WLAN_PHYMODE_11BEA_EHT320:
+		return SCAN_PHY_MODE_11BE_EHT320;
+	default:
+		return SCAN_PHY_MODE_UNKNOWN;
+	}
+}
+#else
 static inline enum scan_phy_mode
 wlan_scan_get_11be_scan_phy_mode(enum wlan_phymode ch_phymode)
+{
+	return SCAN_PHY_MODE_UNKNOWN;
+}
+#endif /* WLAN_FEATURE_11BE */
+
+/**
+ * wlan_scan_get_eht_uhr_scan_phy_mode() - get scan phymode for 11be/11bn
+ * @ch_phymode: channel phymode
+ *
+ * Return: scan phymode, SCAN_PHY_MODE_UNKNOWN if not an 11be/11bn phymode
+ */
+static inline enum scan_phy_mode
+wlan_scan_get_eht_uhr_scan_phy_mode(enum wlan_phymode ch_phymode)
+{
+	enum scan_phy_mode scan_phymode;
+
+	scan_phymode = wlan_scan_get_11bn_scan_phy_mode(ch_phymode);
+	if (scan_phymode != SCAN_PHY_MODE_UNKNOWN)
+		return scan_phymode;
+
+	return wlan_scan_get_11be_scan_phy_mode(ch_phymode);
+}
+
+/* default (widest) scan phymode used for the wide band scan */
+#if defined(WLAN_FEATURE_11BN)
+static inline enum scan_phy_mode mlme_get_scan_phy_mode(void)
+{
+	return SCAN_PHY_MODE_11BN_UHR160;
+}
+#elif defined(WLAN_FEATURE_11BE)
+static inline enum scan_phy_mode mlme_get_scan_phy_mode(void)
+{
+	return SCAN_PHY_MODE_11BE_EHT160;
+}
+#else
+static inline enum scan_phy_mode mlme_get_scan_phy_mode(void)
 {
 	return SCAN_PHY_MODE_UNKNOWN;
 }
@@ -565,18 +624,46 @@ wlan_scan_get_scan_phy_mode(struct wlan_objmgr_vdev *vdev, qdf_freq_t op_freq,
 	if (scan_phymode != SCAN_PHY_MODE_UNKNOWN)
 		return scan_phymode;
 
-	scan_phymode = wlan_scan_get_11be_scan_phy_mode(des_chan->ch_phymode);
+	scan_phymode =
+		wlan_scan_get_eht_uhr_scan_phy_mode(des_chan->ch_phymode);
 
 	return scan_phymode;
 }
 
-#ifdef WLAN_FEATURE_11BE
+#ifdef WLAN_FEATURE_11BN
 /**
  * mlme_get_scan_phy_mode_for_chan_load() - get scan phymode from ch width
  * @scan_ch_width: channel width
  *
  * Return: enum scan_phy_mode
  */
+static enum scan_phy_mode
+mlme_get_scan_phy_mode_for_chan_load(enum phy_ch_width scan_ch_width)
+{
+	enum scan_phy_mode scan_phymode = SCAN_PHY_MODE_UNKNOWN;
+
+	switch (scan_ch_width) {
+	case CH_WIDTH_20MHZ:
+		scan_phymode = SCAN_PHY_MODE_11BN_UHR20;
+		break;
+	case CH_WIDTH_40MHZ:
+		scan_phymode = SCAN_PHY_MODE_11BN_UHR40;
+		break;
+	case CH_WIDTH_80MHZ:
+		scan_phymode = SCAN_PHY_MODE_11BN_UHR80;
+		break;
+	case CH_WIDTH_160MHZ:
+		scan_phymode = SCAN_PHY_MODE_11BN_UHR160;
+		break;
+	default:
+		mlme_debug("11BN: Invalid scan_ch_width:%d", scan_ch_width);
+		break;
+	}
+
+	return scan_phymode;
+}
+
+#elif defined(WLAN_FEATURE_11BE)
 static enum scan_phy_mode
 mlme_get_scan_phy_mode_for_chan_load(enum phy_ch_width scan_ch_width)
 {
@@ -762,7 +849,8 @@ mlme_update_freq_from_link_ctx(struct mlo_link_info *links_info,
 	}
 
 	op_freq = link_chan_info->ch_freq;
-	phymode = wlan_scan_get_11be_scan_phy_mode(link_chan_info->ch_phymode);
+	phymode =
+		wlan_scan_get_eht_uhr_scan_phy_mode(link_chan_info->ch_phymode);
 
 	mlme_debug("link_id: %d, op_freq: %d, scan_ch_width: %d, ch_phymode: %d, scan_phy_mode: %d, ch_cfreq2: %d",
 		   links_info->link_id, link_chan_info->ch_freq,
