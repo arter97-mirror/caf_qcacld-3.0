@@ -6239,7 +6239,7 @@ lim_intersect_sta_ap_capabilities_smd(
 	tSirMacRateSet b_rates = {0};
 	tSirMacRateSet e_rates = {0};
 	struct bss_description *bss_desc = NULL;
-	uint16_t bss_len;
+	uint32_t bss_len;
 
 	if (!mac_ctx || !pe_session || !scan_entry || !link_caps) {
 		pe_err("SMD: NULL pointer passed");
