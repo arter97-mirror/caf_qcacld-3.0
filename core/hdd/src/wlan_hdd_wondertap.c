@@ -916,10 +916,10 @@ int wlan_hdd_wondertap_init(void **handle,
 		 params->tx_rate.preamble, params->tx_rate.bw,
 		 params->tx_rate.gi, params->tx_rate.nss,
 		 params->tx_rate.mcs);
-	hdd_info("Rate mask preamble:%d bw:%d nss:%d max_mcs:%d rate_adaptation:%d",
+	hdd_info("Rate mask preamble:%d bw:%d nss:%d max_mcs:%d rate_adaptation:%d ampdu:%d",
 		 params->tx_rate_mask.max_preamble, params->tx_rate_mask.max_bw,
 		 params->tx_rate_mask.max_nss, params->tx_rate_mask.max_mcs,
-		 params->rate_adaptation_enable);
+		 params->rate_adaptation_enable, params->ampdu_enable);
 
 	if (params->channel.bandwidth > WONDERTAP_RATE_BW_320 ||
 	    params->tx_rate.bw > WONDERTAP_RATE_BW_320 ||
@@ -1032,6 +1032,8 @@ int wlan_hdd_wondertap_init(void **handle,
 	wt_ctx->wt_adapter = adapter;
 	wt_ctx->magic = get_random_u32();
 	wt_ctx->max_wt_peers_allowed = WLAN_PASSTHRU_MAX_PEER;
+	wt_ctx->ampdu_enable = params->ampdu_enable;
+	wt_ctx->rate_adaptation_enable = params->rate_adaptation_enable;
 	p2p_dev_adapter = hdd_get_adapter(hdd_ctx, QDF_P2P_DEVICE_MODE);
 
 	if (p2p_dev_adapter &&
@@ -2019,6 +2021,14 @@ wlan_hdd_wondertap_set_station_info(void *handle,
 	if (!(hdd_ctx->passthru_cap_bitmap &
 	      WLAN_HDD_PASSTHRU_AMPDU_RA_CAP_BIT)) {
 		hdd_debug("FW AMPDU/RA cap unsupported, reject station "
+			  QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(info->mac));
+		errno = -EOPNOTSUPP;
+		goto stop_op;
+	}
+
+	if (!g_wt_ctx->ampdu_enable || !g_wt_ctx->rate_adaptation_enable) {
+		hdd_debug("AMPDU/RA not enabled, reject station "
 			  QDF_MAC_ADDR_FMT,
 			  QDF_MAC_ADDR_REF(info->mac));
 		errno = -EOPNOTSUPP;
