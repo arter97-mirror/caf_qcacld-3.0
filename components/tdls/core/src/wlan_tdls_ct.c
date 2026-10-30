@@ -219,16 +219,12 @@ void tdls_discovery_timeout_peer_cb(void *user_data)
 			return;
 
 		tdls_link_vdev = tdls_mlo_get_tdls_link_vdev(vdev);
-		if (!tdls_link_vdev) {
-			tdls_err("tdls link vdev is null");
-			goto cleanup;
-		}
 
 		/*
 		 * TDLS connection already present on other vdev.
 		 * Ignore this TDLS discovery.
 		 */
-		if (tdls_link_vdev != select_vdev) {
+		if (tdls_link_vdev && tdls_link_vdev != select_vdev) {
 			tdls_debug("tdls link created on vdev %d",
 				   wlan_vdev_get_id(tdls_link_vdev));
 			goto cleanup;
@@ -236,8 +232,8 @@ void tdls_discovery_timeout_peer_cb(void *user_data)
 
 		if (!tdls_vdev->rx_mgmt) {
 			tdls_debug("vdev %d doesn't have discovery response cached",
-				   wlan_vdev_get_id(tdls_link_vdev));
-			return;
+				   wlan_vdev_get_id(select_vdev));
+			goto cleanup;
 		}
 
 		rx_mgmt = tdls_vdev->rx_mgmt;
