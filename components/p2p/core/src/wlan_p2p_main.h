@@ -268,6 +268,9 @@ struct p2p_param {
  * @mcc_quota_ev_os_if_cb:  callback to OS IF to indicate mcc quota event
  * @sta_vdev_for_p2p_dev_operations: Use sta vdev for p2p device operations
  * @sta_vdev_id: store sta vdev_id to use it for p2p device operation.
+ * @pasn_lock: lock to protect @pasn_active and @pasn_end_ticks
+ * @pasn_active: PASN authentication exchange is in progress
+ * @pasn_end_ticks: system ticks at which the PASN exchange is considered over
  */
 struct p2p_soc_priv_obj {
 	struct wlan_objmgr_psoc *soc;
@@ -291,6 +294,9 @@ struct p2p_soc_priv_obj {
 #endif
 	bool sta_vdev_for_p2p_dev_operations;
 	uint32_t sta_vdev_id;
+	qdf_spinlock_t pasn_lock;
+	bool pasn_active;
+	qdf_time_t pasn_end_ticks;
 };
 
 /**
@@ -939,6 +945,26 @@ void p2p_psoc_priv_set_sta_vdev_id(struct wlan_objmgr_psoc *psoc,
  * Return: uint8_t
  */
 uint8_t p2p_psoc_priv_get_sta_vdev_id(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * p2p_set_pasn_in_progress() - Open, extend or close the PASN window
+ * @p2p_soc_obj: p2p soc private object
+ * @active: true to open/extend the window, false to close it
+ * @duration_ms: window length from now in ms, used when @active is true
+ *
+ * Return: None
+ */
+void p2p_set_pasn_in_progress(struct p2p_soc_priv_obj *p2p_soc_obj,
+			      bool active, uint32_t duration_ms);
+
+/**
+ * p2p_is_pasn_in_progress() - Check if PASN exchange is in progress
+ * @psoc: pointer to psoc
+ *
+ * Return: true if PASN RoC prioritization is enabled and a PASN
+ * authentication exchange is in progress
+ */
+bool p2p_is_pasn_in_progress(struct wlan_objmgr_psoc *psoc);
 
 /**
  * p2p_set_rand_mac_for_p2p_dev() - set P2P device mac addr to rx filters

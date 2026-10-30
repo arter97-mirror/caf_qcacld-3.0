@@ -646,6 +646,13 @@ static int __wlan_hdd_cfg80211_scan(struct wlan_hdd_link_info *link_info,
 		return -EBUSY;
 	}
 
+	if (adapter->device_mode == QDF_STA_MODE &&
+	    ucfg_p2p_is_pasn_in_progress(hdd_ctx->psoc)) {
+		hdd_debug_rl("vdev %d: PASN in progress, defer scan",
+			     link_info->vdev_id);
+		return -EBUSY;
+	}
+
 	hdd_init_scan_reject_params(hdd_ctx);
 
 	/* Check whether SAP scan can be skipped or not */

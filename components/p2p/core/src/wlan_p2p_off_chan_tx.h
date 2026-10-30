@@ -46,6 +46,14 @@
 #define P2P_ACTION_FRAME_TYPE_OFFSET            29
 #define PROBE_RSP_IE_OFFSET                     36
 
+#define P2P_AUTH_ALGO_PASN                      7
+#define P2P_AUTH_ALGO_OFFSET                    24
+#define P2P_AUTH_SEQ_OFFSET                     26
+#define P2P_AUTH_STATUS_OFFSET                  28
+#define P2P_AUTH_FIXED_FIELDS_LEN               6
+#define P2P_PASN_AUTH_SEQ_FINAL                 3
+#define P2P_PASN_EXCHANGE_GUARD_TIME            1000
+
 #define P2P_TX_PKT_MIN_HEADROOM                (64)
 
 #define P2P_ACTION_FRAME_RSP_WAIT               500
@@ -179,6 +187,7 @@ struct p2p_frame_info {
  * @frame_info:     Frame type information
  * @nbuf:           Network buffer
  * @opmode:     Interface type on which tx mgmt came
+ * @is_pasn:        Frame is a PASN authentication frame
  */
 struct tx_action_context {
 	qdf_list_node_t node;
@@ -200,6 +209,7 @@ struct tx_action_context {
 	struct p2p_frame_info frame_info;
 	qdf_nbuf_t nbuf;
 	enum QDF_OPMODE opmode;
+	bool is_pasn;
 };
 
 /**
