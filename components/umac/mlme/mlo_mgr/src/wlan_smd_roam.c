@@ -2870,6 +2870,35 @@ smd_st_prep_response_received(struct mlo_link_recfg_context *recfg_ctx,
 
 	mlo_debug("RX response success");
 
+	/*
+	 * Use the SMD BSS Transition Parameters IE received in the ST Prep
+	 * response for the roam-start status command. The IE cached from the
+	 * FW roam-start event is only the request-side IE and must not be
+	 * echoed back to FW.
+	 */
+	qdf_mem_zero(&recfg_ctx->smd_transition_ie,
+		     sizeof(recfg_ctx->smd_transition_ie));
+	if (recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.ptr &&
+	    recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.len) {
+		if (recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.len >
+		    sizeof(recfg_ctx->smd_transition_ie.ie_data)) {
+			mlo_err("SMD BSS Transition IE too large: %u, max: %zu",
+				recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.len,
+				sizeof(recfg_ctx->smd_transition_ie.ie_data));
+			return QDF_STATUS_E_INVAL;
+		}
+
+		recfg_ctx->smd_transition_ie.ie_len =
+			recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.len;
+		qdf_mem_copy(recfg_ctx->smd_transition_ie.ie_data,
+			     recfg_ctx->curr_recfg_rsp.smd_bss_trans_params.ptr,
+			     recfg_ctx->smd_transition_ie.ie_len);
+		mlo_debug("Cached SMD BSS Transition IE from ST Prep response, len=%u",
+			  recfg_ctx->smd_transition_ie.ie_len);
+	} else {
+		mlo_debug("SMD BSS Transition IE absent in ST Prep response");
+	}
+
 	/* propagate link add status code from ap to "add link" state
 	 * request.
 	 */
