@@ -2763,6 +2763,12 @@ static bool lim_check_multi_ap(struct mac_context *mac_ctx, tSirMacAddr sa,
 		return true;
 	}
 
+	if (frame_len < LIM_ASSOC_REQ_IE_OFFSET) {
+		pe_err("Invalid assoc req frame len %u for multi-ap check",
+		       frame_len);
+		return false;
+	}
+
 	multi_ap_ie = wlan_get_vendor_ie_ptr_from_oui(SIR_MAC_MULTI_AP_OUI,
 						      SIR_MAC_MULTI_AP_OUI_SIZE,
 						      frm_body + LIM_ASSOC_REQ_IE_OFFSET,
