@@ -7359,7 +7359,7 @@ void lim_calculate_tpc(struct mac_context *mac,
 			if (is_psd_power) {
 				mlme_obj->reg_tpc_obj.frequency[i] =
 						start_freq + (20 * i);
-			} else {
+			} else if (!is_tpe_present) {
 				/* Use operating frequency to fetch EIRP pwr */
 				mlme_obj->reg_tpc_obj.frequency[i] = oper_freq;
 			}
