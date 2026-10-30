@@ -530,6 +530,21 @@ struct nan_next_dw_info_event {
 };
 
 /**
+ * struct nan_dfs_channel_availability_ind - NAN DFS channel availability event
+ * @vdev_id: vdev identifier
+ * @status: DFS channel availability status code;
+ *          see WMI_NAN_DFS_CHANNEL_AVAILABILITY_STATUS_TYPE
+ */
+struct nan_dfs_channel_availability_ind {
+	uint32_t vdev_id;
+	uint32_t status;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+/**
  * struct nan_cluster_event - NAN cluster event information
  * @vdev_id: vdev identifier
  * @cluster_id: 6-byte cluster identifier (MAC address format)
@@ -543,17 +558,6 @@ struct nan_cluster_event {
 
 #define NAN_CLUSTER_EVENT_JOINED  0
 #define NAN_CLUSTER_EVENT_STARTED 1
-
-/**
- * struct nan_dfs_channel_availability_ind - NAN DFS channel availability event
- * @vdev_id: vdev identifier
- * @status: DFS channel availability status code;
- *          see WMI_NAN_DFS_CHANNEL_AVAILABILITY_STATUS_TYPE
- */
-struct nan_dfs_channel_availability_ind {
-	uint32_t vdev_id;
-	uint32_t status;
-};
 #endif
 
 #define NAN_CH_INFO_MAX_LEN \
@@ -773,6 +777,8 @@ struct nan_datapath_update_config {
  * @nan_event_id_generic_rsp: All remaining NAN events, treated as passthrough
  * @nan_event_id_de_ind: Discovery Engine event Indication
  * @nan_event_id_disable_rsp: NAN Disable Response event ID
+ * @nan_event_id_cluster_started: NAN started new cluster event ID
+ * @nan_event_id_cluster_joined: NAN joined existing cluster event ID
  */
 enum nan_event_id_types {
 	nan_event_id_error_rsp = 0,
@@ -781,6 +787,8 @@ enum nan_event_id_types {
 	nan_event_id_generic_rsp,
 	nan_event_id_de_ind,
 	nan_event_id_disable_rsp,
+	nan_event_id_cluster_started,
+	nan_event_id_cluster_joined,
 };
 
 /**
@@ -1295,10 +1303,10 @@ struct nan_pasn_peer_ops {
  * @os_if_nan_event_handler: OS IF Callback for handling NAN Discovery events
  * @os_if_ndp_event_handler: OS IF Callback for handling NAN Datapath events
  * @os_if_nan_next_dw_notif_handler: OS IF Callback for NAN next DW notification
- * @os_if_nan_process_cluster_event: OS IF Callback for NAN cluster notification
  * @nan_vdev_destroy_cb: Callback to handle NAN vdev deletion
  * @os_if_nan_dfs_channel_availability_handler: OS IF Callback for NAN DFS
  *     channel availability indication
+ * @os_if_nan_cluster_event_handler: OS IF Callback for NAN cluster notification
  * @ucfg_nan_request_process_cb: Callback to indicate NAN enable/disable
  * request processing is complete
  * @ndi_open: HDD callback for creating the NAN Datapath Interface
@@ -1330,12 +1338,16 @@ struct nan_callbacks {
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 	void (*os_if_nan_next_dw_notif_handler)(struct wlan_objmgr_vdev *vdev,
 						struct nan_next_dw_info_event *event);
-	void (*os_if_nan_process_cluster_event)(struct wlan_objmgr_vdev *vdev,
-						struct nan_cluster_event *event);
 	void (*nan_vdev_destroy_cb)(struct wlan_objmgr_psoc *psoc);
 	void (*os_if_nan_dfs_channel_availability_handler)(
 			struct wlan_objmgr_vdev *vdev,
 			struct nan_dfs_channel_availability_ind *event);
+#endif
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+	void (*os_if_nan_cluster_event_handler)(struct wlan_objmgr_vdev *vdev,
+						struct nan_cluster_event *event);
 #endif
 	void (*ucfg_nan_request_process_cb)(void *cookie);
 	int (*ndi_open)(const char *iface_name, bool is_add_virtual_iface);

@@ -526,4 +526,21 @@ os_if_cstats_log_disable_nan_disc_evt(struct wlan_objmgr_pdev *pdev,
 {
 }
 #endif /* WLAN_CHIPSET_STATS */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+struct nan_followup_attrs;
+struct cfg80211_nan_match_params;
+
+/**
+ * os_if_nan_followup_fill_match_params() - Fill cfg80211_nan_match_params
+ *     from a parsed NAN Follow-up indication
+ * @attrs:    Parsed follow-up attributes
+ * @match:    Kernel match params struct to populate
+ * @csid_buf: Single-element u32 buffer for cipher_suites (caller-owned)
+ */
+void os_if_nan_followup_fill_match_params(
+		const struct nan_followup_attrs *attrs,
+		struct cfg80211_nan_match_params *match,
+		u32 *csid_buf);
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
 #endif

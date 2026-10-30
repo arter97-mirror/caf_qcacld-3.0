@@ -403,7 +403,9 @@ static int target_if_nan_dmesg_handler(ol_scn_t scn, uint8_t *data,
 	return 0;
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * target_if_nan_disable_rsp_handler() - Handler for NAN disable response event
  * @scn: scn handle
@@ -616,7 +618,7 @@ static int target_if_nan_enable_rsp_handler(ol_scn_t scn, uint8_t *data,
 
 	return 0;
 }
-#endif
+#endif /* WLAN_FEATURE_NAN && (STANDARD_MODE || OFFLOAD_MODE) */
 static int target_if_ndp_initiator_rsp_handler(ol_scn_t scn, uint8_t *data,
 						uint32_t len)
 {
@@ -1692,7 +1694,9 @@ int target_if_nan_rsp_handler(ol_scn_t scn, uint8_t *data, uint32_t len)
 	return 0;
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * target_if_nan_join_cluster_event_handler() - Handler for NAN cluster events
  * @scn: scn handle
@@ -1705,13 +1709,14 @@ int target_if_nan_rsp_handler(ol_scn_t scn, uint8_t *data, uint32_t len)
  * Return: 0 on success, negative error code on failure
  */
 static
-int target_if_nan_join_cluster_event_handler(ol_scn_t scn, uint8_t *data,
-					     uint32_t datalen)
+int target_if_nan_join_cluster_event_handler(ol_scn_t scn,
+					      uint8_t *data,
+					      uint32_t datalen)
 {
 	struct wlan_objmgr_psoc *psoc;
-	struct wlan_objmgr_vdev *vdev;
-	struct nan_cluster_event cluster_event;
-	struct nan_psoc_priv_obj *nan_psoc_obj;
+	struct nan_event_params *nan_evt;
+	struct nan_cluster_event *cluster_event;
+	struct scheduler_msg msg = {0};
 	wmi_unified_t wmi_handle;
 	QDF_STATUS status;
 
@@ -1721,15 +1726,8 @@ int target_if_nan_join_cluster_event_handler(ol_scn_t scn, uint8_t *data,
 	}
 
 	psoc = target_if_get_psoc_from_scn_hdl(scn);
-
-	nan_psoc_obj = nan_get_psoc_priv_obj(psoc);
-	if (!nan_psoc_obj) {
-		target_if_err("nan PSOC is NULL");
-		return -EINVAL;
-	}
-
-	if (!nan_psoc_obj->cb_obj.os_if_nan_process_cluster_event) {
-		target_if_err("function handler is null");
+	if (!psoc) {
+		target_if_err("psoc is null");
 		return -EINVAL;
 	}
 
@@ -1739,32 +1737,47 @@ int target_if_nan_join_cluster_event_handler(ol_scn_t scn, uint8_t *data,
 		return -EINVAL;
 	}
 
-	cluster_event.event_type = NAN_CLUSTER_EVENT_JOINED;
-	/* Extract cluster event information from WMI buffer */
-	status = wmi_extract_nan_cluster_event(wmi_handle, data,
-					       &cluster_event);
+	nan_evt = qdf_mem_malloc(sizeof(*nan_evt) + sizeof(*cluster_event));
+	if (!nan_evt)
+		return -ENOMEM;
+
+	cluster_event = (struct nan_cluster_event *)nan_evt->buf;
+	cluster_event->event_type = NAN_CLUSTER_EVENT_JOINED;
+
+	status = wmi_extract_nan_cluster_event(wmi_handle, data, cluster_event);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to extract cluster event: %d", status);
+		qdf_mem_free(nan_evt);
+		return qdf_status_to_os_return(status);
+	}
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Failed to obtain psoc ref");
+		qdf_mem_free(nan_evt);
+		return -EACCES;
+	}
+
+	nan_evt->psoc = psoc;
+	nan_evt->evt_type = nan_event_id_cluster_joined;
+	nan_evt->vdev_id = cluster_event->vdev_id;
+	nan_evt->buf_len = sizeof(*cluster_event);
+
+	msg.bodyptr = nan_evt;
+	msg.type = nan_evt->evt_type;
+	msg.callback = target_if_nan_event_dispatcher;
+	msg.flush_callback = target_if_nan_event_flush_cb;
+
+	status = scheduler_post_message(QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("failed to post msg, status: %d", status);
+		target_if_nan_event_flush_cb(&msg);
 		return -EINVAL;
 	}
 
-	/* Get vdev object */
-	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc,
-						    cluster_event.vdev_id,
-						    WLAN_NAN_ID);
-	if (!vdev) {
-		target_if_err("vdev is null for vdev_id: %d",
-			      cluster_event.vdev_id);
-		return -EINVAL;
-	}
-
-	nan_psoc_obj->cb_obj.os_if_nan_process_cluster_event(vdev,
-							     &cluster_event);
-
-	/* Release vdev reference */
-	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
-
-	return qdf_status_to_os_return(status);
+	return 0;
 }
 
 /**
@@ -1779,13 +1792,14 @@ int target_if_nan_join_cluster_event_handler(ol_scn_t scn, uint8_t *data,
  * Return: 0 on success, negative error code on failure
  */
 static
-int target_if_nan_start_cluster_event_handler(ol_scn_t scn, uint8_t *data,
-                                              uint32_t datalen)
+int target_if_nan_start_cluster_event_handler(ol_scn_t scn,
+					       uint8_t *data,
+					       uint32_t datalen)
 {
 	struct wlan_objmgr_psoc *psoc;
-	struct wlan_objmgr_vdev *vdev;
-	struct nan_cluster_event cluster_event;
-	struct nan_psoc_priv_obj *nan_psoc_obj;
+	struct nan_event_params *nan_evt;
+	struct nan_cluster_event *cluster_event;
+	struct scheduler_msg msg = {0};
 	wmi_unified_t wmi_handle;
 	QDF_STATUS status;
 
@@ -1795,10 +1809,8 @@ int target_if_nan_start_cluster_event_handler(ol_scn_t scn, uint8_t *data,
 	}
 
 	psoc = target_if_get_psoc_from_scn_hdl(scn);
-
-	nan_psoc_obj = nan_get_psoc_priv_obj(psoc);
-	if (!nan_psoc_obj) {
-		target_if_err("nan PSOC is NULL");
+	if (!psoc) {
+		target_if_err("psoc is null");
 		return -EINVAL;
 	}
 
@@ -1808,39 +1820,51 @@ int target_if_nan_start_cluster_event_handler(ol_scn_t scn, uint8_t *data,
 		return -EINVAL;
 	}
 
-	cluster_event.event_type = NAN_CLUSTER_EVENT_STARTED;
-	/* Extract cluster event information from WMI buffer */
-	status = wmi_extract_nan_cluster_event(wmi_handle,
-					       data, &cluster_event);
+	nan_evt = qdf_mem_malloc(sizeof(*nan_evt) + sizeof(*cluster_event));
+	if (!nan_evt)
+		return -ENOMEM;
+
+	cluster_event = (struct nan_cluster_event *)nan_evt->buf;
+	cluster_event->event_type = NAN_CLUSTER_EVENT_STARTED;
+
+	status = wmi_extract_nan_cluster_event(wmi_handle, data, cluster_event);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to extract cluster event: %d", status);
+		qdf_mem_free(nan_evt);
+		return qdf_status_to_os_return(status);
+	}
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_NAN_ID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Failed to obtain psoc ref");
+		qdf_mem_free(nan_evt);
+		return -EACCES;
+	}
+
+	nan_evt->psoc = psoc;
+	nan_evt->evt_type = nan_event_id_cluster_started;
+	nan_evt->vdev_id = cluster_event->vdev_id;
+	nan_evt->buf_len = sizeof(*cluster_event);
+
+	msg.bodyptr = nan_evt;
+	msg.type = nan_evt->evt_type;
+	msg.callback = target_if_nan_event_dispatcher;
+	msg.flush_callback = target_if_nan_event_flush_cb;
+
+	status = scheduler_post_message(QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF,
+					QDF_MODULE_ID_TARGET_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("failed to post msg, status: %d", status);
+		target_if_nan_event_flush_cb(&msg);
 		return -EINVAL;
 	}
 
-	/* Get vdev object */
-	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc,
-						    cluster_event.vdev_id,
-						    WLAN_NAN_ID);
-	if (!vdev) {
-		target_if_err("vdev is null for vdev_id: %d",
-			      cluster_event.vdev_id);
-		return -EINVAL;
-	}
-
-	if (!nan_psoc_obj->cb_obj.os_if_nan_process_cluster_event) {
-		target_if_err("function handler is null");
-		wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
-		return -EINVAL;
-	}
-	nan_psoc_obj->cb_obj.os_if_nan_process_cluster_event(vdev,
-							     &cluster_event);
-
-	/* Release vdev reference */
-	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
-
-	return qdf_status_to_os_return(status);
+	return 0;
 }
+#endif /* WLAN_FEATURE_NAN && (STANDARD_MODE || OFFLOAD_MODE) */
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
  * target_if_nan_next_dw_info_event_handler() - Handler for NAN next DW info event
  * @scn: Opaque SOC handle
@@ -2042,7 +2066,167 @@ target_if_nan_dfs_channel_availability_event_handler(ol_scn_t scn,
 
 	return qdf_status_to_os_return(status);
 }
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
 
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+/**
+ * target_if_deregister_nan_common_mode_event_handler() - Deregister NAN
+ *      events common to standard and offload mode
+ * @psoc: psoc pointer
+ *
+ * This function deregisters the NAN events that are handled identically by
+ * both NAN standard mode and NAN offload mode, and hence must stay
+ * registered as long as either mode is enabled.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
+ */
+static QDF_STATUS
+target_if_deregister_nan_common_mode_event_handler(
+					struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret, status = QDF_STATUS_SUCCESS;
+	wmi_unified_t handle = get_wmi_unified_hdl_from_psoc(psoc);
+
+	if (!handle) {
+		target_if_err("handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_unregister_event_handler(
+					handle,
+					wmi_nan_joined_cluster_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	ret = wmi_unified_unregister_event_handler(handle,
+					     wmi_nan_started_cluster_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	ret = wmi_unified_unregister_event_handler(
+					handle,
+					wmi_nan_disable_rsp_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	ret = wmi_unified_unregister_event_handler(
+					handle,
+					wmi_nan_disable_ind_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	ret = wmi_unified_unregister_event_handler(handle,
+						   wmi_nan_enable_rsp_event_id);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
+	return status;
+}
+
+/**
+ * target_if_register_nan_common_mode_event_handler() - Register NAN events
+ *      common to standard and offload mode
+ * @psoc: psoc pointer
+ *
+ * This function registers the NAN events that are handled identically by
+ * both NAN standard mode and NAN offload mode, and hence must be enabled
+ * whenever either mode is enabled.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_* on failure
+ */
+static QDF_STATUS
+target_if_register_nan_common_mode_event_handler(
+					struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret;
+	wmi_unified_t handle = get_wmi_unified_hdl_from_psoc(psoc);
+
+	if (!handle) {
+		target_if_err("handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(
+				handle, wmi_nan_joined_cluster_event_id,
+				target_if_nan_join_cluster_event_handler,
+				WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		target_if_nan_deregister_events(psoc);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(
+				handle, wmi_nan_started_cluster_event_id,
+				target_if_nan_start_cluster_event_handler,
+				WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		target_if_nan_deregister_events(psoc);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(
+					handle,
+					wmi_nan_disable_rsp_event_id,
+					target_if_nan_disable_rsp_handler,
+					WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(
+					handle,
+					wmi_nan_disable_ind_event_id,
+					target_if_nan_disable_ind_handler,
+					WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wmi_unified_register_event_handler(
+					handle,
+					wmi_nan_enable_rsp_event_id,
+					target_if_nan_enable_rsp_handler,
+					WMI_RX_UMAC_CTX);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("wmi event registration failed, ret: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+target_if_register_nan_common_mode_event_handler(
+					struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+target_if_deregister_nan_common_mode_event_handler(
+					struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_NAN && (STANDARD_MODE || OFFLOAD_MODE) */
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
  * target_if_deregister_nan_std_mode_event_handler() - Deregister NAN std mode
  *						       events
@@ -2072,46 +2256,8 @@ target_if_deregister_nan_std_mode_event_handler(struct wlan_objmgr_psoc *psoc)
 	}
 
 	ret = wmi_unified_unregister_event_handler(
-					handle,
-					wmi_nan_joined_cluster_event_id);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event deregistration failed, ret: %d", ret);
-		status = ret;
-	}
-
-	ret = wmi_unified_unregister_event_handler(handle,
-					     wmi_nan_started_cluster_event_id);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event deregistration failed, ret: %d", ret);
-		status = ret;
-	}
-
-	ret = wmi_unified_unregister_event_handler(
 				handle,
 				wmi_nan_dfs_channel_availability_ind_event_id);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event deregistration failed, ret: %d", ret);
-		status = ret;
-	}
-
-	ret = wmi_unified_unregister_event_handler(
-					handle,
-					wmi_nan_disable_rsp_event_id);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event deregistration failed, ret: %d", ret);
-		status = ret;
-	}
-
-	ret = wmi_unified_unregister_event_handler(
-					handle,
-					wmi_nan_disable_ind_event_id);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event deregistration failed, ret: %d", ret);
-		status = ret;
-	}
-
-	ret = wmi_unified_unregister_event_handler(handle,
-						   wmi_nan_enable_rsp_event_id);
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		target_if_err("wmi event deregistration failed, ret: %d", ret);
 		status = ret;
@@ -2179,56 +2325,6 @@ target_if_register_nan_std_mode_event_handler(struct wlan_objmgr_psoc *psoc)
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		target_if_err("wmi event registration failed, ret: %d", ret);
 		target_if_nan_deregister_events(psoc);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ret = wmi_unified_register_event_handler(
-				handle, wmi_nan_joined_cluster_event_id,
-				target_if_nan_join_cluster_event_handler,
-				WMI_RX_UMAC_CTX);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event registration failed, ret: %d", ret);
-		target_if_nan_deregister_events(psoc);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ret = wmi_unified_register_event_handler(
-				handle, wmi_nan_started_cluster_event_id,
-				target_if_nan_start_cluster_event_handler,
-				WMI_RX_UMAC_CTX);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event registration failed, ret: %d", ret);
-		target_if_nan_deregister_events(psoc);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ret = wmi_unified_register_event_handler(
-					handle,
-					wmi_nan_disable_rsp_event_id,
-					target_if_nan_disable_rsp_handler,
-					WMI_RX_UMAC_CTX);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event registration failed, ret: %d", ret);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ret = wmi_unified_register_event_handler(
-					handle,
-					wmi_nan_disable_ind_event_id,
-					target_if_nan_disable_ind_handler,
-					WMI_RX_UMAC_CTX);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event registration failed, ret: %d", ret);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ret = wmi_unified_register_event_handler(
-					handle,
-					wmi_nan_enable_rsp_event_id,
-					target_if_nan_enable_rsp_handler,
-					WMI_RX_UMAC_CTX);
-	if (QDF_IS_STATUS_ERROR(ret)) {
-		target_if_err("wmi event registration failed, ret: %d", ret);
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -2407,6 +2503,12 @@ QDF_STATUS target_if_nan_register_events(struct wlan_objmgr_psoc *psoc)
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	ret = target_if_register_nan_common_mode_event_handler(psoc);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("NAN common mode event registration failed, ret: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
 	ret = target_if_register_nan_std_mode_event_handler(psoc);
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		target_if_err("NAN standard mode event registration failed, ret: %d", ret);
@@ -2486,6 +2588,12 @@ QDF_STATUS target_if_nan_deregister_events(struct wlan_objmgr_psoc *psoc)
 		target_if_err("wmi event deregistration failed, ret: %d", ret);
 		status = ret;
 	}
+	ret = target_if_deregister_nan_common_mode_event_handler(psoc);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		target_if_err("NAN common mode event deregistration failed, ret: %d", ret);
+		status = ret;
+	}
+
 	ret = target_if_deregister_nan_std_mode_event_handler(psoc);
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		target_if_err("NAN standard mode event deregistration failed, ret: %d", ret);

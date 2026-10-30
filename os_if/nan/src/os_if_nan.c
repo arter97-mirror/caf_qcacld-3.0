@@ -2931,7 +2931,9 @@ static void os_if_nan_datapath_event_handler(struct wlan_objmgr_psoc *psoc,
 	}
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * os_if_nan_process_cluster_event() - Process NAN cluster event
  * @vdev: vdev object
@@ -2997,7 +2999,10 @@ os_if_nan_process_cluster_event(struct wlan_objmgr_vdev *vdev,
 
 	return;
 }
+#endif
 
+#if defined(WLAN_FEATURE_NAN) && \
+	defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
  * os_if_nan_next_dw_notif_handler() - Handler for NAN next DW notification
  * @vdev: VDEV object
@@ -3413,21 +3418,25 @@ void osif_nan_register_dw_notif_cb(struct wlan_objmgr_psoc *psoc,
 	cb_obj->os_if_nan_dfs_channel_availability_handler =
 			os_if_nan_dfs_channel_availability_handler;
 }
-
-static
-void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
-					struct nan_callbacks *cb_obj)
-{
-	cb_obj->os_if_nan_process_cluster_event =
-					os_if_nan_process_cluster_event;
-}
 #else
 static inline
 void osif_nan_register_dw_notif_cb(struct wlan_objmgr_psoc *psoc,
 				   struct nan_callbacks *cb_obj)
 {}
+#endif
 
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 static
+void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
+					struct nan_callbacks *cb_obj)
+{
+	cb_obj->os_if_nan_cluster_event_handler =
+					os_if_nan_process_cluster_event;
+}
+#else
+static inline
 void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
 					struct nan_callbacks *cb_obj)
 {}
@@ -5049,3 +5058,137 @@ os_if_cstats_log_disable_nan_disc_evt(struct wlan_objmgr_pdev *pdev,
 			       &stat);
 }
 #endif /* WLAN_CHIPSET_STATS */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * os_if_nan_followup_fill_match_params() - Fill cfg80211_nan_match_params
+ *     from a parsed NAN Follow-up indication
+ * @attrs:  Parsed follow-up attributes (output of nan_followup_parse_tlvs())
+ * @match:  Kernel match params struct to populate
+ * @csid_buf: Caller-provided single-element u32 buffer for cipher_suites.
+ *            Must remain valid for the duration of the cfg80211_nan_match()
+ *            call.  Pass a local variable on the same stack frame.
+ *
+ * Maps every field of nan_followup_attrs onto the corresponding
+ * cfg80211_nan_match_params member.  Fields that cannot be derived from the
+ * follow-up firmware event are documented with TODO comments.
+ *
+ * Mandatory fields (inst_id, peer_inst_id, cookie) cannot be populated here
+ * because they require a look-up in the NAN function registry using
+ * match_handle.  The caller must fill them before calling cfg80211_nan_match().
+ *
+ * Return: none
+ */
+void os_if_nan_followup_fill_match_params(
+		const struct nan_followup_attrs *attrs,
+		struct cfg80211_nan_match_params *match,
+		u32 *csid_buf)
+{
+	match->type = NL80211_NAN_FUNC_FOLLOW_UP;
+
+	/* ----------------------------------------------------------------
+	 * TODO: inst_id — local NAN function instance ID.
+	 * Must be resolved by the caller: look up attrs->match_handle in
+	 * the NAN function registry to find the local cfg80211_nan_func,
+	 * then set match->inst_id = func->instance_id.
+	 * ----------------------------------------------------------------
+	 */
+	match->inst_id = 0;
+
+	/* ----------------------------------------------------------------
+	 * TODO: peer_inst_id — remote peer's NAN function instance ID.
+	 * The follow-up firmware event (NAN_MSG_ID_FOLLOWUP_IND) does not
+	 * carry a dedicated peer-instance-ID TLV.  The value must be
+	 * obtained from a higher-layer tracking table (keyed by match_handle
+	 * or peer NMI) that was populated when the original match indication
+	 * was received.
+	 * ----------------------------------------------------------------
+	 */
+	match->peer_inst_id = 0;
+
+	/* addr — peer NMI; available from NAN_TLV_TYPE_MAC_ADDRESS */
+	match->addr = attrs->has_peer_addr ? attrs->peer_addr.bytes : NULL;
+
+	/* ----------------------------------------------------------------
+	 * TODO: cookie — the 64-bit cfg80211 cookie assigned when the local
+	 * NAN function was added (cfg80211_nan_func.cookie).  Must be looked
+	 * up by the caller using inst_id once that field has been resolved.
+	 * ----------------------------------------------------------------
+	 */
+	match->cookie = 0;
+
+	/* info / info_len — Service Specific Info (SSI) */
+	if (attrs->has_ssi) {
+		match->info     = attrs->ssi;
+		match->info_len = attrs->ssi_len;
+	}
+
+	/* extra_info / extra_info_len — Extended SSI */
+	if (attrs->has_ext_ssi) {
+		match->extra_info     = attrs->ext_ssi;
+		match->extra_info_len = attrs->ext_ssi_len;
+	}
+
+	/* ----------------------------------------------------------------
+	 * TODO: ies / ies_len — additional IEs from the peer's SDF.
+	 * The follow-up firmware event does not carry a raw IEs TLV; the
+	 * firmware parses the frame and delivers individual fields instead.
+	 * Leave zeroed.
+	 * ----------------------------------------------------------------
+	 */
+
+	/* sdea_ctrl — lower 16 OTA bits of tNanSdeaCtrlParamsTlv */
+	if (attrs->has_sdea)
+		match->sdea_ctrl = attrs->sdea_ctrl;
+
+	/* ----------------------------------------------------------------
+	 * TODO: data_path — SDEA bit 2 (data_path_required). Not yet exposed
+	 * by struct cfg80211_nan_match_params in the current kernel; wire up
+	 * once upstream cfg80211 adds the field.
+	 * ----------------------------------------------------------------
+	 */
+
+	/* ----------------------------------------------------------------
+	 * TODO: gtk_required — GTK protection required (security_required).
+	 * tNanSdeaCtrlParamsTlv exposes security_required at bit 6 of the
+	 * OTA sdea_ctrl word, but gtk_required in cfg80211 has a narrower
+	 * meaning (GTK key protection for group data), which requires a
+	 * dedicated pairing-config TLV or firmware extension to determine.
+	 * Also not yet exposed by struct cfg80211_nan_match_params in the
+	 * current kernel; wire up once upstream cfg80211 adds the field.
+	 * ----------------------------------------------------------------
+	 */
+
+	/* bootstrap_methods — Pairing Bootstrapping Method bitmap from NPBA */
+	if (attrs->has_npba)
+		match->bootstrap_methods = attrs->npba.pbm;
+
+	/* pairing_setup / pairing_cache from NAN_TLV_TYPE_PAIRING_MATCH_PARAMS */
+	if (attrs->has_pairing_params) {
+		match->pairing_setup = attrs->pairing_setup;
+		match->pairing_cache = attrs->pairing_cache;
+	}
+
+	/* ----------------------------------------------------------------
+	 * TODO: pairing_verify — peer's NAN pairing re-verification support.
+	 * tNanPairingParamsMatchTlv only exposes pairing_setup_required and
+	 * npk_nik_caching_required; the re-verification capability is not
+	 * signalled in the follow-up firmware event.  Leave false.
+	 * ----------------------------------------------------------------
+	 */
+	match->pairing_verify = false;
+
+	/* cipher_suites / num_cipher_suites from NAN_TLV_TYPE_NAN_CSID_EXT */
+	if (attrs->has_csid && csid_buf) {
+		*csid_buf              = attrs->csid;
+		match->cipher_suites   = csid_buf;
+		match->num_cipher_suites = 1;
+	}
+
+	/* rssi / rssi_valid from NAN_TLV_TYPE_RECEIVED_RSSI_VALUE */
+	if (attrs->has_rssi) {
+		match->rssi       = (s32)attrs->rssi;
+		match->rssi_valid = true;
+	}
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
