@@ -10777,6 +10777,14 @@ wlan_emlsr_info_policy [QCA_WLAN_VENDOR_ATTR_EMLSR_MAX + 1] = {
 };
 
 static const struct nla_policy
+wlan_uhr_omp_request_policy [QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_MAX + 1] = {
+	[QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID] = {.type = NLA_U8 },
+	[QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE] = {.type = NLA_U8 },
+	[QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_PADDING_DELAY] = {
+		.type = NLA_U8 },
+};
+
+static const struct nla_policy
 wlan_oci_override_policy [QCA_WLAN_VENDOR_ATTR_OCI_OVERRIDE_MAX + 1] = {
 	[QCA_WLAN_VENDOR_ATTR_OCI_OVERRIDE_FRAME_TYPE] = {.type = NLA_U8 },
 	[QCA_WLAN_VENDOR_ATTR_OCI_OVERRIDE_FREQUENCY] = {.type = NLA_U32 },
@@ -15370,54 +15378,31 @@ hdd_get_cfg_emlsr_mode(enum qca_wlan_eht_mlo_mode qca_wlan_emlsr_mode)
 	}
 }
 
-static int hdd_set_eht_emlsr_links(struct wlan_hdd_link_info *link_info,
-				   const struct nlattr *attr)
+/**
+ * hdd_process_emlsr_action() - Resolve an EMLSR action mode and link bitmap
+ * into the set of MLO links to force enter/exit EMLSR on
+ * @link_info: Link info pointer
+ * @emlsr_action_mode: EMLSR action mode, enter or exit
+ * @emlsr_link_bitmap: Bitmap of link IDs the action applies to
+ *
+ * Shared by %QCA_WLAN_VENDOR_ATTR_EMLSR_OPERATION handling (nested inside
+ * %QCA_WLAN_VENDOR_ATTR_CONFIG_EHT_EMLSR_LINKS) and the UHR OMP Request
+ * handling for %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int
+hdd_process_emlsr_action(struct wlan_hdd_link_info *link_info,
+			 enum wlan_emlsr_action_mode emlsr_action_mode,
+			 uint16_t emlsr_link_bitmap)
 {
 	struct hdd_adapter *adapter = link_info->adapter;
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	uint16_t i = 0, emlsr_link_bitmap = 0;
+	uint16_t i = 0;
 	uint8_t j = 0, num_links = 0;
 	uint16_t vdev_count = 0;
 	struct wlan_objmgr_vdev *wlan_vdev_list[WLAN_UMAC_MLO_MAX_VDEVS];
 	struct qdf_mac_addr active_link_addr[WLAN_MLO_MAX_VDEVS];
-	enum wlan_emlsr_action_mode emlsr_action_mode =
-					WLAN_EMLSR_MODE_DISABLED;
-	struct nlattr *curr_attr;
-	int32_t len;
-	uint8_t cfg_val = 0;
-	int rc;
-	uint32_t cmd_id;
-	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_EMLSR_MAX + 1];
-
-	if (!(attr && adapter->device_mode == QDF_STA_MODE)) {
-		hdd_err("attr NULL or not in STA mode");
-		return -EINVAL;
-	}
-
-	nla_for_each_nested(curr_attr, &attr[0], len) {
-		rc = wlan_cfg80211_nla_parse(tb,
-					     QCA_WLAN_VENDOR_ATTR_EMLSR_MAX,
-					     curr_attr,
-					     len,
-					     wlan_emlsr_info_policy);
-		if (rc) {
-			hdd_err("Invalid attr");
-			return -EINVAL;
-		}
-
-		cmd_id = QCA_WLAN_VENDOR_ATTR_EMLSR_OPERATION;
-		if (tb[cmd_id]) {
-			cfg_val = nla_get_u8(tb[cmd_id]);
-			emlsr_action_mode = hdd_get_cfg_emlsr_mode(cfg_val);
-			hdd_debug("EMLSR operation: %d", emlsr_action_mode);
-		}
-
-		cmd_id = QCA_WLAN_VENDOR_ATTR_EMLSR_LINKS_BITMAP;
-		if (tb[cmd_id]) {
-			emlsr_link_bitmap = nla_get_u16(tb[cmd_id]);
-			hdd_debug("EMLSR link bitmap: %d", emlsr_link_bitmap);
-		}
-	}
 
 	mlo_sta_get_vdev_list(adapter->deflink->vdev, &vdev_count,
 			      wlan_vdev_list);
@@ -15471,6 +15456,54 @@ static int hdd_set_eht_emlsr_links(struct wlan_hdd_link_info *link_info,
 
 	return 0;
 }
+
+static int hdd_set_eht_emlsr_links(struct wlan_hdd_link_info *link_info,
+				   const struct nlattr *attr)
+{
+	struct hdd_adapter *adapter = link_info->adapter;
+	uint16_t emlsr_link_bitmap = 0;
+	enum wlan_emlsr_action_mode emlsr_action_mode =
+					WLAN_EMLSR_MODE_DISABLED;
+	struct nlattr *curr_attr;
+	int32_t len;
+	uint8_t cfg_val = 0;
+	int rc;
+	uint32_t cmd_id;
+	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_EMLSR_MAX + 1];
+
+	if (!(attr && adapter->device_mode == QDF_STA_MODE)) {
+		hdd_err("attr NULL or not in STA mode");
+		return -EINVAL;
+	}
+
+	nla_for_each_nested(curr_attr, &attr[0], len) {
+		rc = wlan_cfg80211_nla_parse(tb,
+					     QCA_WLAN_VENDOR_ATTR_EMLSR_MAX,
+					     curr_attr,
+					     len,
+					     wlan_emlsr_info_policy);
+		if (rc) {
+			hdd_err("Invalid attr");
+			return -EINVAL;
+		}
+
+		cmd_id = QCA_WLAN_VENDOR_ATTR_EMLSR_OPERATION;
+		if (tb[cmd_id]) {
+			cfg_val = nla_get_u8(tb[cmd_id]);
+			emlsr_action_mode = hdd_get_cfg_emlsr_mode(cfg_val);
+			hdd_debug("EMLSR operation: %d", emlsr_action_mode);
+		}
+
+		cmd_id = QCA_WLAN_VENDOR_ATTR_EMLSR_LINKS_BITMAP;
+		if (tb[cmd_id]) {
+			emlsr_link_bitmap = nla_get_u16(tb[cmd_id]);
+			hdd_debug("EMLSR link bitmap: %d", emlsr_link_bitmap);
+		}
+	}
+
+	return hdd_process_emlsr_action(link_info, emlsr_action_mode,
+					emlsr_link_bitmap);
+}
 #else
 static inline int
 hdd_set_eht_emlsr_capability(struct wlan_hdd_link_info *link_info,
@@ -15509,20 +15542,43 @@ hdd_set_eht_emlsr_links(struct wlan_hdd_link_info *link_info,
 #endif
 
 #ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * hdd_force_active_links() - Force activate the given set of MLO links
+ * @link_info: Link info pointer
+ * @active_link_addr: Array of peer link MAC addresses to force active
+ * @num_links: Number of entries in @active_link_addr
+ *
+ * Shared by %QCA_WLAN_VENDOR_ATTR_CONFIG_EHT_MLO_ACTIVE_LINKS handling and
+ * the UHR OMP Request handling for
+ * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int hdd_force_active_links(struct wlan_hdd_link_info *link_info,
+				  struct qdf_mac_addr *active_link_addr,
+				  uint32_t num_links)
+{
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(link_info->adapter);
+
+	if (!hdd_ctx)
+		return -EINVAL;
+
+	sme_activate_mlo_links(hdd_ctx->mac_handle, link_info->vdev_id,
+			       num_links, active_link_addr,
+			       MLO_LINK_FORCE_REASON_CONNECT);
+
+	return 0;
+}
+
 static int hdd_set_link_force_active(struct wlan_hdd_link_info *link_info,
 				     const struct nlattr *attr)
 {
-	struct hdd_context *hdd_ctx = NULL;
 	struct nlattr *curr_attr;
 	struct qdf_mac_addr active_link_addr[WLAN_MAX_ML_BSS_LINKS];
 	struct qdf_mac_addr *mac_addr_ptr;
 	uint32_t num_links = 0, i = 0;
 	int32_t len;
 	struct hdd_adapter *adapter = link_info->adapter;
-
-	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	if (!hdd_ctx)
-		return -EINVAL;
 
 	if (attr && adapter->device_mode == QDF_STA_MODE) {
 		nla_for_each_nested(curr_attr, &attr[0], len) {
@@ -15540,12 +15596,168 @@ static int hdd_set_link_force_active(struct wlan_hdd_link_info *link_info,
 				  num_links);
 			num_links++;
 		}
-		sme_activate_mlo_links(hdd_ctx->mac_handle,
-				       link_info->vdev_id, num_links,
-				       active_link_addr,
-				       MLO_LINK_FORCE_REASON_CONNECT);
+		hdd_force_active_links(link_info, active_link_addr, num_links);
 	}
 	hdd_debug("number of links to force active: %d", num_links);
+
+	return 0;
+}
+
+/**
+ * hdd_set_uhr_omp_request() - Handle
+ * %QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST to request the driver to
+ * transmit a UHR OMP Request frame
+ * @link_info: Link info pointer
+ * @tb: Parsed enum qca_wlan_vendor_attr_uhr_omp_request attributes
+ *
+ * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID is handled by reusing
+ * the same force-active-link handling used for
+ * %QCA_WLAN_VENDOR_ATTR_CONFIG_EHT_MLO_ACTIVE_LINKS and
+ * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE is handled by reusing the
+ * same EMLSR operation handling used for
+ * %QCA_WLAN_VENDOR_ATTR_EMLSR_OPERATION.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int hdd_set_uhr_omp_request(struct wlan_hdd_link_info *link_info,
+				   struct nlattr **tb)
+{
+	struct hdd_adapter *adapter = link_info->adapter;
+	struct qdf_mac_addr sta_link_mac_addr;
+	uint8_t link_id;
+	uint8_t emlsr_mode;
+	uint8_t emlsr_padding_delay;
+	enum wlan_emlsr_action_mode emlsr_action_mode;
+	uint32_t cmd_id;
+
+	if (adapter->device_mode != QDF_STA_MODE) {
+		hdd_err("Not in STA mode");
+		return -EINVAL;
+	}
+
+	if (!hdd_cm_is_vdev_associated(link_info) ||
+	    !wlan_vdev_mlme_is_mlo_vdev(link_info->vdev)) {
+		hdd_err("No Multi-Link association");
+		return -EINVAL;
+	}
+
+	cmd_id = QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID;
+	if (!tb[cmd_id] &&
+	    !tb[QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE]) {
+		hdd_err("No UHR OMP request parameters specified");
+		return -EINVAL;
+	}
+
+	/*
+	 * Link ID is the MLO link ID of the affiliated AP MLD link. Resolve it
+	 * to the corresponding STA link MAC before forcing that link active.
+	 */
+	if (tb[cmd_id]) {
+		struct wlan_objmgr_vdev *wlan_vdev_lst[WLAN_UMAC_MLO_MAX_VDEVS];
+		struct wlan_objmgr_vdev *link_vdev;
+		uint16_t vdev_count = 0, i;
+		bool sta_link_found = false;
+
+		link_id = nla_get_u8(tb[cmd_id]);
+		hdd_debug("UHR OMP request AP link id %d", link_id);
+
+		mlo_sta_get_vdev_list(link_info->vdev, &vdev_count,
+				      wlan_vdev_lst);
+		for (i = 0; i < vdev_count; i++) {
+			link_vdev = wlan_vdev_lst[i];
+			if (!link_vdev)
+				continue;
+
+			if (!sta_link_found &&
+			    wlan_vdev_get_link_id(link_vdev) == link_id) {
+				qdf_mem_copy(
+					sta_link_mac_addr.bytes,
+					wlan_vdev_mlme_get_macaddr(link_vdev),
+					QDF_MAC_ADDR_SIZE);
+				sta_link_found = true;
+			}
+
+			mlo_release_vdev_ref(link_vdev);
+		}
+
+		if (!sta_link_found) {
+			hdd_err("No STA link found for AP link id %d", link_id);
+			return -EINVAL;
+		}
+
+		hdd_debug("UHR OMP request STA link " QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(sta_link_mac_addr.bytes));
+		hdd_force_active_links(link_info, &sta_link_mac_addr, 1);
+	}
+
+	/*
+	 * EMLSR padding delay: send the extracted value to firmware via the
+	 * WMI_HOST_PEER_PARAM_OMP_PADDING_DELAY peer set param, applied to
+	 * the peer on every currently active MLO link.
+	 */
+	cmd_id = QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_PADDING_DELAY;
+	if (tb[cmd_id]) {
+		struct wlan_objmgr_vdev *wlan_vdev_lst[WLAN_UMAC_MLO_MAX_VDEVS];
+		struct wlan_objmgr_vdev *link_vdev;
+		struct wlan_objmgr_peer *peer;
+		struct qdf_mac_addr link_peer_mac;
+		void *wma_handle;
+		uint16_t vdev_count = 0, i;
+
+		emlsr_padding_delay = nla_get_u8(tb[cmd_id]);
+		hdd_debug("UHR OMP request EMLSR padding delay: %u",
+			  emlsr_padding_delay);
+
+		wma_handle = cds_get_context(QDF_MODULE_ID_WMA);
+		if (!wma_handle) {
+			hdd_err("Invalid WMA handle");
+			return -EINVAL;
+		}
+
+		mlo_sta_get_vdev_list(link_info->vdev, &vdev_count,
+				      wlan_vdev_lst);
+		for (i = 0; i < vdev_count; i++) {
+			link_vdev = wlan_vdev_lst[i];
+			if (!link_vdev)
+				continue;
+
+			peer = wlan_objmgr_vdev_try_get_bsspeer(link_vdev,
+								WLAN_OSIF_ID);
+			if (!peer) {
+				hdd_err("No BSS peer for link vdev %d",
+					wlan_vdev_get_id(link_vdev));
+				mlo_release_vdev_ref(link_vdev);
+				continue;
+			}
+
+			qdf_mem_copy(link_peer_mac.bytes,
+				     wlan_peer_get_macaddr(peer),
+				     QDF_MAC_ADDR_SIZE);
+			wlan_objmgr_peer_release_ref(peer, WLAN_OSIF_ID);
+
+			wma_set_peer_param(
+					wma_handle, link_peer_mac.bytes,
+					WMI_HOST_PEER_PARAM_OMP_PADDING_DELAY,
+					emlsr_padding_delay,
+					wlan_vdev_get_id(link_vdev));
+
+			mlo_release_vdev_ref(link_vdev);
+		}
+	}
+
+	/*
+	 * EMLSR mode: hook to the same EMLSR operation handling used for
+	 * QCA_WLAN_VENDOR_ATTR_EMLSR_OPERATION. By default, the request
+	 * applies to all the associated links of the UHR non-AP MLD.
+	 */
+	cmd_id = QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE;
+	if (tb[cmd_id]) {
+		emlsr_mode = nla_get_u8(tb[cmd_id]);
+		emlsr_action_mode = emlsr_mode ? WLAN_EMLSR_MODE_ENTER :
+						  WLAN_EMLSR_MODE_EXIT;
+		hdd_debug("UHR OMP request EMLSR mode: %d", emlsr_action_mode);
+		hdd_process_emlsr_action(link_info, emlsr_action_mode, 0xFFFF);
+	}
 
 	return 0;
 }
@@ -15660,6 +15872,13 @@ hdd_set_link_force_active(struct wlan_hdd_link_info *link_info,
 			  const struct nlattr *attr)
 {
 	return 0;
+}
+
+static inline int
+hdd_set_uhr_omp_request(struct wlan_hdd_link_info *link_info,
+			struct nlattr **tb)
+{
+	return -EOPNOTSUPP;
 }
 
 static inline
@@ -18880,6 +19099,80 @@ static int wlan_hdd_cfg80211_wifi_configuration_set(struct wiphy *wiphy,
 
 	errno = __wlan_hdd_cfg80211_wifi_configuration_set(wiphy, wdev,
 							   data, data_len);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+
+/**
+ * __wlan_hdd_cfg80211_uhr_omp_request() - UHR OMP request vendor command
+ * @wiphy: wiphy device pointer
+ * @wdev: wireless device pointer
+ * @data: Vendor command data buffer
+ * @data_len: Buffer length
+ *
+ * Handles %QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int
+__wlan_hdd_cfg80211_uhr_omp_request(struct wiphy *wiphy,
+				    struct wireless_dev *wdev,
+				    const void *data, int data_len)
+{
+	struct net_device *dev = wdev->netdev;
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_MAX + 1];
+	int errno;
+
+	hdd_enter_dev(dev);
+
+	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
+		hdd_err("Command not allowed in FTM mode");
+		return -EPERM;
+	}
+
+	errno = wlan_hdd_validate_context(hdd_ctx);
+	if (errno)
+		return errno;
+
+	if (wlan_cfg80211_nla_parse(tb,
+				    QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_MAX,
+				    data, data_len,
+				    wlan_uhr_omp_request_policy)) {
+		hdd_err("Invalid UHR OMP request attr");
+		return -EINVAL;
+	}
+
+	return hdd_set_uhr_omp_request(adapter->deflink, tb);
+}
+
+/**
+ * wlan_hdd_cfg80211_uhr_omp_request() - UHR OMP request vendor command
+ * @wiphy: wiphy device pointer
+ * @wdev: wireless device pointer
+ * @data: Vendor command data buffer
+ * @data_len: Buffer length
+ *
+ * Handles %QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int wlan_hdd_cfg80211_uhr_omp_request(struct wiphy *wiphy,
+					     struct wireless_dev *wdev,
+					     const void *data, int data_len)
+{
+	int errno;
+	struct osif_vdev_sync *vdev_sync;
+
+	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_uhr_omp_request(wiphy, wdev,
+						    data, data_len);
 
 	osif_vdev_sync_op_stop(vdev_sync);
 
@@ -30425,6 +30718,16 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 		vendor_command_policy(VENDOR_CMD_RAW_DATA, 0)
 	},
 	FEATURE_WOW_VENDOR_COMMANDS
+	{
+		.info.vendor_id = QCA_NL80211_VENDOR_ID,
+		.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST,
+		.flags = WIPHY_VENDOR_CMD_NEED_WDEV |
+			WIPHY_VENDOR_CMD_NEED_NETDEV |
+			WIPHY_VENDOR_CMD_NEED_RUNNING,
+		.doit = wlan_hdd_cfg80211_uhr_omp_request,
+		vendor_command_policy(wlan_uhr_omp_request_policy,
+				      QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_MAX)
+	},
 };
 
 struct hdd_context *hdd_cfg80211_wiphy_alloc(void)
