@@ -1462,9 +1462,58 @@ static void wlan_cfg80211_reset_cfr(struct pdev_cfr *pcfr, uint8_t value)
 	memset(pcfr->peer_addr, value, QDF_MAC_ADDR_SIZE);
 }
 
+/**
+ * hdd_cfr_send_stop_nl_event() - notify userspace that CFR capture stopped
+ * @link_info: link info for the vdev whose capture was stopped
+ * @reason: reason code from enum qca_wlan_vendor_cfr_stop_reason
+ *
+ * Emits a peer CFR event carrying only
+ * QCA_WLAN_VENDOR_ATTR_PEER_CFR_STOP_REASON. The ENABLE attribute is a flag,
+ * so it is deliberately left out: absent means capture is no longer enabled,
+ * which is how userspace derives state = 0.
+ *
+ * Return: void
+ */
+static void hdd_cfr_send_stop_nl_event(struct wlan_hdd_link_info *link_info,
+				       uint32_t reason)
+{
+	struct hdd_context *hdd_ctx;
+	struct sk_buff *vendor_event;
+	uint32_t len;
+
+	if (!link_info || !link_info->adapter)
+		return;
+
+	hdd_ctx = link_info->adapter->hdd_ctx;
+	if (!hdd_ctx || !hdd_ctx->wiphy)
+		return;
+
+	len = nla_total_size(sizeof(uint32_t)) + NLMSG_HDRLEN;
+
+	vendor_event = wlan_cfg80211_vendor_event_alloc(
+			hdd_ctx->wiphy, &link_info->adapter->wdev, len,
+			QCA_NL80211_VENDOR_SUBCMD_PEER_CFR_CAPTURE_CFG_INDEX,
+			qdf_mem_malloc_flags());
+	if (!vendor_event) {
+		hdd_err("CFR stop event alloc failed, reason %d", reason);
+		return;
+	}
+
+	if (nla_put_u32(vendor_event,
+			QCA_WLAN_VENDOR_ATTR_PEER_CFR_STOP_REASON, reason)) {
+		hdd_err("CFR stop reason put failed");
+		wlan_cfg80211_vendor_free_skb(vendor_event);
+		return;
+	}
+
+	wlan_cfg80211_vendor_event(vendor_event, qdf_mem_malloc_flags());
+	cfr_debug("CFR stop indicated to userspace, reason %d", reason);
+}
+
 static QDF_STATUS wlan_cfg80211_stop_enh_cfr_v3(
 			struct wlan_objmgr_vdev *vdev,
-			uint8_t value)
+			uint8_t value,
+			uint32_t reason)
 {
 	struct pdev_cfr *pcfr = NULL;
 	struct wlan_objmgr_pdev *pdev = NULL;
@@ -1472,6 +1521,7 @@ static QDF_STATUS wlan_cfg80211_stop_enh_cfr_v3(
 	struct wlan_objmgr_psoc *psoc = NULL;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	bool pdev_ref_taken = false;
+	bool was_capturing;
 
 	if (!vdev) {
 		cfr_err("Invalid vdev");
@@ -1507,6 +1557,8 @@ static QDF_STATUS wlan_cfg80211_stop_enh_cfr_v3(
 
 	ucfg_cfr_stop_report_interval_timer(vdev);
 
+	was_capturing = pcfr->is_cfr_rx || pcfr->is_cfr_tx;
+
 	/* Handle TX CFR capture cleanup */
 	if (pcfr->is_cfr_tx &&
 	    !qdf_is_macaddr_zero((struct qdf_mac_addr *)pcfr->peer_addr)) {
@@ -1534,6 +1586,11 @@ static QDF_STATUS wlan_cfg80211_stop_enh_cfr_v3(
 			cfr_err("Failed to stop enhanced CFR RX capture");
 	}
 
+	/*
+	 * Allow suspend during termination.
+	 */
+	ucfg_cfr_suspend(pdev);
+
 	/* Timer is stopped above, so no new frames will be cached and the
 	 * interval callback will not fire: free any frames still cached and
 	 * tear down the report-interval lock.
@@ -1541,6 +1598,10 @@ static QDF_STATUS wlan_cfg80211_stop_enh_cfr_v3(
 	hdd_cfr_cleanup_last_frame_cache(pcfr);
 
 	wlan_cfg80211_reset_cfr(pcfr, 0);
+
+	if (was_capturing)
+		hdd_cfr_send_stop_nl_event(
+			wlan_hdd_get_link_info_from_objmgr(vdev), reason);
 cleanup:
 	if (pdev_ref_taken)
 		wlan_objmgr_pdev_release_ref(pdev, WLAN_CFR_ID);
@@ -1548,7 +1609,7 @@ cleanup:
 	return status;
 }
 
-QDF_STATUS hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev)
+QDF_STATUS hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev, uint32_t reason)
 {
 	struct pdev_cfr *pcfr = NULL;
 	struct wlan_objmgr_pdev *pdev = NULL;
@@ -1575,7 +1636,7 @@ QDF_STATUS hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev)
 		  pcfr->is_cfr_version_v3 ? "true" : "false");
 
 	if (pcfr->is_cfr_version_v3) {
-		status = wlan_cfg80211_stop_enh_cfr_v3(vdev, 0);
+		status = wlan_cfg80211_stop_enh_cfr_v3(vdev, 0, reason);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			cfr_err("Failed to stop enhanced CFR v3, status: %d",
 				status);
@@ -1610,9 +1671,9 @@ void wlan_hdd_stop_cfr(uint8_t vdev_id, uint32_t reason)
 
 	cfr_debug("stop CFR vdev id %d reason %d ", vdev_id, reason);
 
-	status = hdd_cfr_disconnect(link_info->vdev);
+	status = hdd_cfr_disconnect(link_info->vdev, reason);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		cfr_err("Failed to stop CFR V3, status: %d",
+		cfr_err("Failed to stop CFR, status: %d",
 			status);
 	}
 }
@@ -2300,7 +2361,9 @@ wlan_cfg80211_enh_cfr_capture_v3(struct hdd_adapter *adapter,
 
 	if (!cfr_params.is_start_capture) {
 		cfr_debug("Stopping CFR v3 capture");
-		ret = wlan_cfg80211_stop_enh_cfr_v3(vdev, 0);
+		ret = wlan_cfg80211_stop_enh_cfr_v3(
+				vdev, 0,
+				QCA_WLAN_VENDOR_CFR_STOP_REASON_USER_ABORTED);
 		goto release_vdev;
 	}
 
@@ -2357,7 +2420,8 @@ wlan_cfg80211_enh_cfr_capture_v3(struct hdd_adapter *adapter,
 release_vdev:
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_CFR_ID);
 	if (ret)
-		wlan_cfg80211_stop_enh_cfr_v3(vdev, 0);
+		wlan_cfg80211_stop_enh_cfr_v3(
+			vdev, 0, QCA_WLAN_VENDOR_CFR_STOP_REASON_UNSPEC);
 	return ret;
 }
 
