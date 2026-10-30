@@ -25396,16 +25396,17 @@ void hdd_set_disconnect_link_info_cb(uint8_t vdev_id, bool is_disconnect_sent)
 		  is_disconnect_sent);
 
 	/*
-	 * Reset idle_roam_monitor_enabled on a real disconnect (sent OTA)
-	 * so that idle roam can be re-enabled after reconnect, even if the
-	 * framework does not send SETSUSPENDMODE 0 during the disconnect.
+	 * Reset apf_screen_off_applied on a real disconnect (sent OTA) so
+	 * that the APF screen-off handling can be done again after reconnect,
+	 * even if the framework does not send SETSUSPENDMODE 0 during the
+	 * disconnect.
 	 *
 	 * For roam-induced disconnects (is_disconnect_sent = false), the flag
-	 * is intentionally kept true to prevent a second idle roam scan from
-	 * being triggered after the roam completes.
+	 * is intentionally kept true to prevent the APF screen-off handling
+	 * from being repeated after the roam completes.
 	 */
 	if (is_disconnect_sent) {
-		adapter->idle_roam_monitor_enabled = false;
+		adapter->apf_screen_off_applied = false;
 		adapter->dhcp_config_setsuspend = false;
 	}
 }
