@@ -24,12 +24,15 @@
 #include <utils_mlo.h>
 #include <wlan_mlo_mgr_peer.h>
 #include "wlan_mlo_link_force.h"
+#include <wlan_crypto_global_def.h>
 #include "wlan_scan_api.h"
 #include "lim_types.h"
 #include <wlan_smd_roam.h>
 #include "wlan_cm_roam_offload.h"
 
 #ifdef WLAN_FEATURE_11BN_SMD
+#define SMD_SEC_PROFILE_EPPKE_SAE 1
+#define SMD_SEC_PROFILE_EPPKE_FT_SAE 2
 QDF_STATUS
 smd_update_ctx_on_roam_sync(struct wlan_objmgr_vdev *vdev,
 				struct roam_offload_synch_ind *sync_ind)
@@ -2856,6 +2859,24 @@ smd_count_accepted_links(struct wlan_mlo_link_recfg_info *add_link_info)
 
 	return count;
 }
+
+static void
+smd_update_11bi_crypto_from_sec_profile(struct wlan_cm_connect_req *conn_req,
+									    int8_t sec_profile_num)
+{
+	if (!conn_req)
+		return;
+
+	if (sec_profile_num != SMD_SEC_PROFILE_EPPKE_SAE &&
+	    sec_profile_num != SMD_SEC_PROFILE_EPPKE_FT_SAE)
+		return;
+
+	conn_req->crypto.auth_type |= BIT(WLAN_CRYPTO_AUTH_EPPKE);
+	conn_req->crypto.akm_suites |= BIT(WLAN_CRYPTO_KEY_MGMT_EPPKE);
+	mlo_debug("SMD: Security Profile %d, setting EPPKE auth 0x%x akm 0x%x",
+		  sec_profile_num, conn_req->crypto.auth_type,
+		  conn_req->crypto.akm_suites);
+}
 #endif /* WLAN_FEATURE_11BN_SMD */
 
 QDF_STATUS
@@ -3384,6 +3405,10 @@ smd_add_prepared_target_links_in_smd_ctx(
 	smd_ctx->prepared_targets[smd_ctx->num_prepared].prep_timestamp =
 		qdf_get_system_timestamp();
 
+	smd_ctx->prepared_targets[smd_ctx->num_prepared].sec_profile_num =
+		recfg_ctx->curr_recfg_rsp.sec_profile_num;
+	mlo_debug("SMD context sec_profile_num=%d",
+		  smd_ctx->prepared_targets[smd_ctx->num_prepared].sec_profile_num);
 	/* Increment num_prepared counter */
 	smd_ctx->num_prepared++;
 	mlo_debug("SMD context updated: num_prepared=%d",
@@ -4606,8 +4631,11 @@ smd_roam_link_switch_start_connect(struct wlan_objmgr_vdev *vdev)
 		struct wlan_mlo_sta *tgt_bss_ctx =
 			mlo_dev_ctx->smd_ctx->prepared_targets[0].target_bss_ctx;
 		struct mlo_partner_info *pinfo = &conn_req.ml_parnter_info;
+		int8_t sec_profile_num =
+			mlo_dev_ctx->smd_ctx->prepared_targets[0].sec_profile_num;
 		uint8_t pi, nl = 0;
 
+		smd_update_11bi_crypto_from_sec_profile(&conn_req, sec_profile_num);
 		pinfo->num_partner_links = 0;
 		for (pi = 0; pi < WLAN_MAX_ML_BSS_LINKS; pi++) {
 			struct mlo_link_info *linfo = &tgt_bss_ctx->links_info[pi];
