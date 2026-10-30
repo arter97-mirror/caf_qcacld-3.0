@@ -1568,6 +1568,11 @@ struct hdd_pmsr_req {
  *  the framework re-sends SETSUSPENDMODE 1 after a roam (without
  *  SETSUSPENDMODE 0 in between) while DHCP is still in progress. Reset to
  *  false when SETSUSPENDMODE 0 (screen ON) is received.
+ * @idle_roam_monitor_on: True when the idle roam monitor enable command has
+ *  been sent to firmware for the current user idle state. Used to prevent
+ *  sending it again if userspace repeats the IDLE user activity state (e.g.
+ *  after a roam) without the ACTIVE state in between. Reset to false when the
+ *  ACTIVE user activity state is received and on a real disconnect.
  * @is_probe_peer_pending: Enable if a probe peer command is pending
  * @probe_peer_cookie: Cookie for correlating probe peer request with completion
  * @user_nss_ctx: Pointer to user configured NSS
@@ -1803,6 +1808,7 @@ struct hdd_adapter {
 	bool enable_active_apf_mode;
 	bool dhcp_config_setsuspend;
 	bool apf_screen_off_applied;
+	bool idle_roam_monitor_on;
 	qdf_atomic_t is_probe_peer_pending;
 	u64 probe_peer_cookie;
 	void *user_nss_ctx;
