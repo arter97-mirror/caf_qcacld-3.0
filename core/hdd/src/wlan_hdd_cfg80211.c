@@ -106,6 +106,7 @@
 #include <cdp_txrx_misc.h>
 #include <cdp_txrx_ctrl.h>
 #include "wlan_pmo_ucfg_api.h"
+#include "wlan_pmo_main.h"
 #include "os_if_wifi_pos.h"
 #include "wlan_osif_priv.h"
 #include "wlan_utility.h"
@@ -12521,9 +12522,7 @@ static int hdd_config_power(struct wlan_hdd_link_info *link_info,
 
 		ucfg_dp_haps_set_fail_safe_timeout(adapter->dev, false,
 						   ps_params.spec_wake);
-	}
-
-	if (opm_mode == QCA_WLAN_VENDOR_OPM_MODE_LATENCY_BASED) {
+	} else if (opm_mode == QCA_WLAN_VENDOR_OPM_MODE_LATENCY_BASED) {
 		ps_params.ps_opm_level = nla_get_u8(ps_opm_level_attr);
 		ps_params.spec_wake = nla_get_u16(ps_latency_tolerance_attr);
 		ps_params.ps_ito = curr_ps_params.ps_ito;
@@ -12547,15 +12546,24 @@ static int hdd_config_power(struct wlan_hdd_link_info *link_info,
 
 		ucfg_dp_haps_set_fail_safe_timeout(adapter->dev, false,
 						   ps_params.spec_wake);
-	}
-
-	if ((opm_mode == QCA_WLAN_VENDOR_OPM_MODE_USER_DEFINED) ||
-	    (opm_mode == QCA_WLAN_VENDOR_OPM_MODE_LATENCY_BASED)) {
-		ucfg_pmo_set_ps_params(vdev, &ps_params);
 	} else {
-		ucfg_pmo_core_vdev_set_ps_opm_mode(vdev, ps_params.opm_mode);
+		ps_params.ps_opm_level = PMO_PS_DATA_OPM_LEVEL;
+		ps_params.spec_wake = PMO_PS_DATA_SPEC_WAKE;
+		ps_params.ps_ito = PMO_PS_DATA_INACTIVITY_TIMEOUT;
+
+		ret = hdd_set_power_config_params(hdd_ctx, adapter,
+						  ps_params.ps_ito,
+						  ps_params.ps_opm_level,
+						  ps_params.spec_wake);
+
+		if (ret)
+			goto err;
+
 		ucfg_dp_haps_set_fail_safe_timeout(adapter->dev, true, 0);
 	}
+
+	ucfg_pmo_set_ps_params(vdev, &ps_params);
+
 
 err:
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_POWER_ID);
