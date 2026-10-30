@@ -2817,38 +2817,94 @@ void cm_invalid_roam_reason_handler(struct roam_offload_roam_event *roam_event,
 }
 #endif
 
-static void
-wma_handle_roam_reason_invoke_roam_fail(tp_wma_handle wma_handle,
-					uint8_t vdev_id,
-					uint32_t roam_invoke_fail_status)
+/**
+ * struct wma_roam_invoke_fail_ind - roam invoke fail indication
+ * @vdev_id: vdev id
+ * @status: roam invoke fail status from firmware
+ */
+struct wma_roam_invoke_fail_ind {
+	uint8_t vdev_id;
+	uint32_t status;
+};
+
+/**
+ * wma_roam_invoke_fail_cb() - process roam invoke fail in scheduler context
+ * @msg: scheduler message carrying struct wma_roam_invoke_fail_ind
+ *
+ * CM SM and PE structures are protected by mutexes, which can't be taken
+ * in tasklet context, so the work is done on the scheduler thread.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS wma_roam_invoke_fail_cb(struct scheduler_msg *msg)
 {
-	struct roam_offload_synch_ind *roam_synch_data;
+	tp_wma_handle wma_handle = cds_get_context(QDF_MODULE_ID_WMA);
+	struct wma_roam_invoke_fail_ind *ind;
 	bool is_disconnect_required = true;
 
-	roam_synch_data = qdf_mem_malloc(sizeof(*roam_synch_data));
-	if (!roam_synch_data)
-		return;
+	if (!msg || !msg->bodyptr)
+		return QDF_STATUS_E_FAILURE;
 
-	lim_sae_auth_cleanup_retry(wma_handle->mac_context, vdev_id);
-	roam_synch_data->roamed_vdev_id = vdev_id;
+	ind = msg->bodyptr;
+	if (!wma_handle) {
+		qdf_mem_free(ind);
+		return QDF_STATUS_E_INVAL;
+	}
 
-	if (roam_invoke_fail_status == WMI_ROAM_INVOKE_STATUS_SUSTAIN_CONN) {
+	lim_sae_auth_cleanup_retry(wma_handle->mac_context, ind->vdev_id);
+
+	if (ind->status == WMI_ROAM_INVOKE_STATUS_SUSTAIN_CONN) {
 		/*
 		 * Retain the current connection for some roam invoke failures
 		 * like ML Self roaming to different links
 		 */
 		is_disconnect_required = false;
 		wma_debug("vdev:%d Roam invoke failed - Sustain connection",
-			  vdev_id);
+			  ind->vdev_id);
 	}
 
-	cm_fw_roam_invoke_fail(wma_handle->psoc, vdev_id,
+	cm_fw_roam_invoke_fail(wma_handle->psoc, ind->vdev_id,
 			       is_disconnect_required);
 
-	wlan_cm_update_roam_states(wma_handle->psoc, vdev_id,
-				   roam_invoke_fail_status,
-				   ROAM_INVOKE_FAIL_REASON);
-	qdf_mem_free(roam_synch_data);
+	wlan_cm_update_roam_states(wma_handle->psoc, ind->vdev_id,
+				   ind->status, ROAM_INVOKE_FAIL_REASON);
+	cm_report_roam_rt_stats(wma_handle->psoc, ind->vdev_id,
+				ROAM_RT_STATS_TYPE_INVOKE_FAIL_REASON,
+				NULL, ind->status, 0, 0);
+	qdf_mem_free(ind);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+wma_handle_roam_reason_invoke_roam_fail(tp_wma_handle wma_handle,
+					uint8_t vdev_id,
+					uint32_t roam_invoke_fail_status)
+{
+	QDF_STATUS status;
+	struct scheduler_msg msg = {0};
+	struct wma_roam_invoke_fail_ind *ind;
+
+	/*
+	 * This can be called in tasklet context (WoW piggybacked roam
+	 * event), so post to scheduler thread where mutexes can be used.
+	 */
+	ind = qdf_mem_malloc(sizeof(*ind));
+	if (!ind)
+		return;
+
+	ind->vdev_id = vdev_id;
+	ind->status = roam_invoke_fail_status;
+	msg.bodyptr = ind;
+	msg.callback = wma_roam_invoke_fail_cb;
+
+	status = scheduler_post_message(QDF_MODULE_ID_WMA,
+					QDF_MODULE_ID_OS_IF,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wma_err("vdev:%d failed to post roam invoke fail", vdev_id);
+		qdf_mem_free(ind);
+	}
 }
 
 static void wma_handle_roam_reason_btm(uint8_t vdev_id)
@@ -2997,9 +3053,6 @@ cm_handle_roam_reason_invoke_roam_fail(uint8_t vdev_id,	uint32_t notif_params,
 	wma_handle_hw_mode_trans_ind(wma_handle, trans_ind);
 	wma_handle_roam_reason_invoke_roam_fail(wma_handle, vdev_id,
 						notif_params);
-	cm_report_roam_rt_stats(wma_handle->psoc, vdev_id,
-				ROAM_RT_STATS_TYPE_INVOKE_FAIL_REASON,
-				NULL, notif_params, 0, 0);
 }
 
 void
