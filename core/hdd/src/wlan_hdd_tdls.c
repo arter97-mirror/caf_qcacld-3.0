@@ -497,7 +497,8 @@ int wlan_hdd_cfg80211_exttdls_disable(struct wiphy *wiphy,
 	return errno;
 }
 
-#ifdef TDLS_MGMT_VERSION5
+#if defined(TDLS_MGMT_VERSION5) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
 static int wlan_hdd_get_tdls_link_id(struct hdd_context *hdd_ctx, int id)
 {
 	return id;
@@ -513,7 +514,8 @@ static int wlan_hdd_get_tdls_link_id(struct hdd_context *hdd_ctx, int id)
 }
 #endif
 
-#ifdef TDLS_MGMT_VERSION5
+#if defined(TDLS_MGMT_VERSION5) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
 /**
  * __wlan_hdd_cfg80211_tdls_mgmt() - handle management actions on a given peer
  * @wiphy: wiphy
@@ -566,7 +568,8 @@ static int __wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
 	bool tdls_support;
-#ifndef TDLS_MGMT_VERSION5
+#if !defined(TDLS_MGMT_VERSION5) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0))
 	int link_id = -1;
 #endif
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 15, 0))
@@ -613,6 +616,31 @@ static int __wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
 	return -EINVAL;
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
+int wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
+				struct net_device *dev,
+				const u8 *peer, int link_id,
+				u8 action_code, u8 dialog_token, u16 status_code,
+				u32 peer_capability, bool initiator,
+				const u8 *buf, size_t len)
+{
+	int errno;
+	struct osif_vdev_sync *vdev_sync;
+
+	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_tdls_mgmt(wiphy, dev, peer, action_code,
+					      dialog_token, status_code,
+					      peer_capability, initiator,
+					      buf, len, link_id);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+#else
 #ifdef TDLS_MGMT_VERSION5
 /**
  * wlan_hdd_cfg80211_tdls_mgmt() - cfg80211 tdls mgmt handler function
@@ -705,6 +733,7 @@ int wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
 
 	return errno;
 }
+#endif /* LINUX_VERSION_CODE >= 6.0 */
 
 static bool
 hdd_is_sta_legacy(struct wlan_hdd_link_info *link_info)

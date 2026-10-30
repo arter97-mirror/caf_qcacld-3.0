@@ -245,6 +245,10 @@ config DP_TX_HW_DESC_HISTORY
 	bool "Enable DP_TX_HW_DESC_HISTORY"
 	default n
 
+config DP_TX_PACKET_INSPECT_FOR_ILP
+	bool "Enable TX packet inspection for ILP"
+	default n
+
 config DP_TXRX_SOC_ATTACH
 	bool "Enable DP_TXRX_SOC_ATTACH"
 	default n
@@ -1026,6 +1030,10 @@ config WLAN_CLD_PM_QOS
 config WLAN_CONV_SPECTRAL_ENABLE
 	bool "Enable WLAN_CONV_SPECTRAL_ENABLE"
 	default n
+
+config WLAN_CTRL_NAME
+	string "WLAN ctrl interface name"
+	default ""
 
 config WLAN_CUSTOM_DSCP_UP_MAP
 	bool "Enable WLAN_CUSTOM_DSCP_UP_MAP"

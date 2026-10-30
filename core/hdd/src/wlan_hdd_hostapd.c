@@ -2682,7 +2682,12 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_event *sap_event,
 							  event->staMac.bytes);
 
 			if (notify_new_sta)
-				cfg80211_new_sta(dev,
+				cfg80211_new_sta(
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+						 &adapter->wdev,
+#else
+						 dev,
+#endif
 						 (const u8 *)&event->
 						 staMac.bytes[0],
 						 sta_info, GFP_KERNEL);
@@ -2844,7 +2849,12 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_event *sap_event,
 
 		if ((adapter->device_mode != QDF_P2P_GO_MODE) ||
 		     (!cds_is_driver_recovering())) {
-			cfg80211_del_sta(dev,
+			cfg80211_del_sta(
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+					 &adapter->wdev,
+#else
+					 dev,
+#endif
 					 (const u8 *)&sta_addr.bytes[0],
 					 GFP_KERNEL);
 			hdd_debug("indicate sta deletion event");
@@ -4473,7 +4483,7 @@ struct hdd_adapter *hdd_wlan_create_ap_dev(struct hdd_context *hdd_ctx,
 		(int)policy_mgr_get_concurrency_mode(hdd_ctx->psoc));
 
 	/* Init the net_device structure */
-	strlcpy(dev->name, (const char *)iface_name, IFNAMSIZ);
+	strscpy(dev->name, (const char *)iface_name, IFNAMSIZ);
 
 	hdd_set_ap_ops(dev);
 
@@ -8159,12 +8169,33 @@ static int __wlan_hdd_cfg80211_change_beacon(struct wiphy *wiphy,
  *
  * Return: zero for success non-zero for failure
  */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
 int wlan_hdd_cfg80211_change_beacon(struct wiphy *wiphy,
-				struct net_device *dev,
-				struct cfg80211_beacon_data *params)
+				    struct net_device *dev,
+				    struct cfg80211_ap_update *info)
+#else
+int wlan_hdd_cfg80211_change_beacon(struct wiphy *wiphy,
+				    struct net_device *dev,
+				    struct cfg80211_beacon_data *params)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
+	struct cfg80211_beacon_data *params;
+
+	if (!info)
+		return -EINVAL;
+
+	/* These update families have no legacy SAP translation on Kiwi-v2. */
+	if (info->fils_discovery.update ||
+	    info->unsol_bcast_probe_resp.update ||
+	    info->s1g_short_beacon.update)
+		return -EOPNOTSUPP;
+
+	params = &info->beacon;
+#endif
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)

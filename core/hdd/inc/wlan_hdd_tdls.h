@@ -135,7 +135,13 @@ int wlan_hdd_cfg80211_tdls_oper(struct wiphy *wiphy,
 				enum nl80211_tdls_operation oper);
 #endif
 
-#ifdef TDLS_MGMT_VERSION5
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
+int wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
+				struct net_device *dev, const u8 *peer,
+				int link_id, u8 action_code, u8 dialog_token,
+				u16 status_code, u32 peer_capability,
+				bool initiator, const u8 *buf, size_t len);
+#elif defined(TDLS_MGMT_VERSION5)
 int wlan_hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy,
 				struct net_device *dev, const uint8_t *peer,
 				uint8_t action_code, uint8_t dialog_token,

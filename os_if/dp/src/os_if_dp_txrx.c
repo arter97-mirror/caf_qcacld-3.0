@@ -30,6 +30,7 @@
 #include <linux/inetdevice.h>
 #include <linux/wireless.h>
 #include <net/cfg80211.h>
+#include <net/gro.h>
 #include <cdp_txrx_cmn.h>
 #include <cdp_txrx_peer_ops.h>
 #include <cdp_txrx_misc.h>
@@ -226,10 +227,10 @@ void osif_dp_rx_thread_napi_gro_flush(struct napi_struct *napi,
 		if (flush_code != DP_RX_GRO_LOW_TPUT_FLUSH)
 			napi_gro_flush(napi, false);
 
-		if (napi->rx_count) {
-			netif_receive_skb_list(&napi->rx_list);
-			qdf_init_list_head(&napi->rx_list);
-			napi->rx_count = 0;
+		if (napi->gro.rx_count) {
+			netif_receive_skb_list(&napi->gro.rx_list);
+			qdf_init_list_head(&napi->gro.rx_list);
+			napi->gro.rx_count = 0;
 		}
 	}
 }

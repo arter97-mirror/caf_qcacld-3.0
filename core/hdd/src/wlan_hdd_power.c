@@ -3088,6 +3088,30 @@ static int __wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 	return 0;
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
+int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  int radio_idx,
+				  enum nl80211_tx_power_setting type,
+				  int mbm)
+{
+	struct osif_psoc_sync *psoc_sync;
+	int errno;
+
+	if (radio_idx > 0)
+		return -EOPNOTSUPP;
+
+	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_set_txpower(wiphy, wdev, type, mbm);
+
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return errno;
+}
+#else
 int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 				  struct wireless_dev *wdev,
 				  enum nl80211_tx_power_setting type,
@@ -3106,6 +3130,7 @@ int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 
 	return errno;
 }
+#endif
 
 #define WLAN_HDD_TX_POWER_CACHE_EXPIRY_TIME 350
 
@@ -3347,9 +3372,33 @@ static int __wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 	return wlan_hdd_get_tx_power(adapter, dbm);
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
 int wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
-					 struct wireless_dev *wdev,
-					 int *dbm)
+				  struct wireless_dev *wdev,
+				  int radio_idx, unsigned int link_id,
+				  int *dbm)
+{
+	struct osif_psoc_sync *psoc_sync;
+	int errno;
+
+	/* The legacy power getter is scoped to the primary Kiwi-v2 link. */
+	if (radio_idx > 0 || link_id > 0)
+		return -EOPNOTSUPP;
+
+	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_get_txpower(wiphy, wdev, dbm);
+
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return errno;
+}
+#else
+int wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  int *dbm)
 {
 	struct osif_psoc_sync *psoc_sync;
 	int errno;
@@ -3364,6 +3413,7 @@ int wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 
 	return errno;
 }
+#endif
 
 int hdd_set_power_config(struct hdd_context *hddctx,
 			 struct hdd_adapter *adapter,

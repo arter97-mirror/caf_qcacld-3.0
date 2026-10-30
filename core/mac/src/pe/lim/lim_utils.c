@@ -73,6 +73,7 @@
 #include "nan_ucfg_api.h"
 #ifdef WLAN_FEATURE_11BE
 #include "wma_eht.h"
+#include "wlan_epcs_api.h"
 #endif
 #ifdef WLAN_FEATURE_11BE_MLO
 #include <lim_mlo.h>

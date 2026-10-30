@@ -1,8 +1,12 @@
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_module")
-load("//msm-kernel:target_variants.bzl", "get_all_variants")
+load("//soc-repo:target_variants.bzl", "get_all_variants")
 
 _target_chipset_map = {
+    "kalama-le": [
+        "kiwi-v2",
+    ],
     "pineapple": [
         "kiwi-v2",
     ],
@@ -58,6 +62,7 @@ _fixed_ipaths = [
     "cmn/os_if/linux",
     "cmn/os_if/linux/cp_stats/inc",
     "cmn/os_if/linux/crypto/inc",
+    "cmn/os_if/linux/afc/inc",
     "cmn/os_if/linux/ftm/inc",
     "cmn/os_if/linux/gpio/inc",
     "cmn/os_if/linux/mlme/inc",
@@ -99,6 +104,8 @@ _fixed_ipaths = [
     "cmn/target_if/twt/inc",
     "cmn/target_if/wifi_pos/inc",
     "cmn/umac",
+    "cmn/umac/afc/core/inc",
+    "cmn/umac/afc/dispatcher/inc",
     "cmn/umac/cfr/core/inc",
     "cmn/umac/cfr/dispatcher/inc",
     "cmn/umac/cmn_services/cmn_defs/inc",
@@ -129,10 +136,13 @@ _fixed_ipaths = [
     "cmn/umac/mlme/vdev_mgr/dispatcher/inc",
     "cmn/umac/mlo_mgr/inc",
     "cmn/umac/regulatory/dispatcher/inc",
+    "cmn/umac/regulatory/core/src",
     "cmn/umac/scan/dispatcher/inc",
     "cmn/umac/thermal/dispatcher/inc",
     "cmn/umac/twt/dispatcher/inc",
     "cmn/umac/wifi_pos/inc",
+    "cmn/umac/wifi_radar/core/inc",
+    "cmn/umac/wifi_radar/dispatcher/inc",
     "cmn/utils/epping/inc",
     "cmn/utils/fwlog",
     "cmn/utils/host_diag_log/inc",
@@ -176,6 +186,7 @@ _fixed_ipaths = [
     "components/mlme/core/inc",
     "components/mlme/dispatcher/inc",
     "components/nan/core/inc",
+    "components/nan/core/src",
     "components/nan/dispatcher/inc",
     "components/ocb/core/inc",
     "components/ocb/dispatcher/inc",
@@ -208,11 +219,14 @@ _fixed_ipaths = [
     "components/target_if/pmo/src",
     "components/target_if/tdls/inc",
     "components/target_if/wfa_config/inc",
+    "components/tdls/core/src",
     "components/tdls/dispatcher/inc",
     "components/umac",
     "components/umac/mlme/connection_mgr/dispatcher/inc",
     "components/umac/mlme/connection_mgr/utf/inc",
     "components/umac/mlme/mlo_mgr/inc",
+    "components/umac/mlme/mlo_mgr/dispatcher/inc",
+    "components/umac/mlme/sap/ll_sap/dispatcher/inc",
     "components/umac/mlme/wfa_config/dispatcher/inc",
     "components/umac/twt/dispatcher/inc",
     "components/wifi_pos/core/inc",
@@ -270,6 +284,9 @@ _fixed_ipaths = [
 # paths where include files are private in src folders
 _private_ipaths = [
     "cmn/os_if/linux/mlme/src",
+    "cmn/umac/afc/core/src",
+    "components/umac/mlme/sap/ll_sap/core/src",
+    "components/p2p/core/src",
 ]
 
 _fixed_srcs = [
@@ -327,6 +344,7 @@ _fixed_srcs = [
     "cmn/qdf/linux/src/qdf_nbuf.c",
     "cmn/qdf/linux/src/qdf_nbuf_frag.c",
     "cmn/qdf/linux/src/qdf_periodic_work.c",
+    "cmn/qdf/linux/src/qdf_perf.c",
     "cmn/qdf/linux/src/qdf_status.c",
     "cmn/qdf/linux/src/qdf_threads.c",
     "cmn/qdf/linux/src/qdf_trace.c",
@@ -434,6 +452,7 @@ _fixed_srcs = [
     "cmn/utils/nlink/src/wlan_nlink_srv.c",
     "cmn/utils/ptt/src/wlan_ptt_sock_svc.c",
     "cmn/wmi/src/wmi_tlv_helper.c",
+    "cmn/wmi/src/wmi_tlv_platform.c",
     "cmn/wmi/src/wmi_unified_api.c",
     "cmn/wmi/src/wmi_unified.c",
     "cmn/wmi/src/wmi_unified_crypto_api.c",
@@ -595,6 +614,23 @@ _fixed_srcs = [
 ]
 
 _conditional_srcs = {
+    "CONFIG_WLAN_FEATURE_LL_LT_SAP": {
+        True: [
+            "components/umac/mlme/sap/ll_sap/dispatcher/src/wlan_ll_sap_ucfg_api.c",
+            "components/umac/mlme/sap/ll_sap/core/src/wlan_ll_sap_main.c",
+        ],
+    },
+    # Keep the DDK source set in sync with the CONFIG_AFC_SUPPORT block in
+    # Kbuild.  wlan_hdd_afc.h is included unconditionally by HDD sources, so
+    # its OSIF header directory must be exported even when AFC is disabled.
+    "CONFIG_AFC_SUPPORT": {
+        True: [
+            "cmn/os_if/linux/afc/src/wlan_cfg80211_afc.c",
+            "cmn/umac/afc/core/src/wlan_afc_main.c",
+            "cmn/umac/afc/dispatcher/src/wlan_afc_ucfg_api.c",
+            "core/hdd/src/wlan_hdd_afc.c",
+        ],
+    },
     "CONFIG_BAND_6GHZ": {
         True: [
             "cmn/umac/scan/core/src/wlan_scan_manager_6ghz.c",
@@ -691,6 +727,7 @@ _conditional_srcs = {
         True: [
             "cmn/target_if/direct_buf_rx/src/target_if_direct_buf_rx_api.c",
             "cmn/target_if/direct_buf_rx/src/target_if_direct_buf_rx_main.c",
+            "cmn/target_if/direct_buf_rx/src/target_if_direct_buf_rx_main.h",
             "cmn/wmi/src/wmi_unified_dbr_api.c",
             "cmn/wmi/src/wmi_unified_dbr_tlv.c",
         ],
@@ -902,6 +939,7 @@ _conditional_srcs = {
     "CONFIG_FEATURE_WLAN_PRE_CAC": {
         True: [
             "components/pre_cac/core/src/wlan_pre_cac_main.c",
+            "components/pre_cac/core/src/wlan_pre_cac_main.h",
             "components/pre_cac/dispatcher/src/wlan_pre_cac_api.c",
             "components/pre_cac/dispatcher/src/wlan_pre_cac_ucfg_api.c",
             "core/hdd/src/wlan_hdd_pre_cac.c",
@@ -948,14 +986,6 @@ _conditional_srcs = {
         True: [
             "cmn/hif/src/dispatcher/multibus_usb.c",
             "core/pld/src/pld_usb.c",
-        ],
-    },
-    "CONFIG_HL_DP_SUPPORT": {
-        True: [
-            "core/dp/txrx/ol_tx_classify.c",
-            "core/dp/txrx/ol_tx_hl.c",
-            "core/dp/txrx/ol_tx_queue.c",
-            "core/dp/txrx/ol_tx_sched.c",
         ],
     },
     "CONFIG_HOST_11D_SCAN": {
@@ -1021,11 +1051,6 @@ _conditional_srcs = {
             "cmn/hif/src/ce/ce_service_srng.c",
             "cmn/wlan_cfg/wlan_cfg.c",
             "components/dp/core/src/wlan_dp_prealloc.c",
-        ],
-    },
-    "CONFIG_LL_DP_SUPPORT": {
-        True: [
-            "core/dp/txrx/ol_tx_ll.c",
         ],
     },
     "CONFIG_OCB_UT_FRAMEWORK": {
@@ -1200,11 +1225,6 @@ _conditional_srcs = {
             "cmn/umac/mlme/connection_mgr/core/src/wlan_cm_roam_util.c",
             "components/umac/mlme/connection_mgr/core/src/wlan_cm_roam_fw_sync.c",
             "components/umac/mlme/connection_mgr/core/src/wlan_cm_roam_offload_event.c",
-        ],
-    },
-    "CONFIG_QCA_SUPPORT_TX_THROTTLE": {
-        True: [
-            "core/dp/txrx/ol_tx_throttle.c",
         ],
     },
     "CONFIG_QCA_WIFI_FTM": {
@@ -1465,14 +1485,6 @@ _conditional_srcs = {
             "cmn/target_if/cfr/src/target_if_cfr_enh.c",
         ],
     },
-    "CONFIG_WLAN_FASTPATH": {
-        True: [
-            "core/dp/txrx/ol_tx_ll_fastpath.c",
-        ],
-        False: [
-            "core/dp/txrx/ol_tx_ll_legacy.c",
-        ],
-    },
     "CONFIG_WLAN_FEATURE_11AX": {
         True: [
             "core/hdd/src/wlan_hdd_he.c",
@@ -1506,6 +1518,9 @@ _conditional_srcs = {
             "cmn/wmi/src/wmi_unified_11be_tlv.c",
             "components/umac/mlme/mlo_mgr/src/wlan_mlo_mgr_roam.c",
             "components/umac/mlme/mlo_mgr/src/wlan_t2lm_api.c",
+            "components/umac/mlme/mlo_mgr/src/wlan_epcs_api.c",
+            "cmn/umac/mlo_mgr/src/wlan_mlo_epcs.c",
+            "components/umac/mlme/mlo_mgr/dispatcher/src/wlan_mlo_epcs_ucfg_api.c",
         ],
     },
     "CONFIG_WLAN_FEATURE_ACTION_OUI": {
@@ -1709,10 +1724,9 @@ _conditional_srcs = {
             "os_if/twt/src/osif_twt_ext_req.c",
             "os_if/twt/src/osif_twt_ext_rsp.c",
             "os_if/twt/src/osif_twt_ext_util.c",
-            # TODO: rest being removed by David's TWT change
-            #            "components/mlme/core/src/wlan_mlme_twt_api.c",
-            #            "components/mlme/dispatcher/src/wlan_mlme_twt_ucfg_api.c",
-            #            "core/wma/src/wma_twt.c",
+            "components/mlme/core/src/wlan_mlme_twt_api.c",
+            "components/mlme/dispatcher/src/wlan_mlme_twt_ucfg_api.c",
+            "core/wma/src/wma_twt.c",
         ],
     },
     "CONFIG_WLAN_FREQ_LIST": {
@@ -1946,11 +1960,6 @@ _conditional_srcs = {
             "core/hdd/src/wlan_hdd_sysfs_txrx_stats.c",
         ],
     },
-    "CONFIG_WLAN_TX_FLOW_CONTROL_LEGACY": {
-        True: [
-            "core/dp/txrx/ol_txrx_legacy_flow_control.c",
-        ],
-    },
     "CONFIG_WLAN_TX_FLOW_CONTROL_V2": {
         True: [
             "cmn/dp/wifi3.0/dp_tx_flow_control.c",
@@ -1959,6 +1968,7 @@ _conditional_srcs = {
     "CONFIG_WLAN_WBUFF": {
         True: [
             "cmn/wbuff/src/wbuff.c",
+            "cmn/wbuff/src/i_wbuff.h",
         ],
     },
     "CONFIG_WLAN_WEXT_SUPPORT_ENABLE": {
@@ -2011,7 +2021,7 @@ _conditional_srcs = {
 def _define_module_for_target_variant_chipset(target, variant, chipset):
     tvc = "{}_{}_{}".format(target, variant, chipset)
     tv = "{}_{}".format(target, variant)
-    name = "qca_cld_{}".format(tvc)
+    name = "{}_qca_cld_{}".format(tv, chipset)
     hw = _chipset_hw_map[chipset]
     chipset_ipaths = _chipset_header_map[chipset]
     hw_ipaths = _hw_header_map[hw]
@@ -2036,7 +2046,12 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
 
     out = "qca_cld_{}.ko".format(chipset.replace("-", "_"))
     kconfig = "Kconfig"
-    defconfig = "configs/{}_defconfig".format(tvc)
+    if target == "kalama-le" and variant == "debug-defconfig":
+        defconfig = "configs/kalama-le_debug-defconfig_kiwi-v2_defconfig"
+    elif target == "kalama-le" and variant == "defconfig":
+        defconfig = "configs/kalama-le_defconfig_kiwi-v2_defconfig"
+    else:
+        defconfig = "configs/{}_defconfig".format(tvc)
 
     print("name=", name)
     print("hw=", hw)
@@ -2057,23 +2072,34 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
         conditional_srcs = _conditional_srcs,
         copts = copts,
         out = out,
-        kernel_build = "//msm-kernel:{}".format(tv),
+        kernel_build = "//soc-repo:{}_base_kernel".format(tv),
         deps = [
-            "//vendor/qcom/opensource/wlan/platform:{}_cnss2".format(tv),
-            "//msm-kernel:all_headers",
-            "//vendor/qcom/opensource/wlan/platform:wlan-platform-headers",
+            "//soc-repo:{}/drivers/soc/qcom/qcom_va_minidump".format(tv),
+            "//soc-repo:{}/kernel/sched/walt/sched-walt".format(tv),
+            "//soc-repo:{}/net/wireless/cfg80211".format(tv),
+            "//soc-repo:all_headers",
+            "//wlan/platform:{}_cnss2".format(tv),
+            "//wlan/platform:{}_cnss_nl".format(tv),
+            "//wlan/platform:{}_cnss_prealloc".format(tv),
+            "//wlan/platform:{}_cnss_utils".format(tv),
+            "//wlan/platform:wlan-platform-headers",
         ],
     )
 
-    copy_to_dist_dir(
+    native.alias(
+        name = "qca_cld_{}".format(tvc),
+        actual = ":{}".format(name),
+    )
+    pkg_files(
+        name = "{}_dist_files".format(tvc),
+        srcs = [":{}".format(name)],
+        strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
+    )
+    pkg_install(
         name = "{}_modules_dist".format(tvc),
-        data = [":{}".format(name)],
-        dist_dir = "out/target/product/{}/dlkm/lib/modules/".format(target),
-        flat = True,
-        wipe_dist_dir = False,
-        allow_duplicate_filenames = False,
-        mode_overrides = {"**/*": "644"},
-        log = "info",
+        srcs = [":{}_dist_files".format(tvc)],
+        destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
     )
 
 def define_modules():

@@ -1021,6 +1021,10 @@ QDF_STATUS csr_update_channel_list(struct mac_context *mac)
 	if (!pChanList)
 		return QDF_STATUS_E_NOMEM;
 
+	sme_err("WLAN_CHAN_DIAG: alloc base=%u capacity=%u bytes=%u header=%zu elem=%zu list=%pK",
+		pScan->base_channels.numChannels, numChan, bufLen,
+		sizeof(*pChanList), sizeof(tSirUpdateChanParam), pChanList);
+
 	is_5mhz_enabled = cds_is_5_mhz_enabled();
 	if (is_5mhz_enabled)
 		sme_nofl_debug("quarter_rate enabled");
@@ -1081,6 +1085,10 @@ QDF_STATUS csr_update_channel_list(struct mac_context *mac)
 					continue;
 				}
 			}
+			if (num_channel < 3)
+				sme_err("WLAN_CHAN_DIAG: write input=%u output=%u capacity=%u freq=%u state=%u",
+					i, num_channel, numChan,
+					channel_freq, channel_state);
 			pChanList->chanParam[num_channel].freq =
 				pScan->base_channels.channel_freq_list[i];
 			pChanList->chanParam[num_channel].pwr =
@@ -1164,6 +1172,8 @@ QDF_STATUS csr_update_channel_list(struct mac_context *mac)
 		pChanList->eht_en = true;
 #endif
 
+	sme_err("WLAN_CHAN_DIAG: built count=%u capacity=%u",
+		num_channel, numChan);
 	pChanList->numChan = num_channel;
 	mlme_store_fw_scan_channels(mac->psoc, pChanList);
 
