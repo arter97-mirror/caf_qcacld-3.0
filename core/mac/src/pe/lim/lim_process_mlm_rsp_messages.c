@@ -2196,7 +2196,14 @@ void lim_process_ap_mlm_add_sta_rsp(struct mac_context *mac,
 				       STATUS_UNSPECIFIED_FAILURE,
 				       pe_session);
 		add_sta_rsp_status = false;
+		goto end;
 	}
+
+	/*
+	 * A new GC just associated with the P2P GO.  Re-evaluate the
+	 * RTS profile in case this peer changes the all-11ax status.
+	 */
+	lim_update_p2p_go_scc_rts_profile(mac, pe_session);
 	/* fall though to reclaim the original Add STA Response message */
 end:
 	if (lim_is_mlo_conn(pe_session, sta))

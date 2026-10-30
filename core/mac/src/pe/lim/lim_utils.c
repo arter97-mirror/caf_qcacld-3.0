@@ -5786,6 +5786,73 @@ static void check_and_send_vendor_oui(struct mac_context *mac,
 }
 
 /**
+ * lim_update_p2p_go_scc_rts_profile() - Update RTS profile for P2P GO+STA SCC
+ * @mac: pointer to mac context
+ * @go_session: the P2P GO pe_session
+ *
+ * When a P2P GO and STA are on the same channel (SCC), the RTS profile must
+ * be set to 0x11 so target sends RTS for every frame, disables SIFS bursting.
+ * However, if any connected GC peer does not support 11ax (HE), revert to
+ * the default profile (0x21) so legacy burst is not disrupted.
+ *
+ * This function is called at SCC startup and on every GC connect/disconnect
+ * so the profile always reflects the current peer set:
+ *   - No GC peers, or all 11ax+ : 0x11 (SCC RTS)
+ *   - Any sub-11ax GC present   : 0x21 (default, allows legacy burst)
+ */
+void lim_update_p2p_go_scc_rts_profile(struct mac_context *mac,
+				       struct pe_session *go_session)
+{
+	struct pe_session *sta_session = NULL;
+	uint32_t rts_profile = A_EDCA_SCC_RTS_PROFILE_VALUE;
+	uint16_t i;
+	tpDphHashNode gc_ds;
+
+	if (!go_session || go_session->opmode != QDF_P2P_GO_MODE)
+		return;
+
+	if (!mac->mlme_cfg->edca_params.enable_edca_params)
+		return;
+
+	for (i = 0; i < mac->lim.maxBssId; i++) {
+		if (mac->lim.gpSession[i].valid &&
+		    LIM_IS_STA_ROLE(&mac->lim.gpSession[i]) &&
+		    mac->lim.gpSession[i].curr_op_freq ==
+		    go_session->curr_op_freq) {
+			sta_session = &mac->lim.gpSession[i];
+			break;
+		}
+	}
+
+	if (!sta_session)
+		return;
+
+	for (i = 1; i < go_session->dph.dphHashTable.size; i++) {
+		gc_ds = dph_get_hash_entry(mac, i,
+					   &go_session->dph.dphHashTable);
+		if (!gc_ds || gc_ds->staType != STA_ENTRY_PEER)
+			continue;
+		if (!lim_is_sta_he_capable(gc_ds)) {
+			rts_profile = cfg_get(mac->psoc,
+					      CFG_ENABLE_FW_RTS_PROFILE);
+			pe_debug("P2P GO vdev %d: sub-11ax GC "
+				 QDF_MAC_ADDR_FMT ", RTS profile 0x%x",
+				 go_session->vdev_id,
+				 QDF_MAC_ADDR_REF(gc_ds->staAddr),
+				 rts_profile);
+			break;
+		}
+	}
+
+	wma_cli_set_command(go_session->vdev_id,
+			    wmi_vdev_param_enable_rtscts,
+			    rts_profile, VDEV_CMD);
+	wma_cli_set_command(sta_session->vdev_id,
+			    wmi_vdev_param_enable_rtscts,
+			    rts_profile, VDEV_CMD);
+}
+
+/**
  * lim_check_conc_and_send_edca() - Function to check and update EDCA params
  *                                  and RTS profile based on STA/SAP
  *                                  concurrency. If updated, it will also send
@@ -5815,7 +5882,6 @@ static void check_and_send_vendor_oui(struct mac_context *mac,
  *
  * Return: void
  */
-
 static void lim_check_conc_and_send_edca(struct mac_context *mac,
 					 struct pe_session *sta_session,
 					 struct pe_session *sap_session)
@@ -5828,15 +5894,25 @@ static void lim_check_conc_and_send_edca(struct mac_context *mac,
 	if (sta_session && sap_session &&
 	    (sta_session->curr_op_freq ==
 	     sap_session->curr_op_freq)) {
-	/* RTS profile update to FW */
-		wma_cli_set_command(sap_session->vdev_id,
-				    wmi_vdev_param_enable_rtscts,
-				    A_EDCA_SCC_RTS_PROFILE_VALUE,
-				    VDEV_CMD);
-		wma_cli_set_command(sta_session->vdev_id,
-				    wmi_vdev_param_enable_rtscts,
-				    A_EDCA_SCC_RTS_PROFILE_VALUE,
-				    VDEV_CMD);
+	/*
+	 * RTS profile update to target.
+	 * For P2P GO SCC: delegate to lim_update_p2p_go_scc_rts_profile()
+	 * which checks connected GC peer capabilities and sends 0x11 when
+	 * all GCs are 11ax+, or 0x21 if any is legacy (< 11ax).
+	 * For regular SAP SCC: always send 0x11.
+	 */
+		if (sap_session->opmode == QDF_P2P_GO_MODE) {
+			lim_update_p2p_go_scc_rts_profile(mac, sap_session);
+		} else {
+			wma_cli_set_command(sap_session->vdev_id,
+					    wmi_vdev_param_enable_rtscts,
+					    A_EDCA_SCC_RTS_PROFILE_VALUE,
+					    VDEV_CMD);
+			wma_cli_set_command(sta_session->vdev_id,
+					    wmi_vdev_param_enable_rtscts,
+					    A_EDCA_SCC_RTS_PROFILE_VALUE,
+					    VDEV_CMD);
+		}
 
 		sta_ds = dph_lookup_hash_entry(mac,
 					       sta_session->bssId,

@@ -5886,6 +5886,15 @@ lim_prepare_and_send_del_sta_cnf(struct mac_context *mac, tpDphHashNode sta,
 	lim_delete_dph_hash_entry(mac, sta->staAddr, sta->assocId,
 				  pe_session);
 
+	/*
+	 * A GC just disconnected from the P2P GO.  Re-evaluate the RTS
+	 * profile now that the peer is removed from the dph table, in case
+	 * the last sub-11ax GC left (allowing a switch back to 0x11).
+	 * Only when the GO session is still active (not during teardown).
+	 */
+	if (LIM_IS_AP_ROLE(pe_session) && pe_session->valid)
+		lim_update_p2p_go_scc_rts_profile(mac, pe_session);
+
 	if (LIM_IS_STA_ROLE(pe_session)) {
 		pe_session->limMlmState = eLIM_MLM_IDLE_STATE;
 		MTRACE(mac_trace(mac, TRACE_CODE_MLM_STATE,
