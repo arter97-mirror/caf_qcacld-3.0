@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2018 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,7 +33,7 @@
 			CFG_VALUE_OR_DEFAULT, \
 			"wep default key id")
 
-#define CFG_SHARED_KEY_AUTH_ENABLE CFG_BOOL( \
+#define CFG_SHARED_KEY_AUTH_ENABLE CFG_INI_BOOL( \
 			"shared_key_auth", \
 			1, \
 			"shared key authentication")
