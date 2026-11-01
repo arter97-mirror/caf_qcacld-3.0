@@ -601,6 +601,8 @@ struct wlan_dp_stc_classified_flow_table {
  * @flow_sampling_timer: timer to sample all the short-listed flows
  * @sample_timer_state: sampling timer state
  * @rtpm_control_flow_cnt: Total flows of traffic types affecting RTPM
+ * @rtpm_vote_cnt: Signed pending STC RTPM vote operations; positive for put
+ *                  failures and negative for get failures
  * @rtpm_control: RTPM control enable check
  * @tcam_client_available: TCAM client available check
  * @predictive_roaming_enabled: Flag to indicate if predictive roaming is enabled
@@ -623,6 +625,7 @@ struct wlan_dp_stc {
 	qdf_hrtimer_data_t flow_sampling_timer;
 	enum wlan_dp_stc_timer_state sample_timer_state;
 	uint16_t rtpm_control_flow_cnt;
+	int rtpm_vote_cnt;
 	bool rtpm_control;
 	bool tcam_client_available;
 	bool predictive_roaming_enabled;
