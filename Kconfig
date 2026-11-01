@@ -1416,6 +1416,17 @@ config QCA_DP_TX_NBUF_NO_MAP_UNMAP
 	  Enable only when the buffer allocator supplies pre-mapped SKBs;
 	  must be consistent with the RX no-map/unmap setting.
 
+config QCA_DP_TX_SW_FAST_COMP
+	bool "Software TX fast completion"
+	default n
+	help
+	  Use the batched TX completion fast path (dp_tx_comp_process_desc_list_fast)
+	  for successfully ACKed TX frames without requiring HW vdev stats
+	  offload. Frames with any other TQM status fall back to the full
+	  completion path.  Per-peer basic TX completion counters (comp_pkt)
+	  are not updated for frames completed in the fast path, and the fast
+	  path is disabled while enhanced stats are enabled.
+
 config QCA_DP_OPTIMIZED_TX_DESC
 	bool "Optimized TX descriptor layout"
 	default n
