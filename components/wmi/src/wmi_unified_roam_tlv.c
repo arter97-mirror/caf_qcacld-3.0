@@ -2064,6 +2064,7 @@ static QDF_STATUS send_set_roam_trigger_cmd_tlv(wmi_unified_t wmi_handle,
 	wmi_configure_roam_trigger_parameters
 				*roam_trigger_parameters;
 	uint8_t i;
+	bool send_wtc_btm_entry;
 	uint32_t trigger_reason_bitmask =
 		convert_control_roam_trigger_reason_bitmap(triggers->trigger_bitmap);
 	wmi_configure_roam_trigger_parameters
@@ -2078,9 +2079,22 @@ static QDF_STATUS send_set_roam_trigger_cmd_tlv(wmi_unified_t wmi_handle,
 		&trigger_parameters[WMI_ROAM_TRIGGER_REASON_WTC_BTM];
 	roam_trigger_parameters->trigger_reason =
 				WMI_ROAM_TRIGGER_REASON_WTC_BTM;
-	if (triggers->vendor_btm_param.user_roam_reason !=
-			VENDOR_BTM_REASON_NOT_SUPPORTED)
+	/*
+	 * For reason code 0 (move to cellular), FW has to arm its own
+	 * dynamic trigger evaluation (scan_mode/RSSI/suspend) to pick the
+	 * BTM response reason, so enable the WTC_BTM trigger.
+	 * For other valid reason codes, FW expects enable=0 so that it uses
+	 * the static reason_code configured below to populate the BTM
+	 * response VSIE. The entry must still reach FW to carry reason_code,
+	 * so force its inclusion in the TLV via send_wtc_btm_entry below,
+	 * independent of the enable field.
+	 */
+	if (triggers->vendor_btm_param.user_roam_reason ==
+	    VENDOR_BTM_REASON_MOVE_TO_CELLULAR)
 		roam_trigger_parameters->enable = 1;
+
+	send_wtc_btm_entry = (triggers->vendor_btm_param.user_roam_reason !=
+			       VENDOR_BTM_REASON_NOT_SUPPORTED);
 
 	roam_trigger_parameters->scan_mode =
 		convert_roam_trigger_scan_mode(triggers->vendor_btm_param.scan_freq_scheme);
@@ -2159,7 +2173,9 @@ static QDF_STATUS send_set_roam_trigger_cmd_tlv(wmi_unified_t wmi_handle,
 	}
 
 	for (i = 0; i < WMI_ROAM_TRIGGER_EXT_REASON_MAX; i++) {
-		if (trigger_parameters[i].enable)
+		if (trigger_parameters[i].enable ||
+		    (i == WMI_ROAM_TRIGGER_REASON_WTC_BTM &&
+		     send_wtc_btm_entry))
 			num_triggers_enabled++;
 	}
 
@@ -2195,7 +2211,9 @@ static QDF_STATUS send_set_roam_trigger_cmd_tlv(wmi_unified_t wmi_handle,
 	roam_trigger_parameters =
 		(wmi_configure_roam_trigger_parameters *)buf_ptr;
 	for (i = 0; i < WMI_ROAM_TRIGGER_EXT_REASON_MAX; i++) {
-		if (!trigger_parameters[i].enable)
+		if (!trigger_parameters[i].enable &&
+		    !(i == WMI_ROAM_TRIGGER_REASON_WTC_BTM &&
+		      send_wtc_btm_entry))
 			continue;
 
 		qdf_mem_copy(roam_trigger_parameters, &trigger_parameters[i],
