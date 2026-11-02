@@ -1116,10 +1116,9 @@ static inline uint16_t cfr_remap_nl_bw_to_wmi(uint32_t nl_bw_mask)
 		wmi_mask |= BIT(CFR_CWM_WIDTH40);
 	if (nl_bw_mask & BIT(NL80211_CHAN_WIDTH_80))
 		wmi_mask |= BIT(CFR_CWM_WIDTH80);
-	if (nl_bw_mask & BIT(NL80211_CHAN_WIDTH_160))
+	if (nl_bw_mask & (BIT(NL80211_CHAN_WIDTH_160) |
+			  BIT(NL80211_CHAN_WIDTH_80P80)))
 		wmi_mask |= BIT(CFR_CWM_WIDTH160);
-	if (nl_bw_mask & BIT(NL80211_CHAN_WIDTH_80P80))
-		wmi_mask |= BIT(CFR_CWM_WIDTH80_80);
 #ifdef WLAN_FEATURE_11BE
 	if (nl_bw_mask & BIT(NL80211_CHAN_WIDTH_320))
 		wmi_mask |= BIT(CFR_CWM_WIDTH320);
