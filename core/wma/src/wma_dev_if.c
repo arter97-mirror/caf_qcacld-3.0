@@ -126,8 +126,10 @@
 
 /*
  * FW only supports 8 clients in SAP/GO mode for D3 WoW feature
- * and hence host needs to hold a wake lock after 9th client connects
- * and release the wake lock when 9th client disconnects
+ * and hence host needs to hold a wake lock and a runtime PM lock after
+ * 9th client connects and release them when 9th client disconnects.
+ * The wake lock blocks system suspend and the runtime PM lock blocks
+ * runtime suspend, so that D3 WoW is not entered via either path.
  */
 #define SAP_D3_WOW_MAX_CLIENT_HOLD_WAKE_LOCK (9)
 #define SAP_D3_WOW_MAX_CLIENT_RELEASE_WAKE_LOCK (8)
@@ -7211,6 +7213,7 @@ static void wma_sap_d3_wow_client_connect(tp_wma_handle wma)
 		qdf_wake_lock_acquire(&wma->sap_d3_wow_wake_lock,
 				      WIFI_POWER_EVENT_WAKELOCK_SAP_D3_WOW,
 				      QDF_WAKE_TIME_UNDEFINED);
+		qdf_runtime_pm_prevent_suspend(&wma->sap_d3_wow_runtime_lock);
 	}
 }
 
@@ -7224,6 +7227,7 @@ static void wma_sap_d3_wow_client_disconnect(tp_wma_handle wma)
 		wmi_info("max clients disconnected release sap d3 wow wake lock");
 		qdf_wake_lock_release(&wma->sap_d3_wow_wake_lock,
 				      WIFI_POWER_EVENT_WAKELOCK_SAP_D3_WOW);
+		qdf_runtime_pm_allow_suspend(&wma->sap_d3_wow_runtime_lock);
 	}
 }
 
@@ -7238,6 +7242,7 @@ static void wma_go_d3_wow_client_connect(tp_wma_handle wma)
 		qdf_wake_lock_acquire(&wma->go_d3_wow_wake_lock,
 				      WIFI_POWER_EVENT_WAKELOCK_GO_D3_WOW,
 				      QDF_WAKE_TIME_UNDEFINED);
+		qdf_runtime_pm_prevent_suspend(&wma->go_d3_wow_runtime_lock);
 	}
 }
 
@@ -7251,6 +7256,7 @@ static void wma_go_d3_wow_client_disconnect(tp_wma_handle wma)
 		wmi_info("max clients disconnected release go d3 wow wake lock");
 		qdf_wake_lock_release(&wma->go_d3_wow_wake_lock,
 				      WIFI_POWER_EVENT_WAKELOCK_GO_D3_WOW);
+		qdf_runtime_pm_allow_suspend(&wma->go_d3_wow_runtime_lock);
 	}
 }
 
