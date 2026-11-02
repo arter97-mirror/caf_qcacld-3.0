@@ -2735,6 +2735,10 @@ config DP_RX_IRQ_AFFINITY
 	bool "Enable DP_RX_IRQ_AFFINITY"
 	default n
 
+config WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	bool "Enable WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY"
+	default n
+
 config QCA6750_HEADERS_DEF
 	bool "Enable QCA6750_HEADERS_DEF"
 	default n

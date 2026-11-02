@@ -200,6 +200,8 @@ struct dp_affn_override_params {
  * @stc_enable: STC enable bitmask (bit0=feature enable, bit7=skip prealloc)
  * @stc_rtpm_control: Indicates whether STC should control RTPM suspend
  * @dp_irq_affinity_mask: DP IRQ affinity mask (0 for disable)
+ * @dp_passthru_rx_irq_affinity_mask: CPU mask to affine the passthru RX IRQ
+ * while passthru interface is active (0 for disable)
  * @dp_rx_intr_cpumask: CPU mask for static RX interrupt affinity
  * @dp_tx_comp_intr_cpumask: CPU mask for static TX completion interrupt
  * affinity
@@ -307,6 +309,9 @@ struct wlan_dp_psoc_cfg {
 	bool stc_rtpm_control;
 #endif
 	uint32_t dp_irq_affinity_mask;
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	uint32_t dp_passthru_rx_irq_affinity_mask;
+#endif
 #ifdef FEATURE_STATIC_IRQ_AFFINITY
 	uint32_t dp_rx_intr_cpumask;
 	uint32_t dp_tx_comp_intr_cpumask;
@@ -1143,6 +1148,8 @@ struct wifi_transport_link_state {
  * @svc_ctx: service class context
  * @lb_data: wlan load balance data structure
  * @cpuhp_event_handle: event handle for cpu hotplug
+ * @passthru_rx_grp_bitmap: ext group bitmap of the passthru RX IRQ while it is
+ * affined (0 when not affined)
  * @stc_ctx: STC runtime state context
  * @spm_ctx: Servicy policy manager context
  * @gl_flow_recs: Global Tx flow table for all dp_interfaces
@@ -1279,6 +1286,9 @@ struct wlan_dp_psoc_context {
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
 	struct wlan_dp_lb_data lb_data;
 	struct qdf_cpuhp_handler *cpuhp_event_handle;
+#endif
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	uint32_t passthru_rx_grp_bitmap;
 #endif
 #ifdef WLAN_DP_FEATURE_STC
 	struct wlan_dp_stc_ctx stc_ctx;

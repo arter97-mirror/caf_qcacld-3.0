@@ -1553,10 +1553,13 @@ static inline void dp_set_affinity_override(
 	uint32_t napi_rx_thread_affn_mask =
 			affn_param->dp_affn_override_napi_rx_thread_mask[
 					dp_affn_override_tput_lvl];
+	/* Do not move the ext group that is affined for passthru */
+	uint32_t passthru_grp_mask = wlan_dp_passthru_rx_grp_mask(dp_ctx);
 
 	/* Set RX interrupt affinity */
 	hif_set_grp_affinity_cpumaskwise(
-		dp_ctx->hif_handle, cdp_get_rx_rings_grp_bitmap(soc),
+		dp_ctx->hif_handle,
+		cdp_get_rx_rings_grp_bitmap(soc) & ~passthru_grp_mask,
 		rx_intr_affn_mask, napi_rx_thread_affn_mask);
 	/* Set tx completion interrupt affinity */
 	hif_set_grp_affinity_cpumaskwise(
@@ -1811,6 +1814,71 @@ void dp_affn_override_cfg_init(
 	struct wlan_objmgr_psoc *psoc)
 {}
 #endif /*WLAN_DP_AFFINITY_OVERRIDE_FEATURE*/
+
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+/*
+ * REO destination ring number used by the passthru vdev. This needs to be
+ * updated if the REO ring used for the passthru vdev is changed in
+ * dp_vdev_get_default_reo_hash().
+ */
+#define DP_PASSTHRU_REO_RING_NUM 0
+
+void wlan_dp_passthru_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
+				      bool enable)
+{
+	uint32_t passthru_rx_irq_cpu_mask =
+			dp_ctx->dp_cfg.dp_passthru_rx_irq_affinity_mask;
+	uint32_t grp_bitmap;
+	int grp_id;
+
+	if (!passthru_rx_irq_cpu_mask) {
+		dp_info("Passthru affinity: ini mask is 0, feature disabled, skip");
+		return;
+	}
+
+	dp_info("Passthru affinity: called enable %d cpu mask 0x%x cur grp bitmap 0x%x",
+		enable, passthru_rx_irq_cpu_mask,
+		dp_ctx->passthru_rx_grp_bitmap);
+
+	if (enable) {
+		if (dp_ctx->passthru_rx_grp_bitmap)
+			dp_info("Passthru affinity: grp bitmap 0x%x already set, re-applying",
+				dp_ctx->passthru_rx_grp_bitmap);
+
+		grp_id = cdp_get_ext_grp_id_from_reo_num(
+					dp_ctx->cdp_soc,
+					DP_PASSTHRU_REO_RING_NUM);
+		if (grp_id < 0) {
+			dp_err("No ext group found for passthru REO ring %d",
+			       DP_PASSTHRU_REO_RING_NUM);
+			return;
+		}
+
+		/* Publish the group first so other affinity writers skip it */
+		dp_ctx->passthru_rx_grp_bitmap = BIT(grp_id);
+		hif_set_grp_intr_affinity(dp_ctx->hif_handle, BIT(grp_id),
+					  passthru_rx_irq_cpu_mask, true);
+		dp_info("Passthru up: reo %d ext grp %d (grp bitmap 0x%x) IRQ affined to cpu mask 0x%x",
+			DP_PASSTHRU_REO_RING_NUM, grp_id,
+			dp_ctx->passthru_rx_grp_bitmap,
+			passthru_rx_irq_cpu_mask);
+	} else {
+		grp_bitmap = dp_ctx->passthru_rx_grp_bitmap;
+		if (!grp_bitmap) {
+			dp_info("Passthru affinity: grp bitmap is 0, nothing to revert, skip");
+			return;
+		}
+
+		/* Release the group first, then move it back */
+		dp_ctx->passthru_rx_grp_bitmap = 0;
+		hif_set_grp_intr_affinity(dp_ctx->hif_handle, grp_bitmap, 0,
+					  false);
+		dp_info("Passthru down: ext grp bitmap 0x%x IRQ affinity reverted to default",
+			grp_bitmap);
+	}
+}
+#endif /* WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY */
+
 #ifdef FEATURE_DIRECT_LINK
 static
 void dp_direct_link_cfg_init(struct wlan_dp_psoc_cfg *config,
@@ -1905,6 +1973,10 @@ static void dp_cfg_init(struct wlan_dp_psoc_context *ctx)
 	dp_ndp_bw_flow_ctrl_cfg_init(config, psoc);
 
 	config->dp_irq_affinity_mask = cfg_get(psoc, CFG_DP_IRQ_AFFINITY_MASK);
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+	config->dp_passthru_rx_irq_affinity_mask =
+			cfg_get(psoc, CFG_DP_PASSTHRU_RX_IRQ_AFFINITY_MASK);
+#endif
 	dp_static_irq_affinity_cfg_init(config, psoc);
 	config->dp_rx_thread_affinity_mask =
 				cfg_get(psoc, CFG_DP_RX_THREAD_AFFINITY_MASK);

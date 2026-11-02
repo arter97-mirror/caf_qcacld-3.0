@@ -1705,6 +1705,9 @@ dp_set_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
 	ol_txrx_soc_handle soc = cds_get_context(QDF_MODULE_ID_SOC);
 	void *hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
 	struct device *dev = dp_ctx->qdf_dev->dev;
+	/* Skip the ext group that is affined for passthru */
+	uint32_t grp_bitmap = cdp_get_rx_rings_grp_bitmap(soc) &
+				~wlan_dp_passthru_rx_grp_mask(dp_ctx);
 	uint32_t cpumask = 0;
 
 	if (tput_level >= TPUT_LEVEL_VERY_HIGH &&
@@ -1714,26 +1717,19 @@ dp_set_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
 		else
 			pld_get_cpumask_for_wlan_tx_comp_interrupts(dev,
 								    &cpumask);
-		hif_set_grp_intr_affinity(hif_ctx,
-					  cdp_get_rx_rings_grp_bitmap(soc),
-					  cpumask, true);
+		hif_set_grp_intr_affinity(hif_ctx, grp_bitmap, cpumask, true);
 		if (pld_get_napi_ipi_redirect_enabled(dev))
-			hif_set_napi_redirect_cpu(
-					hif_ctx, 0,
-					cdp_get_rx_rings_grp_bitmap(soc),
-					cpumask, true);
+			hif_set_napi_redirect_cpu(hif_ctx, 0, grp_bitmap,
+						  cpumask, true);
 
 	} else if (tput_level < TPUT_LEVEL_VERY_HIGH &&
 		   prev_tput_level >= TPUT_LEVEL_VERY_HIGH) {
 		if (!dp_keep_perf_affinity())
-			hif_set_grp_intr_affinity(
-					hif_ctx,
-					cdp_get_rx_rings_grp_bitmap(soc),
-					cpumask, false);
+			hif_set_grp_intr_affinity(hif_ctx, grp_bitmap, cpumask,
+						  false);
 
-		hif_set_napi_redirect_cpu(hif_ctx, 0,
-					  cdp_get_rx_rings_grp_bitmap(soc),
-					  cpumask, false);
+		hif_set_napi_redirect_cpu(hif_ctx, 0, grp_bitmap, cpumask,
+					  false);
 	}
 }
 #else
