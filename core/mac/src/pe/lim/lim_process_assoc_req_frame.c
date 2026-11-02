@@ -1320,7 +1320,7 @@ static bool lim_chk_n_process_wpa_rsn_ie(struct mac_context *mac_ctx,
 		/* check whether RSN IE is present */
 		if (LIM_IS_AP_ROLE(session) &&
 		    session->pLimStartBssReq->privacy &&
-		    session->pLimStartBssReq->rsnIE.length)
+		    session->pLimStartBssReq->rsn_ie_len)
 			return lim_check_wpa_rsn_ie(session, mac_ctx, sub_type,
 						 sa, assoc_req, pmf_connection,
 						 akm_type);

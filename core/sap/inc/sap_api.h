@@ -562,8 +562,8 @@ struct sap_config {
 	uint8_t dtim_period;      /* dtim interval */
 	uint16_t num_accept_mac;
 	uint16_t num_deny_mac;
-	/* Max ie length 255 * 2(WPA+RSN) + 2 bytes(vendor specific ID) * 2 */
-	uint8_t RSNWPAReqIE[(WLAN_MAX_IE_LEN * 2) + 4];
+	/* Maximum combined RSN/WPA/WAPI IE storage */
+	uint8_t RSNWPAReqIE[RSN_WAPI_LEN];
 	eSapAuthType authType;
 	tCsrAuthList akm_list;
 	bool privacy;
@@ -607,8 +607,7 @@ struct sap_config {
 #endif
 	qdf_freq_t last_acs_freq;
 	qdf_time_t last_acs_complete_time;
-	/* RSNO MAX *2 + 2(EID size + LEN size) */
-	uint8_t mrsno_ie[(WLAN_MAX_IE_LEN * 2) + 4];
+	uint8_t mrsno_ie[RSN_WAPI_LEN];
 	uint16_t mrsno_ie_len;
 };
 

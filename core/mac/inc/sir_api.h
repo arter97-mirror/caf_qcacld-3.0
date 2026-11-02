@@ -57,6 +57,9 @@ struct mac_context;
 #include <wow_wake_reason.h>
 #endif
 
+/* Max ie length 255 * 2(WPA+RSN) + 2 bytes(vendor specific ID) * 2 */
+#define RSN_WAPI_LEN ((WLAN_MAX_IE_LEN * 2) + 4)
+
 #define OFFSET_OF(structType, fldName)   (&((structType *)0)->fldName)
 #define WLAN_DOT11_BASIC_RATE_MASK (0x80)
 #define BITS_ON(_Field, _Bitmask)  ((_Field) |=  (_Bitmask))
@@ -5092,7 +5095,8 @@ struct channel_change_req {
  * @ssidHidden: hidden ssid parameter
  * @privacy: ssid privacy
  * @authType: authentication type
- * @rsnIE: RSN IE of the AP
+ * @rsn_ie_len: length of the AP RSN/WPA/WAPI IEs
+ * @rsn_ie: contiguous AP RSN/WPA/WAPI IEs
  * @add_ie_params: additional IEs
  * @oper_ch_freq: operating frequency
  * @vht_channel_width: channel width
@@ -5120,7 +5124,8 @@ struct start_bss_config {
 
 	uint8_t privacy;
 	tAniAuthType authType;
-	tSirRSNie rsnIE;
+	uint16_t rsn_ie_len;
+	uint8_t rsn_ie[RSN_WAPI_LEN];
 	struct add_ie_params add_ie_params;
 
 	uint32_t oper_ch_freq;

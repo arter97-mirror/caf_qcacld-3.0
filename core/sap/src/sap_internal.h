@@ -571,7 +571,7 @@ bool sap_plus_sap_cac_skip(struct mac_context *mac,
 			   struct sap_context *sap_ctx,
 			   qdf_freq_t chan_freq);
 
-void
+QDF_STATUS
 sap_build_start_bss_config(struct start_bss_config *sap_bss_cfg,
 			   struct sap_config *config);
 

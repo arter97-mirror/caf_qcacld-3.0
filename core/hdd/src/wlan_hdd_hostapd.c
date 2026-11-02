@@ -8555,12 +8555,15 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 
 	if (ie && ie[1]) {
 		config->RSNWPAReqIELength = ie[1] + 2;
-		if (config->RSNWPAReqIELength < sizeof(config->RSNWPAReqIE))
-			memcpy(&config->RSNWPAReqIE[0], ie,
-			       config->RSNWPAReqIELength);
-		else
-			hdd_err("RSN/WPA/WAPI IE MAX Length exceeded; length =%d",
-			       config->RSNWPAReqIELength);
+		if (config->RSNWPAReqIELength > sizeof(config->RSNWPAReqIE)) {
+			hdd_err("vdev %d RSN/WPA/WAPI IE length %d exceeds limit",
+				link_info->vdev_id,
+				config->RSNWPAReqIELength);
+			ret = -EINVAL;
+			goto error;
+		}
+		memcpy(&config->RSNWPAReqIE[0], ie,
+		       config->RSNWPAReqIELength);
 		/* The actual processing may eventually be more extensive than
 		 * this. Right now, just consume any PMKIDs that are sent in
 		 * by the app.
@@ -8664,22 +8667,28 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 			/*Mixed mode WPA/WPA2 */
 			prev_rsn_length = config->RSNWPAReqIELength;
 			config->RSNWPAReqIELength += ie[1] + 2;
-			if (config->RSNWPAReqIELength <
-			    sizeof(config->RSNWPAReqIE))
-				memcpy(&config->RSNWPAReqIE[0] +
-				       prev_rsn_length, ie, ie[1] + 2);
-			else
-				hdd_err("RSNWPA IE MAX Length exceeded; length: %d",
-				       config->RSNWPAReqIELength);
+			if (config->RSNWPAReqIELength >
+			    sizeof(config->RSNWPAReqIE)) {
+				hdd_err("vdev %d RSNWPA IE length %d exceeds limit",
+					link_info->vdev_id,
+					config->RSNWPAReqIELength);
+				ret = -EINVAL;
+				goto error;
+			}
+			memcpy(&config->RSNWPAReqIE[0] + prev_rsn_length,
+			       ie, ie[1] + 2);
 		} else {
 			config->RSNWPAReqIELength = ie[1] + 2;
-			if (config->RSNWPAReqIELength <
-			    sizeof(config->RSNWPAReqIE))
-				memcpy(&config->RSNWPAReqIE[0], ie,
-				       config->RSNWPAReqIELength);
-			else
-				hdd_err("RSNWPA IE MAX Length exceeded; length: %d",
-				       config->RSNWPAReqIELength);
+			if (config->RSNWPAReqIELength >
+			    sizeof(config->RSNWPAReqIE)) {
+				hdd_err("vdev %d RSNWPA IE length %d exceeds limit",
+					link_info->vdev_id,
+					config->RSNWPAReqIELength);
+				ret = -EINVAL;
+				goto error;
+			}
+			memcpy(&config->RSNWPAReqIE[0], ie,
+			       config->RSNWPAReqIELength);
 			status = hdd_softap_unpack_ie
 					(cds_get_context(QDF_MODULE_ID_SME),
 					 &rsn_encrypt_type,
@@ -8708,12 +8717,6 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 	for (i = 0; i < config->akm_list.numEntries; i++)
 		if (config->akm_list.authType[i] == eCSR_AUTH_TYPE_OWE)
 			wlan_sap_set_owe_connection_support(vdev, true);
-
-	if (config->RSNWPAReqIELength > sizeof(config->RSNWPAReqIE)) {
-		hdd_err("RSNWPAReqIELength is too large");
-		ret = -EINVAL;
-		goto error;
-	}
 
 	config->SSIDinfo.ssidHidden = false;
 

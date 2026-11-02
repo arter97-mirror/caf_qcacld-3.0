@@ -934,13 +934,18 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 				&bcn_2->ExtSuppRates, session);
 
 	if (session->pLimStartBssReq) {
-		populate_dot11f_wpa(mac_ctx, &session->pLimStartBssReq->rsnIE,
+		populate_dot11f_wpa(mac_ctx,
+				    session->pLimStartBssReq->rsn_ie,
+				    session->pLimStartBssReq->rsn_ie_len,
 				    &bcn_2->WPA);
 		populate_dot11f_rsn_opaque(mac_ctx,
-					   &session->pLimStartBssReq->rsnIE,
-					   &bcn_2->RSNOpaque);
-		populate_dot11f_wapi(mac_ctx, &session->pLimStartBssReq->rsnIE,
-				     &bcn_2->WAPI);
+				    session->pLimStartBssReq->rsn_ie,
+				    session->pLimStartBssReq->rsn_ie_len,
+				    &bcn_2->RSNOpaque);
+		populate_dot11f_wapi(mac_ctx,
+				    session->pLimStartBssReq->rsn_ie,
+				    session->pLimStartBssReq->rsn_ie_len,
+				    &bcn_2->WAPI);
 	}
 
 	if (session->limWmeEnabled)

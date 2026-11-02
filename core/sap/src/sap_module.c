@@ -1173,7 +1173,10 @@ QDF_STATUS wlansap_start_bss(struct sap_context *sap_ctx,
 	sap_ctx->sap_event_cb = sap_event_cb;
 
 	sap_ctx->sap_bss_cfg.vdev_id = sap_ctx->sessionId;
-	sap_build_start_bss_config(&sap_ctx->sap_bss_cfg, config);
+	qdf_status = sap_build_start_bss_config(&sap_ctx->sap_bss_cfg,
+						config);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		goto fail;
 	/* Handle event */
 	qdf_status = sap_fsm(sap_ctx, &sap_event);
 fail:
