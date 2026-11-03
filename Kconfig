@@ -1711,7 +1711,7 @@ config WLAN_FASTPATH
 	bool "Enable fastpath for datapackets"
 	default n
 
-config WLAN_FASTPATH_NON_RHINE
+config WLAN_FASTPATH_AND_NOT_RHINE
 	bool "Enable fastpath for non-Rhine chipsets"
 	depends on WLAN_FASTPATH && !RHINE
 	default y if WLAN_FASTPATH && !RHINE
