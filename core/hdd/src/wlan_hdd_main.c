@@ -95,6 +95,7 @@
 
 #include <wlan_hdd_hostapd.h>
 #include <wlan_hdd_hostapd_wext.h>
+#include "wlan_hdd_cfr.h"
 #include <wlan_hdd_softap_tx_rx.h>
 #include <wlan_hdd_green_ap.h>
 #include "qwlan_version.h"
@@ -8659,6 +8660,10 @@ int hdd_vdev_destroy(struct wlan_hdd_link_info *link_info)
 
 	hdd_stop_last_active_connection(hdd_ctx, vdev);
 	hdd_check_wait_for_hw_mode_completion(hdd_ctx);
+	ret = hdd_cfr_vdev_destroy(vdev);
+	if (QDF_IS_STATUS_ERROR(ret))
+		hdd_err("Failed to stop CFR before destroying vdev %d, status %d",
+			vdev_id, ret);
 	ucfg_scan_vdev_set_disable(vdev, REASON_VDEV_DOWN);
 	wlan_hdd_scan_abort(link_info);
 	hdd_vdev_deinit_components(vdev);
