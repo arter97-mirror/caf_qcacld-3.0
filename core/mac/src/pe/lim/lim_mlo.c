@@ -1730,7 +1730,7 @@ QDF_STATUS lim_mlo_link_add_fetch_nss(uint8_t vdev_id,
 				      uint8_t *tx_nss, uint8_t *rx_nss)
 {
 	bool use_cur_mode;
-	uint16_t bss_len;
+	uint32_t bss_len;
 	qdf_freq_t freq;
 	QDF_STATUS st;
 	uint8_t hw_tx_nss, hw_rx_nss;

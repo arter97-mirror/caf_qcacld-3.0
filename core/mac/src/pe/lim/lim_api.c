@@ -4470,7 +4470,7 @@ QDF_STATUS lim_update_mlo_mgr_info(struct mac_context *mac_ctx,
 				   struct qdf_mac_addr *link_addr,
 				   uint8_t link_id, uint16_t freq)
 {
-	uint16_t bss_len;
+	uint32_t bss_len;
 	bool use_cur_mode;
 	QDF_STATUS status;
 	uint8_t cap_tx_nss, cap_rx_nss;
