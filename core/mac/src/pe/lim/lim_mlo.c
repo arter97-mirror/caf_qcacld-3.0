@@ -1052,6 +1052,14 @@ lim_mlo_roam_store_nss_from_reassoc_req(struct mac_context *mac_ctx,
 		return QDF_STATUS_E_NULL_VALUE;
 	}
 
+	if (orig_frame_len < hdr_len) {
+		pe_err("reassoc_req_length %zu < hdr_len %u, abort roam sync",
+		       orig_frame_len, (unsigned int)hdr_len);
+		qdf_mem_free(frame);
+		wlan_objmgr_vdev_release_ref(roam_vdev, WLAN_LEGACY_MAC_ID);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	orig_frame = (uint8_t *)roam_sync + roam_sync->reassoc_req_offset;
 
 	for (idx = 0; idx < roam_sync->num_setup_links; idx++) {
