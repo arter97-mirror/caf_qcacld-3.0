@@ -39,6 +39,8 @@
 #include "wlan_cfg80211_tdls.h"
 #include "wlan_nan_api.h"
 #include "wlan_mlme_vdev_mgr_interface.h"
+#include "wlan_mlo_link_recfg.h"
+#include "wlan_mlo_mgr_link_switch.h"
 
 /* Global tdls soc pvt object
  * this is useful for some functions which does not receive either vdev or psoc
@@ -1950,7 +1952,16 @@ void tdls_process_enable_for_vdev(struct wlan_objmgr_vdev *vdev)
 	sta_count = policy_mgr_mode_specific_connection_count(psoc, PM_STA_MODE,
 							      NULL);
 	opmode = wlan_vdev_mlme_get_opmode(vdev);
-	if (opmode == QDF_P2P_CLIENT_MODE && sta_count) {
+
+	/*
+	 * When Link switch is in progress, then we may create a P2P_CLI TDLS
+	 * peer as sta_count will become 0 at the time of VDEV got disconnect.
+	 * To handle this Race conition, we should also check if any link
+	 * switch or link reconfig is in progress.
+	 */
+	if (opmode == QDF_P2P_CLIENT_MODE &&
+	    (mlo_mgr_is_link_switch_in_progress_by_psoc(psoc) ||
+	     mlo_is_link_recfg_in_progress_by_psoc(psoc) || sta_count)) {
 		tdls_debug("STA + P2P concurrency. Don't allow TDLS on P2P vdev:%d",
 			   wlan_vdev_get_id(vdev));
 		return;
@@ -2192,7 +2203,16 @@ QDF_STATUS tdls_notify_sta_disconnect(struct tdls_sta_notify_params *notify)
 	opmode = wlan_vdev_mlme_get_opmode(vdev);
 	sta_count = policy_mgr_mode_specific_connection_count(psoc, PM_STA_MODE,
 							      NULL);
-	if (opmode == QDF_P2P_CLIENT_MODE && sta_count) {
+
+	/*
+	 * When Link switch is in progress, then we may create a P2P_CLI TDLS
+	 * peer as sta_count will become 0 at the time of VDEV got disconnect.
+	 * To handle this Race conition, we should also check if any link
+	 * switch or link reconfig is in progress.
+	 */
+	if (opmode == QDF_P2P_CLIENT_MODE &&
+	    (mlo_mgr_is_link_switch_in_progress_by_psoc(psoc) ||
+	     mlo_is_link_recfg_in_progress_by_psoc(psoc) || sta_count)) {
 		tdls_debug("STA + P2P concurrency. No action on P2P vdev");
 		wlan_objmgr_vdev_release_ref(notify->vdev, WLAN_TDLS_NB_ID);
 		qdf_mem_free(notify);
@@ -2359,7 +2379,15 @@ tdls_check_and_indicate_delete_all_peers(struct wlan_objmgr_psoc *psoc,
 	opmode = wlan_get_opmode_from_vdev_id(pdev, vdev_id);
 	wlan_objmgr_pdev_release_ref(pdev, WLAN_TDLS_SB_ID);
 
-	if (opmode == QDF_P2P_CLIENT_MODE && sta_count) {
+	/*
+	 * When Link switch is in progress, then we may create a P2P_CLI TDLS
+	 * peer as sta_count will become 0 at the time of VDEV got disconnect.
+	 * To handle this Race conition, we should also check if any link
+	 * switch or link reconfig is in progress.
+	 */
+	if (opmode == QDF_P2P_CLIENT_MODE &&
+	    (mlo_mgr_is_link_switch_in_progress_by_psoc(psoc) ||
+	     mlo_is_link_recfg_in_progress_by_psoc(psoc) || sta_count)) {
 		tdls_debug("STA + P2P concurrency. No action on P2P vdev");
 		return QDF_STATUS_E_INVAL;
 	}
