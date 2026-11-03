@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -155,13 +155,10 @@ QDF_STATUS pmo_tgt_gtk_rsp_evt(struct wlan_objmgr_psoc *psoc,
 	qdf_spin_unlock_bh(&vdev_ctx->pmo_vdev_lock);
 
 	if (vdev_ctx->vdev_gtk_rsp_req.callback) {
-		pmo_debug("callback:%pK context:%pK psoc:%pK vdev_id:%d",
-			vdev_ctx->vdev_gtk_rsp_req.callback,
-			vdev_ctx->vdev_gtk_rsp_req.callback_context,
-			psoc, rsp_param->vdev_id);
-		vdev_ctx->vdev_gtk_rsp_req.callback(
-			vdev_ctx->vdev_gtk_rsp_req.callback_context,
-			rsp_param);
+		pmo_debug("callback:%pK psoc:%pK vdev_id:%d",
+			  vdev_ctx->vdev_gtk_rsp_req.callback,
+			  psoc, rsp_param->vdev_id);
+		vdev_ctx->vdev_gtk_rsp_req.callback(rsp_param);
 	} else {
 		pmo_err("gtk rsp callback is null for vdev_id:%d psoc %pK",
 			rsp_param->vdev_id,

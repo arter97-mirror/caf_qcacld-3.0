@@ -296,15 +296,14 @@ void hdd_disable_and_flush_mc_addr_list(struct hdd_adapter *adapter,
 
 /**
  * wlan_hdd_cfg80211_update_replay_counter_cb() - replay counter callback
- * @cb_ctx: Callback context as void* as PMO do not about HDD adapter type
  * @gtk_rsp_param: Pointer to gtk offload response parameter
  *
- * Callback routine called upon receiving of gtk offload rsp from fwr
+ * Callback routine called upon receiving of gtk offload rsp from fwr.
+ * It notifies the replay counter under an osif vdev sync op.
  *
  * Return: none
  */
 void wlan_hdd_cfg80211_update_replay_counter_cb(
-	void *cb_ctx,
 	struct pmo_gtk_rsp_params *gtk_rsp_param);
 
 /**
