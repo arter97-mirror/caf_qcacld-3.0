@@ -2452,8 +2452,20 @@ static int wlan_hdd_pld_runtime_suspend(struct device *dev,
 	int errno;
 
 	errno = osif_psoc_sync_op_start(dev, &psoc_sync);
-	if (errno)
+	if (errno) {
+		/*
+		 * DSC rejected the suspend (e.g. vdev stop in progress).
+		 * The normal PMO failure path calls htc_runtime_resume() to
+		 * kick the HTC queue, but that path is never reached here.
+		 * Kick it explicitly so any WMI commands queued during the
+		 * RPM_SUSPENDING window are not stuck until the next send.
+		 */
+		HTC_HANDLE htc_ctx = cds_get_context(QDF_MODULE_ID_HTC);
+
+		if (htc_ctx)
+			htc_runtime_resume(htc_ctx);
 		goto out;
+	}
 
 	errno = wlan_hdd_runtime_suspend(dev);
 
