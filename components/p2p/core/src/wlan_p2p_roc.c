@@ -369,6 +369,10 @@ static QDF_STATUS p2p_destroy_roc_ctx(struct p2p_roc_context *roc_ctx,
 			p2p_err("Failed to remove roc req, status %d", status);
 	}
 
+	if (roc_ctx->rand_mac_set)
+		p2p_del_random_mac(p2p_soc_obj->soc, roc_ctx->vdev_id,
+				   roc_ctx->id);
+
 	qdf_idr_remove(&p2p_soc_obj->p2p_idr, roc_ctx->id);
 	qdf_mem_free(roc_ctx);
 
