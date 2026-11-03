@@ -770,9 +770,11 @@ wlansap_roam_process_dfs_chansw_update(mac_handle_t mac_handle,
 
 		if (!((QDF_SAP_MODE == mac_ctx->sap.sapCtxList[intf].sapPersona ||
 		       QDF_P2P_GO_MODE == mac_ctx->sap.sapCtxList[intf].sapPersona)
-		    && (mac_ctx->sap.sapCtxList[intf].sap_context)))
+			&& (mac_ctx->sap.sapCtxList[intf].sap_context)))
 			continue;
 		sap_context = mac_ctx->sap.sapCtxList[intf].sap_context;
+		if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_context)))
+			continue;
 		sap_debug("sapdfs:issue chnl change for sapctx[%pK]",
 			  sap_context);
 		/*
@@ -788,6 +790,7 @@ wlansap_roam_process_dfs_chansw_update(mac_handle_t mac_handle,
 		} else {
 			sap_context->is_sap_ready_for_chnl_chng = false;
 		}
+		wlansap_context_put(sap_context);
 	}
 	return;
 }
@@ -1311,16 +1314,22 @@ QDF_STATUS wlansap_roam_callback(void *ctx,
 			    NULL) {
 				sap_context =
 				    mac_ctx->sap.sapCtxList[intf].sap_context;
+				if (QDF_IS_STATUS_ERROR(
+						wlansap_context_get(sap_context)))
+					continue;
 				if (!wlan_reg_is_passive_or_disable_for_pwrmode(
 						mac_ctx->pdev,
 						sap_context->chan_freq,
-						REG_CURRENT_PWR_MODE))
+						REG_CURRENT_PWR_MODE)) {
+					wlansap_context_put(sap_context);
 					continue;
+				}
 				sap_debug("Vdev %d no channel available , stop bss",
 					  sap_context->sessionId);
 				sap_signal_hdd_event(sap_context, NULL,
 					eSAP_STOP_BSS_DUE_TO_NO_CHNL,
 					(void *) eSAP_STATUS_SUCCESS);
+				wlansap_context_put(sap_context);
 			}
 		}
 		break;
