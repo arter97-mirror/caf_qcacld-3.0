@@ -6590,6 +6590,8 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 	struct chan_power_info *chan_psd_power_info = NULL;
 	struct chan_power_info *chan_eirp_power_info = NULL;
 	bool addn_non_psd_set = false, addn_psd_set = false;
+	qdf_freq_t eirp_cfreq;
+	uint8_t prev_num_eirp_pwr_levels;
 
 	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(session->vdev);
 	if (!vdev_mlme)
@@ -6600,6 +6602,7 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 		return;
 	}
 
+	prev_num_eirp_pwr_levels = vdev_mlme->reg_tpc_obj.num_eirp_pwr_levels;
 	vdev_mlme->reg_tpc_obj.num_pwr_levels = 0;
 	vdev_mlme->reg_tpc_obj.num_psd_pwr_levels = 0;
 	vdev_mlme->reg_tpc_obj.num_eirp_pwr_levels = 0;
@@ -6745,18 +6748,24 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 							curr_op_freq, 0,
 							&ch_params,
 							REG_CURRENT_PWR_MODE);
+			/*
+			 * For 160 MHz, mhz_freq_seg0 is the primary 80 MHz
+			 * center, so use mhz_freq_seg1 as the 160 MHz center.
+			 */
+			if (ch_params.ch_width == CH_WIDTH_160MHZ &&
+			    ch_params.mhz_freq_seg1)
+				eirp_cfreq = ch_params.mhz_freq_seg1;
+			else
+				eirp_cfreq = ch_params.mhz_freq_seg0;
 			if (!addn_psd_set && (
 			    vdev_mlme->reg_tpc_obj.tpe[i] !=
 			    single_tpe.tx_power[i] ||
-			    vdev_mlme->reg_tpc_obj.frequency[i] !=
-			    ch_params.mhz_freq_seg0))
+			    vdev_mlme->reg_tpc_obj.frequency[i] != eirp_cfreq))
 				*has_tpe_updated = true;
-			vdev_mlme->reg_tpc_obj.frequency[i] =
-							ch_params.mhz_freq_seg0;
+			vdev_mlme->reg_tpc_obj.frequency[i] = eirp_cfreq;
 			chan_eirp_power_info =
 				&vdev_mlme->reg_tpc_obj.chan_eirp_power_info[i];
-			chan_eirp_power_info->chan_cfreq =
-						ch_params.mhz_freq_seg0;
+			chan_eirp_power_info->chan_cfreq = eirp_cfreq;
 			vdev_mlme->reg_tpc_obj.tpe[i] = single_tpe.tx_power[i];
 			chan_eirp_power_info->tx_power =
 					single_tpe.tx_power[i];
@@ -6776,6 +6785,10 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 			vdev_mlme->reg_tpc_obj.num_eirp_pwr_levels +=
 							ext_power_updated;
 		}
+
+		if (!addn_psd_set && prev_num_eirp_pwr_levels !=
+		    vdev_mlme->reg_tpc_obj.num_eirp_pwr_levels)
+			*has_tpe_updated = true;
 	}
 parse_punctured_psd_tpe:
 	if (psd_set && puncture_bit_map) {
@@ -7360,7 +7373,12 @@ void lim_calculate_tpc(struct mac_context *mac,
 				mlme_obj->reg_tpc_obj.frequency[i] =
 						start_freq + (20 * i);
 			} else if (!is_tpe_present) {
-				/* Use operating frequency to fetch EIRP pwr */
+				/*
+				 * Use operating frequency to fetch EIRP pwr.
+				 * If TPE is present (non-6 GHz), retain the
+				 * per-BW center frequency filled by
+				 * lim_parse_tpe_ie().
+				 */
 				mlme_obj->reg_tpc_obj.frequency[i] = oper_freq;
 			}
 			if (is_6ghz_freq) {
