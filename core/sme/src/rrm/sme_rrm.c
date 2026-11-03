@@ -1371,10 +1371,11 @@ sme_rrm_issue_chan_load_measurement_scan(struct mac_context *mac_ctx,
 	sme_rrm_ctx->chan_load_req_info.rrm_scan_tsf =
 				(uint32_t)qdf_system_ticks();
 	status = wlan_scan_start(req);
-	if (QDF_IS_STATUS_ERROR(status))
-		goto error_handle;
-
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+	/* req is freed by wlan_scan_start on failure */
+	if (QDF_IS_STATUS_ERROR(status))
+		goto send_ind;
+
 	return status;
 error_handle:
 	qdf_mem_free(req);
