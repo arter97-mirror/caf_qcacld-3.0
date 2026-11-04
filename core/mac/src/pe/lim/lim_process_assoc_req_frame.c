@@ -2229,11 +2229,22 @@ static bool lim_is_pmkid_found_for_peer(struct mac_context *mac_ctx,
 static uint8_t *lim_find_p2p_address_from_assoc_req(tpSirAssocReq assoc_req)
 {
 	uint32_t length;
+	uint32_t offset = WLAN_ASSOC_REQ_IES_OFFSET;
 	const uint8_t *ies;
 	uint8_t *p2p_addr;
 
-	length = assoc_req->assocReqFrameLength - WLAN_ASSOC_REQ_IES_OFFSET;
-	ies = assoc_req->assocReqFrame + WLAN_ASSOC_REQ_IES_OFFSET;
+	if (assoc_req->reassocRequest)
+		offset = WLAN_REASSOC_REQ_IES_OFFSET;
+
+	if (!assoc_req->assocReqFrame ||
+	    assoc_req->assocReqFrameLength <= offset) {
+		pe_err("Invalid assoc req frame len %u",
+		       assoc_req->assocReqFrameLength);
+		return NULL;
+	}
+
+	length = assoc_req->assocReqFrameLength - offset;
+	ies = assoc_req->assocReqFrame + offset;
 
 	p2p_addr = (uint8_t *)wlan_p2p_parse_assoc_ie_for_device_info(ies,
 								      length);
