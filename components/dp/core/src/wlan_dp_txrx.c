@@ -814,18 +814,38 @@ void dp_tx_timeout(struct wlan_dp_intf *dp_intf)
 	}
 }
 
+#ifdef FEATURE_WLAN_TDLS
+static void dp_tdls_tx_update_cnt(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link)
+{
+	struct qdf_mac_addr *dest_mac_addr;
+	QDF_STATUS status;
+
+	dest_mac_addr = (struct qdf_mac_addr *)qdf_nbuf_data(nbuf);
+	/* Since it is TDLS call took TDLS vdev ref*/
+	status = wlan_objmgr_vdev_try_get_ref(dp_link->vdev, WLAN_TDLS_SB_ID);
+	if (QDF_IS_STATUS_SUCCESS(status)) {
+		wlan_tdls_update_tx_pkt_cnt(dp_link->vdev, dest_mac_addr);
+		wlan_objmgr_vdev_release_ref(dp_link->vdev, WLAN_TDLS_SB_ID);
+	}
+
+}
+#else
+static inline void
+dp_tdls_tx_update_cnt(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link)
+{
+}
+#endif
+
 void dp_sta_notify_tx_comp_cb(qdf_nbuf_t nbuf, void *ctx, uint16_t flag)
 {
 	struct wlan_dp_link *dp_link = ctx;
 	struct wlan_dp_intf *dp_intf = dp_link->dp_intf;
 	enum qdf_proto_subtype subtype;
-	struct qdf_mac_addr *dest_mac_addr;
-	QDF_STATUS status;
 
 	if (is_dp_intf_valid(dp_intf))
 		return;
 
-	dest_mac_addr = (struct qdf_mac_addr *)qdf_nbuf_data(nbuf);
+	dp_tdls_tx_update_cnt(nbuf, dp_link);
 
 	switch (QDF_NBUF_CB_GET_PACKET_TYPE(nbuf)) {
 	case QDF_NBUF_CB_PACKET_TYPE_ARP:
@@ -853,13 +873,6 @@ void dp_sta_notify_tx_comp_cb(qdf_nbuf_t nbuf, void *ctx, uint16_t flag)
 		break;
 	default:
 		break;
-	}
-
-	/* Since it is TDLS call took TDLS vdev ref*/
-	status = wlan_objmgr_vdev_try_get_ref(dp_link->vdev, WLAN_TDLS_SB_ID);
-	if (QDF_IS_STATUS_SUCCESS(status)) {
-		wlan_tdls_update_tx_pkt_cnt(dp_link->vdev, dest_mac_addr);
-		wlan_objmgr_vdev_release_ref(dp_link->vdev, WLAN_TDLS_SB_ID);
 	}
 }
 
@@ -1743,6 +1756,34 @@ QDF_STATUS dp_rx_flush_packet_cbk(void *dp_link_context, uint8_t link_id)
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef FEATURE_WLAN_TDLS
+static void
+dp_tdls_rx_update_cnt(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link,
+		      struct qdf_mac_addr *mac_addr)
+{
+	QDF_STATUS status;
+	struct qdf_mac_addr *dest_mac_addr;
+
+	dest_mac_addr = (struct qdf_mac_addr *)(qdf_nbuf_data(nbuf) +
+					QDF_NBUF_DEST_MAC_OFFSET);
+	status = wlan_objmgr_vdev_try_get_ref(dp_link->vdev,
+					      WLAN_TDLS_SB_ID);
+	if (QDF_IS_STATUS_SUCCESS(status)) {
+		wlan_tdls_update_rx_pkt_cnt(dp_link->vdev, mac_addr,
+					    dest_mac_addr);
+		wlan_objmgr_vdev_release_ref(dp_link->vdev,
+					     WLAN_TDLS_SB_ID);
+	}
+}
+#else
+static inline void
+dp_tdls_rx_update_cnt(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link,
+		      struct qdf_mac_addr *mac_addr)
+{
+}
+#endif
+
+
 #if defined(WLAN_SUPPORT_RX_FISA)
 QDF_STATUS wlan_dp_rx_fisa_cbk(void *dp_soc,
 			       void *dp_vdev, qdf_nbuf_t nbuf_list)
@@ -1773,7 +1814,7 @@ QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 	qdf_nbuf_t nbuf = NULL;
 	qdf_nbuf_t next = NULL;
 	unsigned int cpu_index;
-	struct qdf_mac_addr *mac_addr, *dest_mac_addr;
+	struct qdf_mac_addr *mac_addr;
 	bool wake_lock = false;
 	bool track_arp = false;
 	bool is_arp_req;
@@ -1781,7 +1822,6 @@ QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 	bool is_eapol, send_over_nl;
 	bool is_dhcp, is_ip_mcast;
 	struct dp_tx_rx_stats *stats;
-	QDF_STATUS status;
 	uint8_t pkt_type;
 
 	/* Sanity check on inputs */
@@ -1888,20 +1928,9 @@ QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 					      QDF_DP_TRACE_RX_PACKET_RECORD,
 					      0, QDF_RX));
 
-		dest_mac_addr = (struct qdf_mac_addr *)(qdf_nbuf_data(nbuf) +
-						QDF_NBUF_DEST_MAC_OFFSET);
 		mac_addr = (struct qdf_mac_addr *)(qdf_nbuf_data(nbuf) +
 						   QDF_NBUF_SRC_MAC_OFFSET);
-
-		status = wlan_objmgr_vdev_try_get_ref(dp_link->vdev,
-						      WLAN_TDLS_SB_ID);
-		if (QDF_IS_STATUS_SUCCESS(status)) {
-			wlan_tdls_update_rx_pkt_cnt(dp_link->vdev, mac_addr,
-						    dest_mac_addr);
-			wlan_objmgr_vdev_release_ref(dp_link->vdev,
-						     WLAN_TDLS_SB_ID);
-		}
-
+		dp_tdls_rx_update_cnt(nbuf, dp_link, mac_addr);
 		if (dp_rx_pkt_tracepoints_enabled())
 			qdf_trace_dp_packet(nbuf, QDF_RX, NULL, 0, 0);
 
