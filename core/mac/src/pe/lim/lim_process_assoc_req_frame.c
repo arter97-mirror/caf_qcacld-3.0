@@ -1108,7 +1108,8 @@ static bool lim_check_wpa_rsn_ie(struct pe_session *session,
 		}
 
 	} else if (assoc_req->wpaPresent) {
-		if (!(assoc_req->wpa.length)) {
+		/* WPA IE data starts with a four-byte OUI and type. */
+		if (assoc_req->wpa.length < 4) {
 			pe_warn("Re/Assoc rejected from: "
 				QDF_MAC_ADDR_FMT,
 				QDF_MAC_ADDR_REF(sa));
