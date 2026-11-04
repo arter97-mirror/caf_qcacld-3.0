@@ -2415,6 +2415,35 @@ hdd_sap_is_recv_assoc_link(struct wlan_objmgr_psoc *psoc, uint8_t *peer_mac)
 }
 #endif
 
+#ifdef WLAN_PEER_PS_NOTIFICATION
+/**
+ * hdd_sap_enable_peer_ps_notification() - ask FW to report client PS changes
+ * @link_info: link info of the SAP
+ *
+ * The reported state is cached in the station info and exposed to
+ * userspace as NL80211_STA_INFO_PEER_PM in the station dump.
+ *
+ * Return: None
+ */
+static void
+hdd_sap_enable_peer_ps_notification(struct wlan_hdd_link_info *link_info)
+{
+	int errno;
+
+	errno = wma_cli_set_command(link_info->vdev_id,
+				    wmi_pdev_peer_sta_ps_statechg_enable,
+				    1, PDEV_CMD);
+	if (errno)
+		hdd_err("Failed to enable peer PS notification, errno %d",
+			errno);
+}
+#else
+static inline void
+hdd_sap_enable_peer_ps_notification(struct wlan_hdd_link_info *link_info)
+{
+}
+#endif
+
 QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 				    struct sap_event *sap_event)
 {
@@ -2590,6 +2619,7 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 			goto stopbss;
 		} else {
 			sme_ch_avoid_update_req(mac_handle);
+			hdd_sap_enable_peer_ps_notification(link_info);
 
 			ap_ctx->broadcast_sta_id =
 				sap_event->sapevt.sapStartBssCompleteEvent.staId;
