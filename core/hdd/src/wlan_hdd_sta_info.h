@@ -134,6 +134,7 @@ typedef enum {
  * @STA_INFO_SAP_SET_MLO_CLIENT_DEAUTH_FLAG: set deauth flag for mlo client
  * @STA_INFO_SAP_GET_WDS_CLIENT_INFO: Check if a client is a wds client
  * @STA_INFO_GET_BAND_INFO: get peer band info
+ * @STA_INFO_SAP_UPDATE_PS_STATE: Update the power save state of a client
  * @STA_INFO_ID_MAX: Number of enumerators
  */
 /*
@@ -177,6 +178,7 @@ typedef enum {
 	STA_INFO_SAP_SET_MLO_CLIENT_DEAUTH_FLAG = 33,
 	STA_INFO_SAP_GET_WDS_CLIENT_INFO = 34,
 	STA_INFO_GET_BAND_INFO = 35,
+	STA_INFO_SAP_UPDATE_PS_STATE = 36,
 	STA_INFO_ID_MAX,
 } wlan_sta_info_dbgid;
 
@@ -280,6 +282,7 @@ char *sta_info_string_from_dbgid(wlan_sta_info_dbgid id);
  *  attempts exceeding 802.11 retry limit.
  * @vht_mcs_10_11_supp: VHT MCS 10 and 11 supported
  * @he_mcs_12_13_map: HE MCS 12 and 13 supported
+ * @peer_ps: true if the peer is in power save, as reported by FW
  */
 struct hdd_station_info {
 	qdf_list_node_t sta_node;
@@ -355,6 +358,7 @@ struct hdd_station_info {
 	uint32_t tx_failed_retrylimit;
 	uint8_t vht_mcs_10_11_supp;
 	uint16_t he_mcs_12_13_map;
+	bool peer_ps;
 };
 
 /**
