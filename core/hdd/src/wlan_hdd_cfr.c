@@ -1458,6 +1458,10 @@ static void wlan_cfg80211_reset_cfr(struct pdev_cfr *pcfr, uint8_t value)
 	pcfr->is_cfr_data_present = value;
 	pcfr->is_cfr_rx = value;
 	pcfr->is_cfr_tx = value;
+	pcfr->report_only_last_frame = value;
+	pcfr->method = value;
+	pcfr->cfr_stop_cb = NULL;
+	pcfr->vdev_id = CFR_INVALID_VDEV_ID;
 	memset(pcfr->peer_addr, value, QDF_MAC_ADDR_SIZE);
 }
 
@@ -1649,6 +1653,35 @@ QDF_STATUS hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev, uint32_t reason)
 	}
 
 	return status;
+}
+
+QDF_STATUS hdd_cfr_vdev_destroy(struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct pdev_cfr *pcfr;
+
+	if (!vdev)
+		return QDF_STATUS_E_INVAL;
+
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev)
+		return QDF_STATUS_E_INVAL;
+
+	pcfr = wlan_objmgr_pdev_get_comp_private_obj(pdev,
+						     WLAN_UMAC_COMP_CFR);
+	if (!pcfr)
+		return QDF_STATUS_SUCCESS;
+
+	if (!pcfr->is_cfr_version_v3 ||
+	    pcfr->vdev_id != wlan_vdev_get_id(vdev) ||
+	    (!pcfr->is_cfr_rx && !pcfr->is_cfr_tx))
+		return QDF_STATUS_SUCCESS;
+
+	cfr_info("Stopping CFR capture owned by vdev %d before destroy",
+		 pcfr->vdev_id);
+
+	return hdd_cfr_disconnect(vdev,
+				  QCA_WLAN_VENDOR_CFR_STOP_REASON_UNSPEC);
 }
 
 void wlan_hdd_stop_cfr(uint8_t vdev_id, uint32_t reason)

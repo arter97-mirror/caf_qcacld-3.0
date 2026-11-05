@@ -155,9 +155,23 @@ wlan_hdd_cfg80211_peer_cfr_capture_cfg(struct wiphy *wiphy,
  * Return: QDF status
  */
 QDF_STATUS hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev, uint32_t reason);
+
+/**
+ * hdd_cfr_vdev_destroy() - Stop CFR owned by a vdev before it is destroyed
+ * @vdev: vdev being destroyed
+ *
+ * Return: QDF status
+ */
+QDF_STATUS hdd_cfr_vdev_destroy(struct wlan_objmgr_vdev *vdev);
 #else
 static inline QDF_STATUS
 hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev, uint32_t reason)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+hdd_cfr_vdev_destroy(struct wlan_objmgr_vdev *vdev)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -180,6 +194,12 @@ extern const struct nla_policy cfr_config_policy[
 #define FEATURE_CFR_VENDOR_COMMANDS
 static inline QDF_STATUS
 hdd_cfr_disconnect(struct wlan_objmgr_vdev *vdev, uint32_t reason)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+hdd_cfr_vdev_destroy(struct wlan_objmgr_vdev *vdev)
 {
 	return QDF_STATUS_SUCCESS;
 }
