@@ -1998,6 +1998,10 @@ bool policy_mgr_is_unsafe_freq_allowed(struct wlan_objmgr_psoc *psoc,
 {
 	uint32_t nan_2g_freq, nan_5g_freq;
 	struct wlan_objmgr_vdev *vdev;
+	enum QDF_OPMODE opmode;
+	bool is_acs_sap;
+	bool restrict_sap;
+	bool fixed_chan_cap;
 	bool allowed = false;
 
 	if (policy_mgr_is_safe_channel(psoc, sap_freq))
@@ -2009,6 +2013,11 @@ bool policy_mgr_is_unsafe_freq_allowed(struct wlan_objmgr_psoc *psoc,
 		policy_mgr_err("Invalid vdev Context");
 		return false;
 	}
+
+	opmode = wlan_vdev_mlme_get_opmode(vdev);
+	is_acs_sap = mlme_is_acs_sap(vdev);
+	restrict_sap = policy_mgr_restrict_sap_on_unsafe_chan(psoc);
+	fixed_chan_cap = sap_get_coex_fixed_chan_cap(psoc);
 
 	/*
 	 * Ignore safe channel validation when the mode is P2P_GO and user
@@ -2031,12 +2040,11 @@ bool policy_mgr_is_unsafe_freq_allowed(struct wlan_objmgr_psoc *psoc,
 		goto done;
 	}
 
-	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_SAP_MODE &&
-	    !(mlme_is_acs_sap(vdev) ||
-	      policy_mgr_restrict_sap_on_unsafe_chan(psoc) ||
-	      !sap_get_coex_fixed_chan_cap(psoc))) {
-		policy_mgr_debug("Fixed channel SAP freq %d is allowed",
-				 sap_freq);
+	if (opmode == QDF_SAP_MODE &&
+	    !(is_acs_sap || restrict_sap || !fixed_chan_cap)) {
+		policy_mgr_debug("Unsafe freq %d check: opmode %d acs %d restrict %d fixed_cap %d",
+				 sap_freq, opmode, is_acs_sap, restrict_sap,
+				 fixed_chan_cap);
 		allowed = true;
 		goto done;
 	}
