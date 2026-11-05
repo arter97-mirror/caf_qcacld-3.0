@@ -40263,6 +40263,7 @@ __wlan_hdd_cfg80211_external_auth(struct wiphy *wiphy,
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	int ret;
 	mac_handle_t mac_handle;
+	enum QDF_OPMODE opmode;
 	struct qdf_mac_addr peer_mac_addr;
 	uint8_t pmkid[PMKID_LEN] = {0};
 
@@ -40284,7 +40285,9 @@ __wlan_hdd_cfg80211_external_auth(struct wiphy *wiphy,
 	mac_handle = hdd_ctx->mac_handle;
 	qdf_mem_copy(peer_mac_addr.bytes, params->bssid, QDF_MAC_ADDR_SIZE);
 
-	wlan_hdd_extauth_cache_pmkid(adapter, mac_handle, params);
+	opmode = wlan_vdev_mlme_get_opmode(adapter->deflink->vdev);
+	if (opmode == QDF_SAP_MODE || opmode == QDF_P2P_GO_MODE)
+		wlan_hdd_extauth_cache_pmkid(adapter, mac_handle, params);
 
 	wlan_hdd_extauth_copy_pmkid(params, pmkid);
 	sme_handle_sae_msg(mac_handle, adapter->deflink->vdev_id,
