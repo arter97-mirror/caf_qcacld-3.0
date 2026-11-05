@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * SPDX-License-Identifier: ISC
  */
 
@@ -48,6 +48,19 @@ QDF_STATUS wlan_mgmt_rx_srng_pdev_create_notification(
 
 QDF_STATUS wlan_mgmt_rx_srng_pdev_destroy_notification(
 				struct wlan_objmgr_pdev *pdev, void *arg);
+
+/**
+ * wlan_mgmt_rx_srng_psoc_attach_target() - Advertise mgmt rx srng to FW
+ * @psoc: psoc object
+ *
+ * Send the reap threshold and HTT ring setup for the mgmt rx refill ring of
+ * every pdev on which the ring was set up. Must be called only after pdev
+ * creation is complete so that FW never holds the address of a ring which
+ * the pdev create rollback may free.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mgmt_rx_srng_psoc_attach_target(struct wlan_objmgr_psoc *psoc);
 
 bool wlan_mgmt_rx_srng_cfg_enable(struct wlan_objmgr_psoc *psoc);
 void wlan_mgmt_rx_srng_reap_buf(struct wlan_objmgr_pdev *pdev,

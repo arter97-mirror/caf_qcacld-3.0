@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * SPDX-License-Identifier: ISC
  */
 
@@ -110,5 +110,10 @@ void ucfg_mgmt_rx_srng_deinit(void)
 bool ucfg_wlan_mgmt_rx_srng_enabled(struct wlan_objmgr_psoc *psoc)
 {
 	return wlan_mgmt_rx_srng_cfg_enable(psoc);
+}
+
+QDF_STATUS ucfg_mgmt_rx_srng_attach_target(struct wlan_objmgr_psoc *psoc)
+{
+	return wlan_mgmt_rx_srng_psoc_attach_target(psoc);
 }
 
