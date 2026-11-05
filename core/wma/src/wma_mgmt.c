@@ -3492,8 +3492,8 @@ static int wma_process_mgmt_tx_completion(tp_wma_handle wma_handle,
 	if (wma_validate_handle(wma_handle))
 		return -EINVAL;
 
-	wma_debug("status: %s wmi_desc_id: %d",
-		  wma_get_status_str(status), desc_id);
+	wma_debug("status: %s wmi_desc_id: %d peer_rssi %d",
+		  wma_get_status_str(status), desc_id, peer_rssi);
 
 	pdev = wma_handle->pdev;
 	if (!pdev) {
@@ -3579,6 +3579,7 @@ int wma_mgmt_tx_completion_handler(void *handle, uint8_t *cmpl_event_params,
 	wmi_mgmt_tx_compl_event_fixed_param *cmpl_params;
 	uint32_t vdev_id = INVALID_VDEV_ID;
 	enum wmi_mlo_band_info band = WMI_MLO_BAND_NO_MLO;
+	int32_t ack_rssi_dbm = 0;
 
 	param_buf = (WMI_MGMT_TX_COMPLETION_EVENTID_param_tlvs *)
 		cmpl_event_params;
@@ -3588,6 +3589,14 @@ int wma_mgmt_tx_completion_handler(void *handle, uint8_t *cmpl_event_params,
 	}
 	cmpl_params = param_buf->fixed_param;
 	band = wma_mgmt_get_band(cmpl_params);
+
+	if (!(wmi_service_enabled(wma_handle->wmi_handle,
+				  wmi_service_hw_db2dbm_support) &&
+	      cmpl_params->status == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK))
+		ack_rssi_dbm = cmpl_params->ack_rssi +
+				WMA_NOISE_FLOOR_DBM_DEFAULT;
+	else
+		ack_rssi_dbm = cmpl_params->ack_rssi;
 
 	if ((ucfg_pkt_capture_get_pktcap_mode(wma_handle->psoc) &
 	    PKT_CAPTURE_MODE_MGMT_ONLY) && param_buf->mgmt_hdr) {
@@ -3606,7 +3615,7 @@ int wma_mgmt_tx_completion_handler(void *handle, uint8_t *cmpl_event_params,
 
 	wma_process_mgmt_tx_completion(wma_handle, cmpl_params->desc_id,
 				       cmpl_params->status, vdev_id,
-				       cmpl_params->ack_rssi, band);
+				       ack_rssi_dbm, band);
 
 	return 0;
 }
