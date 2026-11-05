@@ -98,6 +98,18 @@ uint8_t wlan_mlme_get_tx_power(struct wlan_objmgr_psoc *psoc,
 	return 0;
 }
 
+#define SIGN_BIT 7
+int8_t populate_decimal_min_power(uint8_t power)
+{
+	bool is_power_negative;
+
+	is_power_negative = (power & BIT(SIGN_BIT)) != 0;
+	if (is_power_negative)
+		return power | ~(BIT(SIGN_BIT) - 1);
+
+	return power;
+}
+
 char *wlan_mlme_get_power_usage(struct wlan_objmgr_psoc *psoc)
 {
 	struct wlan_mlme_psoc_ext_obj *mlme_obj;
