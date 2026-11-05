@@ -11697,6 +11697,9 @@ static void hdd_lost_link_cp_stats_info_cb(void *stats_ev)
 		}
 		link_info->rssi_on_disconnect = rssi;
 		sta_ctx->cache_conn_info.signal = rssi;
+		sta_ctx->conn_info.signal = rssi;
+		sta_ctx->conn_info.noise = rssi -
+					   ev->vdev_summary_stats[i].stats.snr;
 
 		mac_addr = hdd_adapter_get_link_mac_addr(link_info);
 		if (!mac_addr)
