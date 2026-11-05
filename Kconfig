@@ -1205,6 +1205,9 @@ config RX_FISA
 
 config RX_FAST_L2L
 	bool "Enable fast L2L RX path for high throughput"
+	depends on !WLAN_FEATURE_DP_RX_THREADS
+	depends on !QCA_SUPPORT_WDS_EXTENDED
+	depends on !WLAN_FEATURE_PKT_CAPTURE_V2
 	default n
 	help
 	  Replaces dp_rx_packet_cbk with a minimal loop that calls

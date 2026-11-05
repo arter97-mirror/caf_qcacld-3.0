@@ -2121,6 +2121,15 @@ dp_fast_rx_cbk(struct wlan_dp_intf *dp_intf, qdf_nbuf_t rx_buf)
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_FAST_L2L_RX
+QDF_STATUS dp_rx_fast_cbk(void *dp_link_context, qdf_nbuf_t rx_buf)
+{
+	struct wlan_dp_link *dp_link = (struct wlan_dp_link *)dp_link_context;
+
+	return dp_fast_rx_cbk(dp_link->dp_intf, rx_buf);
+}
+#endif
+
 QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 			    qdf_nbuf_t rx_buf)
 {

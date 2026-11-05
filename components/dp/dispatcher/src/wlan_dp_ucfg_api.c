@@ -1221,6 +1221,28 @@ dp_rx_register_fisa_ops(struct ol_txrx_ops *txrx_ops)
 }
 #endif
 
+#ifdef WLAN_FAST_L2L_RX
+/**
+ * dp_rx_register_fast_rx_ops() - register rx_stack as FSE-hit fast callback
+ * @dp_intf: DP interface
+ * @txrx_ops: operations handle holding callback functions
+ *
+ * Return: None
+ */
+static inline void
+dp_rx_register_fast_rx_ops(struct wlan_dp_intf *dp_intf,
+			   struct ol_txrx_ops *txrx_ops)
+{
+	txrx_ops->rx.rx_stack = dp_rx_fast_cbk;
+}
+#else
+static inline void
+dp_rx_register_fast_rx_ops(struct wlan_dp_intf *dp_intf,
+			   struct ol_txrx_ops *txrx_ops)
+{
+}
+#endif
+
 #ifdef CONFIG_DP_PKT_ADD_TIMESTAMP
 static QDF_STATUS wlan_dp_get_tsf_time(void *dp_link_ctx,
 				       uint64_t qtime,
@@ -1286,6 +1308,7 @@ QDF_STATUS ucfg_dp_sta_register_txrx_ops(struct wlan_objmgr_vdev *vdev)
 		txrx_ops.rx.rx_stack = NULL;
 		txrx_ops.rx.rx_flush = NULL;
 		txrx_ops.rx.rx_gro_flush = dp_rx_gro_flush_cbk;
+		dp_rx_register_fast_rx_ops(dp_intf, &txrx_ops);
 	}
 
 	if (wlan_dp_cfg_is_rx_fisa_enabled(&dp_intf->dp_ctx->dp_cfg) &&
@@ -1504,6 +1527,7 @@ QDF_STATUS ucfg_dp_softap_register_txrx_ops(struct wlan_objmgr_vdev *vdev,
 		txrx_ops->rx.rx_stack = NULL;
 		txrx_ops->rx.rx_flush = NULL;
 		txrx_ops->rx.rx_gro_flush = dp_rx_gro_flush_cbk;
+		dp_rx_register_fast_rx_ops(dp_intf, txrx_ops);
 	}
 
 	if ((wlan_dp_fb_enabled(dp_intf->dp_ctx) ||

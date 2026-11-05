@@ -329,6 +329,21 @@ void dp_tx_timeout(struct wlan_dp_intf *dp_intf);
  */
 QDF_STATUS dp_rx_packet_cbk(void *dp_link_context, qdf_nbuf_t rx_buf);
 
+#ifdef WLAN_FAST_L2L_RX
+/**
+ * dp_rx_fast_cbk() - Receive handler for FSE-hit frames
+ * @dp_link_context: pointer to DP link context
+ * @rx_buf: pointer to rx qdf_nbuf
+ *
+ * Registered as txrx_ops.rx.rx_stack when RX threads are disabled. Bypasses
+ * FISA and the generic RX handler for frames whose flow is already matched
+ * by HW FSE.
+ *
+ * Return: QDF_STATUS_SUCCESS
+ */
+QDF_STATUS dp_rx_fast_cbk(void *dp_link_context, qdf_nbuf_t rx_buf);
+#endif
+
 #if defined(WLAN_SUPPORT_RX_FISA)
 /**
  * wlan_dp_rx_fisa_cbk() - Entry function to FISA to handle aggregation
