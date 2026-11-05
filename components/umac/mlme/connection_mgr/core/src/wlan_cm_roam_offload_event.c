@@ -644,6 +644,7 @@ QDF_STATUS cm_roam_sync_event_handler_cb(struct wlan_objmgr_vdev *vdev,
 	uint16_t ie_len = 0;
 	uint8_t vdev_id;
 	bool new_link_session = false;
+	bool is_host_4way_hs_supported;
 
 	sync_ind = (struct roam_offload_synch_ind *)event;
 	if (!sync_ind) {
@@ -663,6 +664,8 @@ QDF_STATUS cm_roam_sync_event_handler_cb(struct wlan_objmgr_vdev *vdev,
 	}
 
 	vdev_id = wlan_vdev_get_id(vdev);
+	is_host_4way_hs_supported = wlan_psoc_nif_fw_ext2_cap_get(
+						psoc, WLAN_ROAM_4WAY_HS_OFFLOAD_DISABLE);
 	rso_cfg = wlan_cm_get_rso_config(vdev);
 	if (!rso_cfg)
 		return QDF_STATUS_E_NULL_VALUE;
@@ -677,7 +680,8 @@ QDF_STATUS cm_roam_sync_event_handler_cb(struct wlan_objmgr_vdev *vdev,
 					  QDF_ROAM_SYNCH));
 
 	if (MLME_IS_ROAM_SYNCH_IN_PROGRESS(psoc, sync_ind->roamed_vdev_id) &&
-	    !is_multi_link_roam(sync_ind)) {
+	    !is_multi_link_roam(sync_ind) &&
+	    !is_host_4way_hs_supported) {
 		mlme_err("vdev:%d Ignoring RSI as its already in progress on roamed vdev:%d",
 			 vdev_id, sync_ind->roamed_vdev_id);
 		return QDF_STATUS_E_FAILURE;
