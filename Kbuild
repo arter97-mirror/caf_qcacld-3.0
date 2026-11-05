@@ -3600,6 +3600,11 @@ ifeq ($(findstring yes, $(found)), yes)
 ccflags-y += -DCFG80211_MLO_KEY_OPERATION_SUPPORT
 endif
 
+found = $(shell if [ -f "$(srctree)/include/linux/wakeup_reason.h" ] && grep -qF "log_abnormal_wakeup_reason" "$(srctree)/include/linux/wakeup_reason.h"; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DWLAN_FEATURE_WAKEUP_REASON
+endif
+
 found = $(shell if grep -qF "struct link_station_parameters" $(srctree)/include/net/cfg80211.h; then echo "yes"; else echo "no"; fi;)
 ifeq ($(findstring yes, $(found)), yes)
 ccflags-y += -DCFG80211_LINK_STA_PARAMS_PRESENT

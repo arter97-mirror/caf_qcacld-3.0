@@ -2753,6 +2753,11 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
 
     feature_grep_map = [
         {
+            "pattern": "log_abnormal_wakeup_reason",
+            "file": "include/linux/wakeup_reason.h",
+            "flag": "WLAN_FEATURE_WAKEUP_REASON",
+        },
+        {
             "pattern": "nl80211_validate_key_link_id",
             "file": "net/wireless/nl80211.c",
             "flag": "CFG80211_MLO_KEY_OPERATION_SUPPORT",
