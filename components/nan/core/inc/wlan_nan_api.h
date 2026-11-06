@@ -672,6 +672,65 @@ static inline uint32_t wlan_get_nan_config(struct wlan_objmgr_psoc *psoc)
 
 	return nan_obj->cfg_param.nan_config;
 }
+
+struct nan_add_func_params;
+struct nan_del_func_params;
+
+/**
+ * nan_discovery_add_func_req() - Process NAN discovery add function request
+ * @psoc: psoc object
+ * @params: NAN add function parameters with cookie
+ *
+ * This function:
+ * 1. Validates parameters
+ * 2. Creates and stores function entry with cookie
+ * 3. Calls tx_ops to send request to firmware
+ *
+ * Return: QDF_STATUS
+ */
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_add_func_params *params);
+
+/**
+ * nan_free_func_params() - Free heap-allocated fields in nan_add_func_params
+ * @params: pointer to nan_add_func_params whose buffers should be freed
+ *
+ * Frees all heap-allocated variable-length fields and nulls the pointers,
+ * making it safe to call more than once.
+ */
+void nan_free_func_params(struct nan_add_func_params *params);
+
+/**
+ * nan_discovery_del_func_req() - Post NAN del function request to scheduler
+ * @psoc: psoc object
+ * @params: del function parameters
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_discovery_del_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_del_func_params *params);
+#else
+static inline
+QDF_STATUS nan_discovery_add_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_add_func_params *params)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline
+void nan_free_func_params(struct nan_add_func_params *params)
+{
+}
+
+static inline
+QDF_STATUS nan_discovery_del_func_req(struct wlan_objmgr_psoc *psoc,
+				      struct nan_del_func_params *params)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
+
 #else /* WLAN_FEATURE_NAN */
 static inline QDF_STATUS nan_init(void)
 {

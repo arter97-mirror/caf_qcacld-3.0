@@ -40600,6 +40600,140 @@ static int wlan_hdd_cfg80211_nan_change_conf(struct wiphy *wiphy,
 }
 #endif
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * __wlan_hdd_cfg80211_add_nan_func() - Add NAN discovery function
+ * @adapter: Pointer to HDD adapter for the NAN interface
+ * @wiphy: Pointer to wireless hardware device
+ * @wdev: Pointer to wireless device
+ * @nan_func: Pointer to NAN function configuration to be added
+ *
+ * This function adds a NAN discovery function (publish, subscribe, or
+ * follow-up) to the driver. It validates the request, stores the function
+ * configuration, and sends the command to firmware for activation.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int __wlan_hdd_cfg80211_add_nan_func(struct hdd_adapter *adapter,
+					    struct wiphy *wiphy,
+					    struct wireless_dev *wdev,
+					    struct cfg80211_nan_func *nan_func)
+{
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	int ret;
+
+	hdd_enter();
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		return ret;
+
+	if (hdd_get_conparam() == QDF_GLOBAL_FTM_MODE) {
+		HDD_LOG_FTM_MODE_CHECK();
+		return -EINVAL;
+	}
+
+	if (adapter->device_mode != QDF_NAN_DISC_MODE) {
+		hdd_err("Invalid device mode: %d", adapter->device_mode);
+		return -EINVAL;
+	}
+
+	if (!ucfg_is_nan_disc_active(hdd_ctx->psoc)) {
+		hdd_err("NAN discovery not started");
+		return -EINVAL;
+	}
+
+	if (!nan_func) {
+		hdd_err("nan_func is NULL");
+		return -EINVAL;
+	}
+
+	ret = os_if_nan_add_func(hdd_ctx->psoc, adapter->deflink->vdev_id,
+				 nan_func);
+	if (ret) {
+		hdd_err("os_if_nan_add_func failed: %d", ret);
+		return ret;
+	}
+
+	hdd_debug("NAN function added successfully, instance_id: %d",
+		  nan_func->instance_id);
+
+	hdd_exit();
+	return 0;
+}
+
+/**
+ * wlan_hdd_cfg80211_add_nan_func() - Add NAN function
+ * @wiphy: Pointer to wireless hardware description
+ * @wdev: Pointer to wireless device
+ * @nan_func: Pointer to NAN function configuration
+ *
+ * This is the cfg80211 callback function for adding a NAN discovery function.
+ * It provides synchronization protection using osif_vdev_sync operations and
+ * calls the internal __wlan_hdd_cfg80211_add_nan_func() function to perform
+ * the actual add operation.
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+static int wlan_hdd_cfg80211_add_nan_func(struct wiphy *wiphy,
+					  struct wireless_dev *wdev,
+					  struct cfg80211_nan_func *nan_func)
+{
+	struct net_device *dev = hdd_wdev_get_netdev(wdev);
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct osif_vdev_sync *vdev_sync;
+	int errno;
+
+	errno = osif_vdev_sync_wdev_op_start(wdev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_add_nan_func(adapter, wiphy, wdev,
+						 nan_func);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+
+static void wlan_hdd_cfg80211_del_nan_func(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   u64 cookie)
+{
+	struct net_device *dev = hdd_wdev_get_netdev(wdev);
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	int ret = 0;
+
+	hdd_enter_dev(dev);
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		goto out;
+
+	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
+		HDD_LOG_FTM_MODE_CHECK();
+		goto out;
+	}
+
+	if (adapter->device_mode != QDF_NAN_DISC_MODE) {
+		hdd_err("Invalid device mode: %d", adapter->device_mode);
+		goto out;
+	}
+
+	if (!adapter->deflink) {
+		hdd_err("deflink is NULL");
+		goto out;
+	}
+
+	ret = os_if_nan_del_func(hdd_ctx->psoc,
+				 adapter->deflink->vdev_id, cookie);
+	if (ret)
+		hdd_err("os_if_nan_del_func failed: %d", ret);
+out:
+	hdd_exit();
+}
+#else
 static int wlan_hdd_cfg80211_add_nan_func(struct wiphy *wiphy,
 					  struct wireless_dev *wdev,
 					  struct cfg80211_nan_func *nan_func)
@@ -40612,6 +40746,7 @@ static void wlan_hdd_cfg80211_del_nan_func(struct wiphy *wiphy,
 					   u64 cookie)
 {
 }
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 #endif
 
 #if defined(CFG80211_PD_SUPPORT) && defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)

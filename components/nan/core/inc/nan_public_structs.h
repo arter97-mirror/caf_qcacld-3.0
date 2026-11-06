@@ -204,12 +204,16 @@ enum nan_disable_req_type {
  * @NAN_ENABLE_REQ: Request type for enabling the NAN Discovery
  * @NAN_DISABLE_REQ: Request type for disabling the NAN Discovery
  * @NAN_CHANGE_CONF_REQ: Request type for changing NAN configuration
+ * @NAN_ADD_FUNC_REQ: NAN add function request
+ * @NAN_DEL_FUNC_REQ: NAN delete function request (OFFLOAD_MODE only)
  */
 enum nan_discovery_msg_type {
 	NAN_GENERIC_REQ = 0,
 	NAN_ENABLE_REQ  = 1,
 	NAN_DISABLE_REQ = 2,
 	NAN_CHANGE_CONF_REQ = 3,
+	NAN_ADD_FUNC_REQ = 4,
+	NAN_DEL_FUNC_REQ = 5,
 };
 
 /**
@@ -779,6 +783,9 @@ struct nan_datapath_update_config {
  * @nan_event_id_disable_rsp: NAN Disable Response event ID
  * @nan_event_id_cluster_started: NAN started new cluster event ID
  * @nan_event_id_cluster_joined: NAN joined existing cluster event ID
+ * @nan_event_id_disc_service_rsp: NAN event indicating service discovery
+ * @nan_event_id_disc_match: NAN event indicating service match
+ * @nan_event_id_disc_service_req_terminated: NAN function delete event ID
  */
 enum nan_event_id_types {
 	nan_event_id_error_rsp = 0,
@@ -789,6 +796,9 @@ enum nan_event_id_types {
 	nan_event_id_disable_rsp,
 	nan_event_id_cluster_started,
 	nan_event_id_cluster_joined,
+	nan_event_id_disc_service_rsp,
+	nan_event_id_disc_match,
+	nan_event_id_disc_service_req_terminated,
 };
 
 /**
@@ -1274,6 +1284,264 @@ struct nan_datapath_host_event {
 	bool ndp_termination_in_progress;
 };
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * enum nan_function_type - NAN function type
+ * @NAN_FUNC_TYPE_PUBLISH: Publish function
+ * @NAN_FUNC_TYPE_SUBSCRIBE: Subscribe function
+ * @NAN_FUNC_TYPE_FOLLOW_UP: Follow-up function
+ * @NAN_FUNC_TYPE_MAX: Max value for boundary checking
+ *
+ * Maps to nl80211_nan_function_type in kernel
+ */
+enum nan_function_type {
+	NAN_FUNC_TYPE_PUBLISH = 0,
+	NAN_FUNC_TYPE_SUBSCRIBE = 1,
+	NAN_FUNC_TYPE_FOLLOW_UP = 2,
+	NAN_FUNC_TYPE_MAX = 3
+};
+
+/**
+ * enum nan_func_publish_type - NAN publish transmission type
+ * @NAN_FUNC_PUBLISH_TYPE_UNSOLICITED: Unsolicited transmission
+ * @NAN_FUNC_PUBLISH_TYPE_SOLICITED: Solicited transmission
+ * @NAN_FUNC_PUBLISH_TYPE_UNSOLICITED_SOLICITED: Both unsolicited and solicited
+ * @NAN_FUNC_PUBLISH_TYPE_MAX: Max value for boundary checking
+ *
+ * Maps to nl80211_nan_publish_type in kernel
+ */
+enum nan_func_publish_type {
+	NAN_FUNC_PUBLISH_TYPE_UNSOLICITED = 0,
+	NAN_FUNC_PUBLISH_TYPE_SOLICITED = 1,
+	NAN_FUNC_PUBLISH_TYPE_UNSOLICITED_SOLICITED = 2,
+	NAN_FUNC_PUBLISH_TYPE_MAX = 3
+};
+
+/**
+ * struct nan_func_filter - NAN function Rx/Tx filter
+ * @filter: Pointer to filter content (allocated)
+ * @len: Length of filter in bytes
+ *
+ * Maps to cfg80211_nan_func_filter in kernel. Each filter is a byte pattern
+ * used for matching service discovery frames.
+ */
+struct nan_func_filter {
+	uint8_t *filter;
+	uint8_t len;
+};
+
+/**
+ * struct nan_add_func_params - Internal NAN discovery function parameters
+ * @type: Function type (PUBLISH/SUBSCRIBE/FOLLOW_UP)
+ * @service_id: 6-byte service identifier for matching
+ * @instance_id: Unique function identifier (1-255)
+ * @publish_type: Solicited or unsolicited publication
+ * @close_range: Restrict discovery to close proximity devices
+ * @publish_bcast: Publish in broadcast vs unicast beacons
+ * @subscribe_active: Active (query) vs passive (listen) subscribe
+ * @followup_id: Local function instance ID for follow-up
+ * @followup_reqid: Peer requestor instance ID from match event
+ * @followup_dest: Peer MAC address for follow-up message
+ * @ttl: Time-to-live in DW intervals (0=infinite)
+ * @serv_spec_info: Application-defined service data
+ * @serv_spec_info_len: Length of service-specific info
+ * @srf_include: SRF is whitelist (true) or blacklist
+ * @srf_bf: Bloom filter for MAC filtering
+ * @srf_bf_len: Bloom filter length in bytes
+ * @srf_bf_idx: Bloom filter index identifier
+ * @srf_macs: Explicit MAC address array
+ * @srf_num_macs: Number of MAC addresses in array
+ * @rx_filters: Flat byte buffer of RX match filters, each encoded as
+ *              [len (1 byte)][filter data (len bytes)]
+ * @rx_filters_len: Total byte length of rx_filters buffer
+ * @tx_filters: Flat byte buffer of TX match filters, each encoded as
+ *              [len (1 byte)][filter data (len bytes)]
+ * @tx_filters_len: Total byte length of tx_filters buffer
+ * @sdea_ctrl: SDEA control field bitmask (Bit 2: Data Path Required,
+ *             Bit 6: Security Required, Bit 10: GTK Required)
+ * @pairing_bootstrap_methods: Bitmap of supported NAN pairing bootstrap methods
+ * @cipher_suites: Array of NAN cipher suite IDs
+ * @num_cipher_suites: Number of entries in cipher_suites array
+ * @gtk_required: GTK/IGTK/BIGTK protection required for group-addressed frames
+ * @nd_pmk: Pre-shared NAN Data Path PMK (32 bytes)
+ * @nd_pmk_set: If true, nd_pmk contains valid pre-shared ND-PMK
+ * @pairing_setup: Service supports NAN pairing setup
+ * @pairing_cache: Service supports NAN pairing caching
+ * @pairing_verify: Service supports NAN pairing verification using cached NPK
+ * @vdev_id: Virtual device ID for WMI commands
+ * @cookie: unique NAN function identifier
+ * @psoc: psoc object reference (must be released)
+ * @extra_nan_attrs: extra NAN attrs in ieee80211 protocol byte order
+ * @extra_nan_attrs_len: number of valid bytes in extra_nan_attrs
+ */
+struct nan_add_func_params {
+	enum nan_function_type type;
+	uint8_t service_id[NDP_SERVICE_ID_LEN];
+	uint8_t instance_id;
+	enum nan_func_publish_type publish_type;
+	bool close_range;
+	bool publish_bcast;
+	bool subscribe_active;
+	uint8_t followup_id;
+	uint8_t followup_reqid;
+	struct qdf_mac_addr followup_dest;
+	uint32_t ttl;
+	uint8_t *serv_spec_info;
+	uint8_t serv_spec_info_len;
+	bool srf_include;
+	uint8_t *srf_bf;
+	uint8_t srf_bf_len;
+	uint8_t srf_bf_idx;
+	uint8_t *srf_macs;
+	uint8_t srf_num_macs;
+	uint8_t *rx_filters;
+	uint32_t rx_filters_len;
+	uint8_t *tx_filters;
+	uint32_t tx_filters_len;
+	uint16_t sdea_ctrl;
+	uint16_t pairing_bootstrap_methods;
+	uint32_t *cipher_suites;
+	uint8_t num_cipher_suites;
+	bool gtk_required;
+	uint8_t nd_pmk[NDP_PMK_LEN];
+	bool nd_pmk_set;
+	bool pairing_setup;
+	bool pairing_cache;
+	bool pairing_verify;
+	uint8_t vdev_id;
+	uint64_t cookie;
+	struct wlan_objmgr_psoc *psoc;
+	uint8_t *extra_nan_attrs;
+	uint32_t extra_nan_attrs_len;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * struct nan_del_func_params - Parameters for deleting a NAN discovery function
+ * @psoc: PSOC object reference
+ * @cookie: kernel cookie identifying the function (for logging)
+ * @instance_id: firmware-assigned instance ID to cancel
+ * @type: function type (NAN_FUNC_TYPE_PUBLISH or NAN_FUNC_TYPE_SUBSCRIBE)
+ * @vdev_id: vdev ID
+ */
+struct nan_del_func_params {
+	struct wlan_objmgr_psoc *psoc;
+	uint64_t cookie;
+	uint8_t instance_id;
+	enum nan_function_type type;
+	uint8_t vdev_id;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * struct nan_disc_service_rsp_event - NAN discovery service response event
+ * @vdev_id: vdev ID
+ * @instance_id: FW-assigned instance ID (1-255)
+ * @status: Response status (0 = success)
+ * @cookie: Unique identifier for the function
+ *
+ * This structure is populated by WMI layer and used by NAN core layer.
+ * NAN core layer should NEVER access WMI structures directly.
+ */
+struct nan_disc_service_rsp_event {
+	uint32_t vdev_id;
+	uint32_t instance_id;
+	uint32_t status;
+	uint64_t cookie;
+};
+
+/**
+ * struct nan_disc_match_event - NAN discovery match event
+ * @vdev_id: vdev ID
+ * @cookie: Cookie from service response
+ * @inst_id: Local instance ID
+ * @peer_inst_id: Peer instance ID
+ * @type: Match type (PUBLISH/SUBSCRIBE/FOLLOW_UP)
+ * @sdea_ctrl: SDEA control field
+ * @bootstrap_methods: Pairing bootstrap methods bitmap
+ * @num_cipher_suites: Number of cipher suites
+ * @data_path: Data path required flag
+ * @gtk_required: GTK protection required flag
+ * @pairing_setup: Pairing setup support flag
+ * @pairing_cache: Pairing cache support flag
+ * @pairing_verify: Pairing verify support flag
+ * @rssi: RSSI in dBm
+ * @rssi_valid: RSSI validity flag
+ * @peer_addr: Peer NMI MAC address
+ * @service_id: Service ID (6 bytes)
+ * @serv_spec_info_len: Service specific info length
+ * @serv_spec_info: Service specific info
+ * @cipher_suites: Array of cipher suite IDs
+ * @scid_len: SCID length
+ * @scid: Secure context ID
+ * @extra_info_len: Extended SSI length
+ * @extra_info: Extended service specific info
+ * @ies_len: IEs blob length
+ * @ies: Raw IEs blob
+ *
+ */
+struct nan_disc_match_event {
+	uint32_t vdev_id;
+	uint64_t cookie;
+	uint32_t inst_id;
+	uint32_t peer_inst_id;
+	uint32_t type;
+	uint32_t sdea_ctrl;
+	uint32_t bootstrap_methods;
+	uint32_t num_cipher_suites;
+	uint32_t data_path;
+	uint32_t gtk_required;
+	uint32_t pairing_setup;
+	uint32_t pairing_cache;
+	uint32_t pairing_verify;
+	int32_t  rssi;
+	uint32_t rssi_valid;
+	struct qdf_mac_addr peer_addr;
+	uint8_t service_id[NDP_SERVICE_ID_LEN];
+	uint32_t serv_spec_info_len;
+	uint8_t *serv_spec_info;
+	uint32_t *cipher_suites;
+	uint32_t scid_len;
+	uint8_t *scid;
+	uint32_t extra_info_len;
+	uint8_t *extra_info;
+	uint32_t ies_len;
+	uint8_t *ies;
+};
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * enum nan_disc_svc_req_term_reason - termination reason for a NAN disc service
+ * @NAN_DISC_SVC_REQ_TERM_REASON_USER_REQUEST: cancelled by user
+ * @NAN_DISC_SVC_REQ_TERM_REASON_TTL_EXPIRED:  TTL timer fired
+ * @NAN_DISC_SVC_REQ_TERM_REASON_ERROR:        firmware error
+ */
+enum nan_disc_svc_req_term_reason {
+	NAN_DISC_SVC_REQ_TERM_REASON_USER_REQUEST = 0,
+	NAN_DISC_SVC_REQ_TERM_REASON_TTL_EXPIRED  = 1,
+	NAN_DISC_SVC_REQ_TERM_REASON_ERROR        = 2,
+};
+
+/**
+ * struct nan_disc_req_terminated_event
+ * @vdev_id: vdev the service was registered on
+ * @cookie: opaque cookie assigned by FW in service response
+ * @instance_id: instance ID of the terminated function (1-255)
+ * @service_req_type: request type (publish=1, subscribe=2)
+ * @reason: termination reason
+ */
+struct nan_disc_req_terminated_event {
+	uint32_t vdev_id;
+	uint64_t cookie;
+	uint32_t instance_id;
+	uint32_t service_req_type;
+	enum nan_disc_svc_req_term_reason reason;
+};
+#endif
+
 /**
  * struct nan_pasn_peer_ops - structure of pasn peer for nan component
  * @nan_pasn_peer_create_cb: callback to send pasn peer create request
@@ -1328,6 +1596,7 @@ struct nan_pasn_peer_ops {
  * @pasn_peer_ops: structure contains the callbacks for pasn peer
  * concurrency
  * @ndp_update_peer_bw: HDD callback to update peer bandwidth
+ * @os_if_nan_disc_match_ind: Callback to send match event to userspace
  */
 struct nan_callbacks {
 	/* callback to os_if layer from umac */
@@ -1376,6 +1645,10 @@ struct nan_callbacks {
 #ifdef NDP_TX_BW_FLOW_CTRL
 	void (*ndp_update_peer_bw)(uint8_t, struct qdf_mac_addr *,
 				   enum phy_ch_width);
+#endif
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+	void (*os_if_nan_disc_match_ind)(struct wlan_objmgr_vdev *vdev,
+					 struct nan_disc_match_event *match);
 #endif
 };
 

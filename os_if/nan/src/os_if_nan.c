@@ -3442,11 +3442,98 @@ void osif_nan_register_cluster_event_cb(struct wlan_objmgr_psoc *psoc,
 {}
 #endif
 
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+/**
+ * os_if_nan_disc_match_indication() - Send NAN discovery match to userspace
+ * @vdev: vdev object
+ * @match: Match event parameters
+ *
+ * Return: None
+ */
+static void os_if_nan_disc_match_indication(struct wlan_objmgr_vdev *vdev,
+					    struct nan_disc_match_event *match)
+{
+	struct vdev_osif_priv *osif_priv;
+	struct wireless_dev *wdev;
+	struct cfg80211_nan_match_params params = {};
+
+	if (!vdev || !match) {
+		osif_err("Invalid parameters");
+		return;
+	}
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	if (!osif_priv || !osif_priv->wdev) {
+		osif_err("osif_priv or wdev is NULL");
+		return;
+	}
+
+	wdev = osif_priv->wdev;
+
+	osif_debug("NAN Match: inst_id=%u, peer_inst_id=%u, type=%u, peer=" QDF_MAC_ADDR_FMT,
+		   match->inst_id, match->peer_inst_id,
+		   match->type, QDF_MAC_ADDR_REF(match->peer_addr.bytes));
+
+	params.addr = match->peer_addr.bytes;
+	params.inst_id = (uint8_t)match->inst_id;
+	params.peer_inst_id = (uint8_t)match->peer_inst_id;
+	params.info_len = match->serv_spec_info_len;
+	params.info = match->serv_spec_info;
+	params.extra_info_len = (uint8_t)match->extra_info_len;
+	params.extra_info = match->extra_info;
+	params.ies_len = (uint16_t)match->ies_len;
+	params.ies = match->ies;
+	params.sdea_ctrl = (uint16_t)match->sdea_ctrl;
+	params.bootstrap_methods = (uint16_t)match->bootstrap_methods;
+	params.cipher_suites = match->cipher_suites;
+	params.num_cipher_suites = (uint8_t)match->num_cipher_suites;
+	params.pairing_setup = match->pairing_setup;
+	params.pairing_cache = match->pairing_cache;
+	params.pairing_verify = match->pairing_verify;
+	params.rssi = match->rssi;
+	params.rssi_valid = match->rssi_valid;
+	params.cookie = match->cookie;
+
+	switch (match->type) {
+	case NAN_FUNC_TYPE_PUBLISH:
+		params.type = NL80211_NAN_FUNC_PUBLISH;
+		break;
+	case NAN_FUNC_TYPE_SUBSCRIBE:
+		params.type = NL80211_NAN_FUNC_SUBSCRIBE;
+		break;
+	case NAN_FUNC_TYPE_FOLLOW_UP:
+		params.type = NL80211_NAN_FUNC_FOLLOW_UP;
+		break;
+	default:
+		osif_err("Unknown NAN disc match type: %u", match->type);
+		return;
+	}
+	cfg80211_nan_match(wdev, &params, GFP_KERNEL);
+
+	osif_debug("NAN match indication sent to userspace");
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE && WLAN_FEATURE_NAN */
+
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) && defined(WLAN_FEATURE_NAN)
+static
+void osif_nan_register_disc_match_cb(struct wlan_objmgr_psoc *psoc,
+				     struct nan_callbacks *cb_obj)
+{
+	cb_obj->os_if_nan_disc_match_ind = os_if_nan_disc_match_indication;
+}
+#else
+static inline
+void osif_nan_register_disc_match_cb(struct wlan_objmgr_psoc *psoc,
+				     struct nan_callbacks *cb_obj)
+{}
+#endif
+
 int os_if_nan_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 				     struct nan_callbacks *cb_obj)
 {
 	cb_obj->os_if_ndp_event_handler = os_if_nan_datapath_event_handler;
 	cb_obj->os_if_nan_event_handler = os_if_nan_discovery_event_handler;
+	osif_nan_register_disc_match_cb(psoc, cb_obj);
 	osif_nan_register_dw_notif_cb(psoc, cb_obj);
 	osif_nan_register_cluster_event_cb(psoc, cb_obj);
 	return ucfg_nan_register_hdd_callbacks(psoc, cb_obj);
@@ -4775,6 +4862,419 @@ end:
 	return ret;
 }
 #endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
+#if defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+/**
+ * os_if_nan_copy_filter_array() - Encode NAN filter array into a byte buffer
+ * @src: Source filter array from cfg80211
+ * @count: Number of filters
+ * @dst: Output flat byte buffer (allocated here, caller must free)
+ * @dst_len: Total byte length of the allocated buffer
+ *
+ * Each filter is encoded as [len (1 byte)][filter data (len bytes)].
+ *
+ * Return: 0 on success, -ENOMEM on failure
+ */
+static int
+os_if_nan_copy_filter_array(struct cfg80211_nan_func_filter *src,
+			    uint8_t count, uint8_t **dst, uint32_t *dst_len)
+{
+	uint8_t i;
+	uint32_t total = 0;
+	uint8_t *p;
+	uint8_t *end;
+
+	*dst = NULL;
+	*dst_len = 0;
+
+	if (!count)
+		return 0;
+
+	if (!src) {
+		osif_err("NAN filter src is NULL with count %u", count);
+		return -EINVAL;
+	}
+
+	for (i = 0; i < count; i++) {
+		if (src[i].len && !src[i].filter) {
+			osif_err("NAN filter[%u] has len %u but NULL data",
+				 i, src[i].len);
+			return -EINVAL;
+		}
+		total += 1 + src[i].len;
+	}
+
+	*dst = qdf_mem_malloc(total);
+	if (!*dst)
+		return -ENOMEM;
+
+	p = *dst;
+	end = p + total;
+	for (i = 0; i < count; i++) {
+		if (p + 1 + src[i].len > end) {
+			osif_err("NAN filter[%u] exceeds allocated buffer", i);
+			qdf_mem_free(*dst);
+			*dst = NULL;
+			return -EINVAL;
+		}
+		*p++ = src[i].len;
+		if (src[i].len)
+			qdf_mem_copy(p, src[i].filter, src[i].len);
+		p += src[i].len;
+	}
+	*dst_len = total;
+	return 0;
+}
+
+/**
+ * os_if_nan_copy_func_params() - Copy cfg80211_nan_func
+ * @nan_func: Source cfg80211_nan_func from kernel
+ * @params: Destination nan_add_func_params
+ *
+ * Deep copies all parameters from kernel structure to driver structure,
+ * including dynamic allocation of variable-length fields.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int os_if_nan_copy_func_params(struct cfg80211_nan_func *nan_func,
+				      struct nan_add_func_params *params)
+{
+	int ret = 0;
+
+	params->cookie = nan_func->cookie;
+	qdf_mem_copy(params->service_id, nan_func->service_id,
+		     NDP_SERVICE_ID_LEN);
+	params->instance_id = nan_func->instance_id;
+	params->ttl = nan_func->ttl;
+
+	switch (nan_func->type) {
+	case NL80211_NAN_FUNC_PUBLISH:
+		params->type = NAN_FUNC_TYPE_PUBLISH;
+		break;
+	case NL80211_NAN_FUNC_SUBSCRIBE:
+		params->type = NAN_FUNC_TYPE_SUBSCRIBE;
+		break;
+	case NL80211_NAN_FUNC_FOLLOW_UP:
+		params->type = NAN_FUNC_TYPE_FOLLOW_UP;
+		break;
+	default:
+		osif_err("Invalid function type: %d", nan_func->type);
+		return -EINVAL;
+	}
+
+	params->publish_type = 0;
+	if (params->type == NAN_FUNC_TYPE_PUBLISH) {
+		switch (nan_func->publish_type) {
+		case NL80211_NAN_SOLICITED_PUBLISH:
+			params->publish_type = NAN_FUNC_PUBLISH_TYPE_SOLICITED;
+			break;
+		case NL80211_NAN_UNSOLICITED_PUBLISH:
+			params->publish_type = NAN_FUNC_PUBLISH_TYPE_UNSOLICITED;
+			break;
+		case NL80211_NAN_SOLICITED_PUBLISH | NL80211_NAN_UNSOLICITED_PUBLISH:
+			params->publish_type =
+					NAN_FUNC_PUBLISH_TYPE_UNSOLICITED_SOLICITED;
+			break;
+		default:
+			osif_err("Invalid publish_type bitmask: %u",
+				 nan_func->publish_type);
+			return -EINVAL;
+		}
+	}
+
+	params->close_range = nan_func->close_range;
+	params->publish_bcast = nan_func->publish_bcast;
+
+	/* Copy subscribe parameters */
+	params->subscribe_active = nan_func->subscribe_active;
+
+	/* Copy follow-up parameters */
+	params->followup_id = nan_func->followup_id;
+	params->followup_reqid = nan_func->followup_reqid;
+	qdf_mem_copy(params->followup_dest.bytes, nan_func->followup_dest.addr,
+		     QDF_MAC_ADDR_SIZE);
+
+	/* Copy service specific info */
+	if (nan_func->serv_spec_info_len > 0) {
+		params->serv_spec_info =
+			qdf_mem_malloc(nan_func->serv_spec_info_len);
+		if (!params->serv_spec_info) {
+			ret = -ENOMEM;
+			goto cleanup;
+		}
+		qdf_mem_copy(params->serv_spec_info, nan_func->serv_spec_info,
+			     nan_func->serv_spec_info_len);
+		params->serv_spec_info_len = nan_func->serv_spec_info_len;
+	}
+
+	/* Copy SRF parameters */
+	params->srf_include = nan_func->srf_include;
+	params->srf_bf_idx = nan_func->srf_bf_idx;
+
+	if (nan_func->srf_bf_len > 0) {
+		params->srf_bf = qdf_mem_malloc(nan_func->srf_bf_len);
+		if (!params->srf_bf) {
+			ret = -ENOMEM;
+			goto cleanup;
+		}
+		qdf_mem_copy(params->srf_bf, nan_func->srf_bf,
+			     nan_func->srf_bf_len);
+		params->srf_bf_len = nan_func->srf_bf_len;
+	}
+
+	if (nan_func->srf_num_macs > 0) {
+		if (nan_func->srf_num_macs > U8_MAX) {
+			osif_err("srf_num_macs %d out of driver range [0, 255]",
+				 nan_func->srf_num_macs);
+			ret = -EINVAL;
+			goto cleanup;
+		}
+		params->srf_macs = qdf_mem_malloc
+					(nan_func->srf_num_macs * QDF_MAC_ADDR_SIZE);
+		if (!params->srf_macs) {
+			ret = -ENOMEM;
+			goto cleanup;
+		}
+		qdf_mem_copy(params->srf_macs, nan_func->srf_macs,
+			     nan_func->srf_num_macs * QDF_MAC_ADDR_SIZE);
+		params->srf_num_macs = (uint8_t)nan_func->srf_num_macs;
+	}
+
+	/* Copy RX filters array */
+	ret = os_if_nan_copy_filter_array(nan_func->rx_filters,
+					  nan_func->num_rx_filters,
+					  &params->rx_filters,
+					  &params->rx_filters_len);
+	if (ret)
+		goto cleanup;
+
+	/* Copy TX filters array */
+	ret = os_if_nan_copy_filter_array(nan_func->tx_filters,
+					  nan_func->num_tx_filters,
+					  &params->tx_filters,
+					  &params->tx_filters_len);
+	if (ret)
+		goto cleanup;
+
+	params->pairing_cache = nan_func->pairing_cache;
+	params->pairing_verify = nan_func->pairing_verify;
+	params->pairing_setup = nan_func->pairing_setup;
+	params->sdea_ctrl = nan_func->sdea_ctrl;
+	params->gtk_required = !!(nan_func->sdea_ctrl & BIT(10));
+	params->pairing_bootstrap_methods = nan_func->pairing_bootstrap_methods;
+
+	/* Copy ND-PMK if set */
+	params->nd_pmk_set = nan_func->nd_pmk_set;
+	if (nan_func->nd_pmk_set)
+		qdf_mem_copy(params->nd_pmk, nan_func->nd_pmk, NDP_PMK_LEN);
+
+	/* Copy cipher suites array */
+	if (nan_func->num_cipher_suites > 0) {
+		uint8_t num_cipher_suites = nan_func->num_cipher_suites;
+
+		params->cipher_suites =
+			qdf_mem_malloc(num_cipher_suites * sizeof(uint32_t));
+		if (!params->cipher_suites) {
+			ret = -ENOMEM;
+			goto cleanup;
+		}
+
+		qdf_mem_copy(params->cipher_suites, nan_func->cipher_suites,
+			     nan_func->num_cipher_suites * sizeof(uint32_t));
+		params->num_cipher_suites = nan_func->num_cipher_suites;
+	}
+
+	return 0;
+
+cleanup:
+	nan_free_func_params(params);
+	return ret;
+}
+
+/**
+ * os_if_nan_add_func() - Add a NAN discovery service function
+ * @psoc: Pointer to PSOC object
+ * @vdev_id: VDEV ID of the NAN discovery interface
+ * @nan_func: NAN function configuration from cfg80211 layer
+ *
+ * Deep-copies all kernel NAN function parameters into driver-internal
+ * structures, posts an asynchronous add-function request to the NAN
+ * scheduler, and blocks until a firmware acknowledgment is received
+ * or the request times out.
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+int os_if_nan_add_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       struct cfg80211_nan_func *nan_func)
+{
+	struct nan_add_func_params params = {0};
+	struct osif_request *request = NULL;
+	struct nan_psoc_priv_obj *psoc_obj = NULL;
+	struct nan_vdev_priv_obj *vdev_nan_obj;
+	struct wlan_objmgr_vdev *vdev;
+	int ret;
+	QDF_STATUS status;
+
+	if (!psoc) {
+		osif_err("psoc is NULL");
+		return -EINVAL;
+	}
+
+	ret = os_if_nan_copy_func_params(nan_func, &params);
+	if (ret) {
+		osif_err("Failed to copy parameters: %d", ret);
+		return ret;
+	}
+
+	params.vdev_id = vdev_id;
+
+	static const struct osif_request_params request_params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_SER_CMD_TIMEOUT,
+	};
+
+	/* Allocate osif_request for blocking wait */
+	request = osif_request_alloc(&request_params);
+	if (!request) {
+		osif_err("Failed to allocate osif_request");
+		ret = -ENOMEM;
+		goto cleanup;
+	}
+
+	psoc_obj = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_obj) {
+		osif_err("psoc_nan_obj is null");
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	psoc_obj->nan_add_func_req_ctx = osif_request_cookie(request);
+
+	status = nan_discovery_add_func_req(psoc, &params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Failed to send add func request: %d", status);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	ret = osif_request_wait_for_response(request);
+	if (ret) {
+		osif_err("Wait for response failed: %d", ret);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id, WLAN_NAN_ID);
+	if (!vdev) {
+		osif_err("vdev is NULL for vdev_id %u", vdev_id);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	vdev_nan_obj = nan_get_vdev_priv_obj(vdev);
+	if (!vdev_nan_obj) {
+		osif_err("vdev nan priv obj is NULL for vdev_id %u",
+			 vdev_id);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	nan_func->instance_id = vdev_nan_obj->nan_disc_func_instance_id;
+
+	qdf_spin_lock_bh(&vdev_nan_obj->lock);
+	vdev_nan_obj->nan_disc_func_cookie = nan_func->cookie;
+	qdf_spin_unlock_bh(&vdev_nan_obj->lock);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+cleanup:
+	if (request)
+		osif_request_put(request);
+	if (psoc_obj)
+		psoc_obj->nan_add_func_req_ctx = NULL;
+	qdf_mem_zero(params.nd_pmk, NDP_PMK_LEN);
+	nan_free_func_params(&params);
+	return ret;
+}
+
+int os_if_nan_del_func(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		       u64 cookie)
+{
+	struct nan_del_func_params params = {0};
+	struct osif_request *request;
+	struct nan_psoc_priv_obj *psoc_obj;
+	struct nan_vdev_priv_obj *vdev_nan_obj;
+	struct wlan_objmgr_vdev *vdev;
+	QDF_STATUS status;
+	int ret;
+
+	static const struct osif_request_params request_params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_SER_CMD_TIMEOUT,
+	};
+
+	if (!psoc) {
+		osif_err("psoc is NULL");
+		return -EINVAL;
+	}
+
+	psoc_obj = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_obj) {
+		osif_err("psoc_nan_obj is null");
+		return -EINVAL;
+	}
+
+	request = osif_request_alloc(&request_params);
+	if (!request) {
+		osif_err("Failed to allocate osif_request");
+		return -ENOMEM;
+	}
+
+	params.psoc = psoc;
+	params.vdev_id = vdev_id;
+	params.cookie = cookie;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_NAN_ID);
+	if (!vdev) {
+		osif_err("vdev is NULL for vdev_id %u", vdev_id);
+		ret = -EINVAL;
+		goto cleanup;
+	}
+
+	vdev_nan_obj = nan_get_vdev_priv_obj(vdev);
+	if (!vdev_nan_obj) {
+		osif_err("vdev nan priv obj NULL for vdev_id %u", vdev_id);
+		ret = -EINVAL;
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+		goto cleanup;
+	}
+
+	params.instance_id = vdev_nan_obj->nan_disc_func_instance_id;
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	psoc_obj->nan_del_func_req_ctx = osif_request_cookie(request);
+
+	status = nan_discovery_del_func_req(psoc, &params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Failed to send del func request: %d", status);
+		ret = qdf_status_to_os_return(status);
+		goto cleanup;
+	}
+
+	osif_debug("NAN del_func: vdev_id=%u cookie=0x%llx instance_id=%u",
+		   params.vdev_id, params.cookie, params.instance_id);
+
+	ret = osif_request_wait_for_response(request);
+	if (ret)
+		osif_err("Wait for response failed: %d", ret);
+
+cleanup:
+	osif_request_put(request);
+	psoc_obj->nan_del_func_req_ctx = NULL;
+	return ret;
+}
+#endif /* FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
 
 #ifdef WLAN_CHIPSET_STATS
 void
