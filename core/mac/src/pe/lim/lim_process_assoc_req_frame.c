@@ -992,6 +992,13 @@ enum wlan_status_code lim_check_rsn_ie(struct pe_session *session,
 
 	assoc_req->rsno_gen = rsno_sel_id;
 
+	if (assoc_req->rsn.length > sizeof(rsn_ie->info) - 2) {
+		pe_err("RSN IE length %d exceeds max %zu",
+		       assoc_req->rsn.length, sizeof(rsn_ie->info) - 2);
+		qdf_mem_free(rsn_ie);
+		return STATUS_INVALID_IE;
+	}
+
 	rsn_ie->info[0] = WLAN_ELEMID_RSN;
 	rsn_ie->info[1] = assoc_req->rsn.length;
 
