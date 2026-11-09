@@ -237,11 +237,45 @@ bool wlan_dp_cfg_is_affn_override_enabled(struct wlan_dp_psoc_cfg *dp_cfg)
  * Return: None
  */
 void dp_affn_override_init(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_dp_get_affn_override_irq_mask() - Get current override-level IRQ masks
+ * @dp_ctx: DP psoc context
+ * @rx_mask: output RX interrupt CPU mask for current override level
+ * @tx_mask: output TX completion CPU mask for current override level
+ *
+ * Returns the per-level RX and TX masks that dp_set_affinity_override()
+ * applied for the current throughput level.
+ */
+static inline void
+wlan_dp_get_affn_override_irq_mask(struct wlan_dp_psoc_context *dp_ctx,
+				   uint32_t *rx_mask, uint32_t *tx_mask)
+{
+	int level = dp_ctx->dp_affn_override_curr_tput_level;
+
+	*rx_mask = 0;
+	*tx_mask = 0;
+	if (level >= DP_AFFN_OVERRIDE_TPUT_LEVEL_IDLE &&
+	    level < DP_AFFN_OVERRIDE_MAX_TPUT_LEVELS) {
+		*rx_mask = dp_ctx->dp_affn_override_params
+				.dp_affn_override_rx_intr_mask[level];
+		*tx_mask = dp_ctx->dp_affn_override_params
+				.dp_affn_override_tx_comp_mask[level];
+	}
+}
 #else
 static inline
 bool wlan_dp_cfg_is_affn_override_enabled(struct wlan_dp_psoc_cfg *dp_cfg)
 {
 	return false;
+}
+
+static inline void
+wlan_dp_get_affn_override_irq_mask(struct wlan_dp_psoc_context *dp_ctx,
+				   uint32_t *rx_mask, uint32_t *tx_mask)
+{
+	*rx_mask = 0;
+	*tx_mask = 0;
 }
 
 static inline void wlan_dp_affn_override_handler(
@@ -317,6 +351,18 @@ wlan_dp_cfg_is_static_irq_affinity_enabled(struct wlan_dp_psoc_cfg *dp_cfg)
 	return dp_cfg->dp_tx_comp_intr_cpumask || dp_cfg->dp_rx_intr_cpumask;
 }
 
+static inline uint32_t
+wlan_dp_cfg_get_rx_intr_cpumask(struct wlan_dp_psoc_cfg *dp_cfg)
+{
+	return dp_cfg->dp_rx_intr_cpumask;
+}
+
+static inline uint32_t
+wlan_dp_cfg_get_tx_intr_cpumask(struct wlan_dp_psoc_cfg *dp_cfg)
+{
+	return dp_cfg->dp_tx_comp_intr_cpumask;
+}
+
 void dp_static_irq_affinity_cfg_init(struct wlan_dp_psoc_cfg *config,
 				     struct wlan_objmgr_psoc *psoc);
 #else
@@ -328,6 +374,18 @@ static inline bool
 wlan_dp_cfg_is_static_irq_affinity_enabled(struct wlan_dp_psoc_cfg *dp_cfg)
 {
 	return false;
+}
+
+static inline uint32_t
+wlan_dp_cfg_get_rx_intr_cpumask(struct wlan_dp_psoc_cfg *dp_cfg)
+{
+	return 0;
+}
+
+static inline uint32_t
+wlan_dp_cfg_get_tx_intr_cpumask(struct wlan_dp_psoc_cfg *dp_cfg)
+{
+	return 0;
 }
 
 static inline void
@@ -1573,5 +1631,13 @@ static inline bool dp_direct_refill_adjust_dyn_rsc_mgmt(qdf_device_t qdf_ctx,
 	return dyn_rx_buf_alloc;
 }
 #endif
+
+/**
+ * wlan_dp_get_ext_grp_irq_cpumask() - Get CPU mask for DP EXT group IRQs.
+ * @dp_ctx: DP psoc context
+ * @cpu_mask: output cpu mask
+ */
+void wlan_dp_get_ext_grp_irq_cpumask(struct wlan_dp_psoc_context *dp_ctx,
+				     qdf_cpu_mask *cpu_mask);
 
 #endif

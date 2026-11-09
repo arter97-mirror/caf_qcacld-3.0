@@ -1662,6 +1662,7 @@ void wlan_dp_affn_override_handler(
 	uint8_t max_count = 0, winner_count = 0;
 	uint64_t threshold, threshold_margin;
 	uint64_t avg_pkt_count = 0;
+	bool level_changed = false;
 
 	/* Store packet count for this sample */
 	sample_idx = dp_ctx->dp_affn_sample_count %
@@ -1711,6 +1712,7 @@ void wlan_dp_affn_override_handler(
 			dp_affn_override_tput_lvl_to_str(winner_level));
 		dp_set_affinity_override(dp_ctx, winner_level);
 		dp_ctx->dp_affn_override_curr_tput_level = winner_level;
+		level_changed = true;
 		goto exit;
 	}
 
@@ -1752,6 +1754,7 @@ void wlan_dp_affn_override_handler(
 			dp_set_affinity_override(dp_ctx, upgrade_target);
 			dp_ctx->dp_affn_override_curr_tput_level =
 							upgrade_target;
+			level_changed = true;
 			goto exit;
 		}
 	}
@@ -1797,6 +1800,7 @@ void wlan_dp_affn_override_handler(
 			dp_set_affinity_override(dp_ctx, downgrade_target);
 			dp_ctx->dp_affn_override_curr_tput_level =
 							downgrade_target;
+			level_changed = true;
 			goto exit;
 		}
 	}
@@ -1805,6 +1809,8 @@ exit:
 	dp_ctx->dp_affn_sample_count = 0;
 	qdf_mem_zero(dp_ctx->dp_affn_sample_winners,
 		     sizeof(dp_ctx->dp_affn_sample_winners));
+	if (level_changed && dp_ctx->dp_ops.dp_pm_qos_refresh)
+		dp_ctx->dp_ops.dp_pm_qos_refresh(dp_ctx->dp_ops.callback_ctx);
 }
 
 #else
@@ -4304,6 +4310,79 @@ void wlan_dp_rx_aggr_dis_req(struct wlan_dp_intf *dp_intf,
 	dp_info("Module: %u disable: %u", id, disable);
 }
 #endif
+
+/**
+ * wlan_dp_get_ext_grp_irq_cpumask() - Get CPU mask for DP EXT group IRQs.
+ * @dp_ctx: DP psoc context
+ * @cpu_mask: output cpu mask
+ *
+ * Returns the union of CPUs the DP EXT group RX/TX ring IRQs are currently
+ * affined to, so callers can scope PM QoS votes precisely.
+ * Priority: static IRQ affinity (rx|tx union) -> load-balancer curr_cpu_mask
+ *           -> affinity override mask -> all online CPUs (fallback).
+ */
+void wlan_dp_get_ext_grp_irq_cpumask(struct wlan_dp_psoc_context *dp_ctx,
+				     qdf_cpu_mask *cpu_mask)
+{
+	uint32_t rx_intr_mask, tx_intr_mask;
+	unsigned int cpu;
+
+	qdf_cpumask_clear(cpu_mask);
+
+	if (wlan_dp_cfg_is_static_irq_affinity_enabled(&dp_ctx->dp_cfg)) {
+		rx_intr_mask = wlan_dp_cfg_get_rx_intr_cpumask(&dp_ctx->dp_cfg);
+		tx_intr_mask = wlan_dp_cfg_get_tx_intr_cpumask(&dp_ctx->dp_cfg);
+		qdf_for_each_possible_cpu(cpu) {
+			if (BIT(cpu) & (rx_intr_mask | tx_intr_mask))
+				qdf_cpumask_set_cpu(cpu, cpu_mask);
+		}
+		if (!qdf_cpumask_empty(cpu_mask)) {
+			dp_info("static IRQ affinity: rx_mask 0x%x tx_mask 0x%x cpu_mask %*pb",
+				rx_intr_mask, tx_intr_mask,
+				qdf_cpumask_pr_args(cpu_mask));
+			return;
+		}
+	}
+
+	wlan_dp_lb_get_curr_cpumask(dp_ctx, cpu_mask);
+	if (!qdf_cpumask_empty(cpu_mask)) {
+		dp_info("load balancer: cpu_mask %*pb",
+			qdf_cpumask_pr_args(cpu_mask));
+		return;
+	}
+
+	if (wlan_dp_cfg_is_affn_override_enabled(&dp_ctx->dp_cfg)) {
+		wlan_dp_get_affn_override_irq_mask(dp_ctx, &rx_intr_mask,
+						   &tx_intr_mask);
+		qdf_for_each_possible_cpu(cpu) {
+			if (BIT(cpu) & (rx_intr_mask | tx_intr_mask))
+				qdf_cpumask_set_cpu(cpu, cpu_mask);
+		}
+		if (!qdf_cpumask_empty(cpu_mask)) {
+			dp_info("affinity override: rx 0x%x tx 0x%x cpu_mask %*pb",
+				rx_intr_mask, tx_intr_mask,
+				qdf_cpumask_pr_args(cpu_mask));
+			return;
+		}
+	}
+
+	if (dp_ctx->dp_cfg.dp_irq_affinity_mask) {
+		qdf_for_each_possible_cpu(cpu) {
+			if (BIT(cpu) & dp_ctx->dp_cfg.dp_irq_affinity_mask)
+				qdf_cpumask_set_cpu(cpu, cpu_mask);
+		}
+		if (!qdf_cpumask_empty(cpu_mask)) {
+			dp_info("irq affinity mask: 0x%x cpu_mask %*pb",
+				dp_ctx->dp_cfg.dp_irq_affinity_mask,
+				qdf_cpumask_pr_args(cpu_mask));
+			return;
+		}
+	}
+
+	qdf_cpumask_copy(cpu_mask, cpu_online_mask);
+	dp_info("fallback: online cpu_mask %*pb",
+		qdf_cpumask_pr_args(cpu_mask));
+}
 
 #ifdef WLAN_FEATURE_TSF_UPLINK_DELAY
 void wlan_dp_dump_periodic_custom_stats_enable_req(struct wlan_dp_link *dp_link,

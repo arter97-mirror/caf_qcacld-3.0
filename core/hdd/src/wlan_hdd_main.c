@@ -13744,6 +13744,9 @@ void hdd_context_destroy(struct hdd_context *hdd_ctx)
 	cfg_release();
 
 	hdd_pm_notifier_deinit(hdd_ctx);
+#if defined(CLD_PM_QOS) && defined(CLD_DEV_PM_QOS)
+	qdf_mutex_destroy(&hdd_ctx->pm_qos_vote_mutex);
+#endif
 	qdf_delayed_work_destroy(&hdd_ctx->psoc_idle_timeout_work);
 	wiphy_free(hdd_ctx->wiphy);
 }
@@ -14385,24 +14388,47 @@ static inline void hdd_pm_qos_update_request(struct hdd_context *hdd_ctx,
 void wlan_hdd_set_pm_qos_request(struct hdd_context *hdd_ctx,
 				 bool pm_qos_request)
 {
-	cpumask_t pm_qos_cpu_mask;
+	qdf_cpu_mask pm_qos_cpu_mask;
 
-	cpumask_clear(&pm_qos_cpu_mask);
+	/*
+	 * pm_qos_vote_mutex serialises flag inspection and
+	 * hdd_pm_qos_update_request against wlan_hdd_pm_qos_refresh_work.
+	 * A mutex is required because dev_pm_qos_update_request (called
+	 * inside hdd_pm_qos_update_request) takes a mutex internally and
+	 * cannot be called under a spinlock.
+	 */
+	qdf_mutex_acquire(&hdd_ctx->pm_qos_vote_mutex);
 	if (pm_qos_request) {
 		hdd_ctx->pm_qos_request = true;
 		if (!hdd_ctx->hbw_requested) {
-			hdd_pm_qos_update_cpu_mask(&pm_qos_cpu_mask, true);
+			/*
+			 * Query DP for the CPUs the EXT group RX ring IRQs are
+			 * currently affined to (load-balancer, static affinity,
+			 * or all online CPUs as fallback). Voting only for
+			 * these CPUs avoids unnecessary latency constraints
+			 * on idle cores.
+			 */
+			ucfg_dp_get_ext_grp_irq_cpumask(hdd_ctx->psoc,
+							&pm_qos_cpu_mask);
+			hdd_debug("PM QoS add: ext grp IRQ cpu_mask %*pb",
+				  qdf_cpumask_pr_args(&pm_qos_cpu_mask));
 			hdd_pm_qos_update_request(hdd_ctx, &pm_qos_cpu_mask);
 			hdd_ctx->hbw_requested = true;
 		}
 	} else {
 		if (hdd_ctx->hbw_requested) {
-			hdd_pm_qos_update_cpu_mask(&pm_qos_cpu_mask, false);
+			/*
+			 * Empty mask triggers the for_each_present_cpu path in
+			 * _hdd_pm_qos_update_request, resetting all CPUs to the
+			 * default latency - the correct full-removal behaviour.
+			 */
+			qdf_cpumask_clear(&pm_qos_cpu_mask);
 			hdd_pm_qos_update_request(hdd_ctx, &pm_qos_cpu_mask);
 			hdd_ctx->hbw_requested = false;
 		}
 		hdd_ctx->pm_qos_request = false;
 	}
+	qdf_mutex_release(&hdd_ctx->pm_qos_vote_mutex);
 }
 #else /* CLD_DEV_PM_QOS */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0))
@@ -14878,6 +14904,37 @@ static inline void wlan_hdd_pm_qos_remove_request(hdd_cb_handle context)
 	hdd_pm_qos_remove_request(hdd_ctx);
 }
 
+#if defined(CLD_PM_QOS) && defined(CLD_DEV_PM_QOS)
+/**
+ * wlan_hdd_pm_qos_refresh_cb() - Re-apply PM QoS after DP IRQ re-affinity.
+ * @context: HDD context
+ *
+ * Called from process context (DP periodic delayed_work) after IRQs are moved
+ * to new CPUs.  Holds pm_qos_vote_mutex to serialise against
+ * wlan_hdd_set_pm_qos_request on the same hdd_context.
+ */
+static void wlan_hdd_pm_qos_refresh_cb(hdd_cb_handle context)
+{
+	struct hdd_context *hdd_ctx = hdd_cb_handle_to_context(context);
+	qdf_cpu_mask pm_qos_cpu_mask;
+
+	if (!hdd_ctx) {
+		hdd_err("hdd_ctx is null");
+		return;
+	}
+
+	qdf_mutex_acquire(&hdd_ctx->pm_qos_vote_mutex);
+	if (hdd_ctx->pm_qos_request && hdd_ctx->hbw_requested) {
+		ucfg_dp_get_ext_grp_irq_cpumask(hdd_ctx->psoc,
+						&pm_qos_cpu_mask);
+		hdd_debug("PM QoS refresh: ext grp IRQ cpu_mask %*pb",
+			  qdf_cpumask_pr_args(&pm_qos_cpu_mask));
+		hdd_pm_qos_update_request(hdd_ctx, &pm_qos_cpu_mask);
+	}
+	qdf_mutex_release(&hdd_ctx->pm_qos_vote_mutex);
+}
+#endif /* CLD_PM_QOS && CLD_DEV_PM_QOS */
+
 /**
  * wlan_hdd_send_mscs_action_frame() - Send MSCS action frame
  * @context: HDD context
@@ -15013,6 +15070,9 @@ static void hdd_dp_register_callbacks(struct hdd_context *hdd_ctx)
 	cb_obj.dp_pm_qos_update_request = wlan_hdd_pm_qos_update_request;
 	cb_obj.dp_pm_qos_add_request = wlan_hdd_pm_qos_add_request;
 	cb_obj.dp_pm_qos_remove_request = wlan_hdd_pm_qos_remove_request;
+#if defined(CLD_PM_QOS) && defined(CLD_DEV_PM_QOS)
+	cb_obj.dp_pm_qos_refresh = wlan_hdd_pm_qos_refresh_cb;
+#endif
 	cb_obj.dp_send_mscs_action_frame = wlan_hdd_send_mscs_action_frame;
 	cb_obj.dp_is_roaming_in_progress = wlan_hdd_is_roaming_in_progress;
 	cb_obj.wlan_dp_display_tx_multiq_stats =
@@ -17303,6 +17363,9 @@ struct hdd_context *hdd_context_create(struct device *dev)
 	}
 
 	hdd_pm_notifier_init(hdd_ctx);
+#if defined(CLD_PM_QOS) && defined(CLD_DEV_PM_QOS)
+	qdf_mutex_create(&hdd_ctx->pm_qos_vote_mutex);
+#endif
 
 	hdd_ctx->parent_dev = dev;
 	hdd_ctx->last_scan_reject_vdev_id = WLAN_UMAC_VDEV_ID_MAX;

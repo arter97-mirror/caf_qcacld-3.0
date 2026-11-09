@@ -1819,6 +1819,14 @@ ucfg_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
 #endif /* FEATURE_STATIC_IRQ_AFFINITY */
 
 /**
+ * ucfg_dp_get_ext_grp_irq_cpumask() - Get CPU mask of EXT group RX ring IRQs.
+ * @psoc: psoc handle
+ * @cpu_mask: output cpu mask populated by this function
+ */
+void ucfg_dp_get_ext_grp_irq_cpumask(struct wlan_objmgr_psoc *psoc,
+				     qdf_cpu_mask *cpu_mask);
+
+/**
  * ucfg_dp_txrx_attach_target() - DP target attach
  * @soc: DP SoC handle
  * @pdev_id: DP pdev id

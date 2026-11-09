@@ -2357,7 +2357,8 @@ struct hdd_tx_powerboost {
  *                 in IP
  * @pm_qos_notifier: Device PM QoS notifier
  * @runtime_pm_prevented: Is PM prevented
- * @pm_qos_lock: Lock for PM QoS data
+ * @pm_qos_lock: Spinlock for runtime-PM prevented flag (irqsave context)
+ * @pm_qos_vote_mutex: Mutex serializing PM QoS vote add/remove/refresh
  * @num_rf_chains: number of rf chains supported by target
  * @ht_tx_stbc_supported: Is HT Tx STBC supported by target
  * @op_ctx: Offloaded packets context
@@ -2640,6 +2641,9 @@ struct hdd_context {
 	int radio_index;
 	bool hbw_requested;
 	bool pm_qos_request;
+#if defined(CLD_PM_QOS) && defined(CLD_DEV_PM_QOS)
+	qdf_mutex_t pm_qos_vote_mutex;
+#endif
 #ifdef WLAN_FEATURE_NAN
 	bool nan_datapath_enabled;
 #endif
