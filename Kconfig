@@ -1913,4 +1913,52 @@ config WLAN_FEATURE_PKT_CAPTURE_V2
 	bool  "Enable CONFIG_WLAN_FEATURE_PKT_CAPTURE_V2"
 	default n
 
+config WLAN_LOG_MSG_COUNT
+	int "Maximum number of host log messages"
+	default 128 if CNSS_ADRASTEA
+	default 256
+
+config WLAN_WMI_CMD_HISTORY_SIZE
+	int "Maximum number of WMI command history entries"
+	default 512 if CNSS_ADRASTEA
+	default 1024
+
+config WLAN_WMI_CMD_CMPL_HISTORY_SIZE
+	int "Maximum number of WMI command completion history entries"
+	default 512 if CNSS_ADRASTEA
+	default 1024
+
+config WLAN_WMI_EVENT_HISTORY_SIZE
+	int "Maximum number of WMI event history entries"
+	default 512 if CNSS_ADRASTEA
+	default 1024
+
+config WLAN_WMI_MGMT_TX_HISTORY_SIZE
+	int "Maximum number of WMI management TX history entries"
+	default 128 if CNSS_ADRASTEA
+	default 256
+
+config WLAN_WMI_MGMT_TX_CMPL_HISTORY_SIZE
+	int "Maximum number of WMI management TX completion history entries"
+	default 128 if CNSS_ADRASTEA
+	default 256
+
+config WLAN_WMI_MGMT_RX_HISTORY_SIZE
+	int "Maximum number of WMI management RX history entries"
+	default 128 if CNSS_ADRASTEA
+	default 256
+
+config WLAN_WMI_DIAG_RX_EVENT_HISTORY_SIZE
+	int "Maximum number of WMI diagnostic RX event history entries"
+	default 128 if CNSS_ADRASTEA
+	default 256
+
+config WLAN_FEATURE_DBGLOG_MSG_STRINGS
+	bool "Enable firmware debug message strings"
+	default n
+
+config MAX_PRINT_CONFIG_SUPPORTED
+	int "Maximum number of print control objects supported"
+	default 1
+
 endif # QCA_CLD_WLAN
