@@ -1554,7 +1554,7 @@ ol_txrx_pdev_post_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id)
 	/* Thermal Mitigation */
 	ol_tx_throttle_init(pdev);
 
-	ol_tso_seg_list_init(pdev, desc_pool_size);
+	ol_tso_seg_list_init_pdev(pdev, desc_pool_size);
 
 	ol_tso_num_seg_list_init(pdev, desc_pool_size);
 
