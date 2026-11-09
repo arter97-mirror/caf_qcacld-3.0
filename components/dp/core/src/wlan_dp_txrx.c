@@ -604,7 +604,8 @@ static void dp_mark_icmp_req_to_fw(struct wlan_dp_psoc_context *dp_ctx,
 {
 	uint64_t curr_time, time_delta;
 	int time_interval_ms = dp_ctx->dp_cfg.icmp_req_to_fw_mark_interval;
-	static uint64_t prev_marked_icmp_time;
+	static uint64_t prev_icmp_req_time;
+	static bool prev_icmp_req_time_valid;
 
 	if (!dp_ctx->dp_cfg.icmp_req_to_fw_mark_interval)
 		return;
@@ -625,12 +626,18 @@ static void dp_mark_icmp_req_to_fw(struct wlan_dp_psoc_context *dp_ctx,
 		return;
 
 	curr_time = qdf_get_log_timestamp();
-	time_delta = curr_time - prev_marked_icmp_time;
-	if (time_delta >= (time_interval_ms *
-			   QDF_LOG_TIMESTAMP_CYCLES_PER_10_US * 100)) {
-		QDF_NBUF_CB_TX_PACKET_TO_FW(nbuf) = 1;
-		prev_marked_icmp_time = curr_time;
+
+	if (prev_icmp_req_time_valid) {
+		time_delta = curr_time - prev_icmp_req_time;
+
+		if (time_delta >= (time_interval_ms *
+				   QDF_LOG_TIMESTAMP_CYCLES_PER_10_US * 100))
+			QDF_NBUF_CB_TX_PACKET_TO_FW(nbuf) = 1;
 	}
+
+	/* Always update, whether or not this packet was marked. */
+	prev_icmp_req_time = curr_time;
+	prev_icmp_req_time_valid = true;
 }
 #else
 static void dp_mark_icmp_req_to_fw(struct wlan_dp_psoc_context *dp_ctx,
