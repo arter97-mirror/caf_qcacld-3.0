@@ -35436,6 +35436,20 @@ static int wlan_hdd_add_key_all_mlo_vdev(mac_handle_t mac_handle,
 				continue;
 			}
 
+			/*
+			 * Slot exists structurally but this link was never
+			 * actually negotiated for this connection (e.g. a
+			 * single-link connection on an MLO-capable vdev set)
+			 * - nothing to key, and deferring here would wrongly
+			 * collide with the real link's link_id.
+			 */
+			if (qdf_is_macaddr_zero(&ap_link_info->ap_link_addr)) {
+				hdd_debug("vdev:%d has no negotiated link, skip key add",
+					  wlan_vdev_get_id(link_vdev));
+				mlo_release_vdev_ref(link_vdev);
+				continue;
+			}
+
 			peer_mac = ap_link_info->ap_link_addr;
 			sta_link_id = ap_link_info->link_id;
 			hdd_debug("Partner_vdev:%d link_id:%d peer_mac: " QDF_MAC_ADDR_FMT,
