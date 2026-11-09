@@ -32916,16 +32916,17 @@ static void wlan_hdd_update_iface_combination(struct hdd_context *hdd_ctx,
 /**
  * wlan_hdd_set_nan_offload_ndp_cap() - set NAN NDP offload capability
  * @hdd_ctx: HDD context
- * @nan_caps: pointer to wiphy NAN capabilities
  *
  * Sets WIPHY_NAN_FLAGS_OFFLOAD_NDP in nan_caps->flags if the firmware
  * supports NAN NDP offload mode.
  *
  * Return: void
  */
-static void wlan_hdd_set_nan_offload_ndp_cap(struct hdd_context *hdd_ctx,
-					     struct wiphy_nan_capa *nan_caps)
+static void wlan_hdd_set_nan_offload_ndp_cap(struct hdd_context *hdd_ctx)
 {
+	struct wiphy_nan_capa *nan_caps;
+
+	nan_caps = &hdd_ctx->wiphy->nan_capa;
 	if (ucfg_nan_is_fw_support_offload_mode(hdd_ctx->psoc)) {
 		nan_caps->flags |= WIPHY_NAN_FLAGS_OFFLOAD_NDP;
 		nan_caps->flags &= ~NL80211_NAN_CAPA_USERSPACE_DE;
@@ -32933,8 +32934,7 @@ static void wlan_hdd_set_nan_offload_ndp_cap(struct hdd_context *hdd_ctx,
 }
 #else
 static inline void
-wlan_hdd_set_nan_offload_ndp_cap(struct hdd_context *hdd_ctx,
-				 struct wiphy_nan_capa *nan_caps)
+wlan_hdd_set_nan_offload_ndp_cap(struct hdd_context *hdd_ctx)
 {
 }
 #endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE */
@@ -32966,7 +32966,7 @@ static void wlan_hdd_set_nan_cap(struct hdd_context *hdd_ctx)
 	}
 
 	nan_caps->flags = caps.flags;
-	wlan_hdd_set_nan_offload_ndp_cap(hdd_ctx, nan_caps);
+	wlan_hdd_set_nan_offload_ndp_cap(hdd_ctx);
 	nan_caps->op_mode = caps.op_mode;
 	nan_caps->n_antennas = caps.n_antennas;
 	nan_caps->max_channel_switch_time = caps.max_channel_switch_time;
