@@ -1954,6 +1954,11 @@ enum wlan_state_ctrl_str_id {
 #define MAX_TGT_HW_NAME_LEN 32
 #define HDD_MAX_IFACE_TYPE 2
 
+#ifdef DRIVER_PASSTHRU_MODE
+#define WLAN_HDD_PASSTHRU_CHAN_HOP_CAP_BIT BIT(0)
+#define WLAN_HDD_PASSTHRU_AMPDU_RA_CAP_BIT BIT(1)
+#endif
+
 /**
  * struct hdd_context - hdd shared driver and psoc/device context
  * @psoc: object manager psoc context
@@ -2163,6 +2168,7 @@ enum wlan_state_ctrl_str_id {
  * @get_sta_user_notif: Get station notifier callback to handle port_id on
  *			userspace application close/abort
  * @usd_adapter: adapter on which USD frames to be forwarded to userspace
+ * @passthru_cap_bitmap: passthru capability bitmap
  */
 struct hdd_context {
 	struct wlan_objmgr_psoc *psoc;
@@ -2467,6 +2473,9 @@ struct hdd_context {
 	struct notifier_block get_sta_user_notif;
 #ifdef FEATURE_WLAN_SUPPORT_USD
 	struct hdd_adapter *usd_adapter;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	uint64_t passthru_cap_bitmap;
 #endif
 };
 
@@ -3306,6 +3315,14 @@ QDF_STATUS hdd_stop_adapter(struct hdd_context *hdd_ctx,
 void hdd_set_station_ops(struct net_device *dev);
 
 /**
+ * hdd_wdev_get_netdev() - Safely obtain net_device from wireless_dev
+ * @wdev: Pointer to wireless_dev structure
+ *
+ * Return: Pointer to net_device or NULL
+ */
+struct net_device *hdd_wdev_get_netdev(struct wireless_dev *wdev);
+
+/**
  * wlan_hdd_get_intf_addr() - Get address for the interface
  * @hdd_ctx: Pointer to hdd context
  * @interface_type: type of the interface for which address is queried
@@ -4049,6 +4066,7 @@ struct hdd_adapter *hdd_get_adapter_by_iface_name(struct hdd_context *hdd_ctx,
  */
 struct hdd_adapter *hdd_get_adapter_by_ifindex(struct hdd_context *hdd_ctx,
 					       uint32_t if_index);
+
 
 enum phy_ch_width hdd_map_nl_chan_width(enum nl80211_chan_width ch_width);
 

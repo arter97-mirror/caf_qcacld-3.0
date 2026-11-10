@@ -59,6 +59,7 @@ first_connection_pcl_table[PM_MAX_NUM_OF_MODE]
 	[PM_P2P_GO_MODE] = {PM_5G,   PM_5G,   PM_5G  },
 	[PM_NAN_DISC_MODE] = {PM_5G, PM_5G, PM_5G},
 	[PM_LL_LT_SAP_MODE] = {PM_5G, PM_5G, PM_5G},
+	[PM_PASSTHRU_MODE] = {PM_NONE, PM_NONE, PM_NONE},
 };
 
 pm_dbs_pcl_second_connection_table_type
@@ -1691,18 +1692,11 @@ bool policy_mgr_is_6G_chan_valid_for_ll_sap(qdf_freq_t freq)
 }
 #ifdef WLAN_FEATURE_11BE_MLO
 uint8_t
-policy_mgr_get_inact_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
+policy_mgr_get_inact_vdev_present_with_freq(struct policy_mgr_psoc_priv_obj *pm_ctx,
 					    qdf_freq_t freq, uint8_t vdev_id)
 {
-	struct policy_mgr_psoc_priv_obj *pm_ctx;
 	uint32_t i;
 	uint8_t scc_vdev_id = WLAN_UMAC_VDEV_ID_MAX;
-
-	pm_ctx = policy_mgr_get_context(psoc);
-	if (!pm_ctx) {
-		policy_mgr_err("Invalid Context");
-		return false;
-	}
 
 	qdf_mutex_acquire(&pm_ctx->qdf_conc_list_lock);
 	for (i = 0; i < MAX_NUMBER_OF_DISABLE_LINK; i++) {
@@ -1720,18 +1714,11 @@ policy_mgr_get_inact_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
 #endif
 
 uint8_t
-policy_mgr_get_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
+policy_mgr_get_vdev_present_with_freq(struct policy_mgr_psoc_priv_obj *pm_ctx,
 				      qdf_freq_t freq, uint8_t vdev_id)
 {
-	struct policy_mgr_psoc_priv_obj *pm_ctx;
 	uint32_t i;
 	uint8_t scc_vdev_id = WLAN_UMAC_VDEV_ID_MAX;
-
-	pm_ctx = policy_mgr_get_context(psoc);
-	if (!pm_ctx) {
-		policy_mgr_err("Invalid Context");
-		return false;
-	}
 
 	qdf_mutex_acquire(&pm_ctx->qdf_conc_list_lock);
 	for (i = 0; i < MAX_NUMBER_OF_CONC_CONNECTIONS; i++) {
@@ -1806,7 +1793,7 @@ static QDF_STATUS policy_mgr_pcl_modification_for_ll_lt_sap(
 			continue;
 		}
 
-		scc_vdev_id = policy_mgr_get_vdev_present_with_freq(psoc,
+		scc_vdev_id = policy_mgr_get_vdev_present_with_freq(pm_ctx,
 								pcl_channels[i],
 								vdev_id);
 		if (scc_vdev_id != WLAN_UMAC_VDEV_ID_MAX) {
@@ -1814,7 +1801,7 @@ static QDF_STATUS policy_mgr_pcl_modification_for_ll_lt_sap(
 			continue;
 		}
 
-		scc_vdev_id = policy_mgr_get_inact_vdev_present_with_freq(psoc,
+		scc_vdev_id = policy_mgr_get_inact_vdev_present_with_freq(pm_ctx,
 								pcl_channels[i],
 								vdev_id);
 		if (scc_vdev_id != WLAN_UMAC_VDEV_ID_MAX) {
@@ -2251,6 +2238,11 @@ enum policy_mgr_one_connection_mode
 			index = PM_NAN_DISC_24_2x2;
 	} else if (PM_LL_LT_SAP_MODE == pm_conc_connection_list[0].mode) {
 		index = PM_LL_LT_SAP_5_2x2;
+	} else if (PM_PASSTHRU_MODE == pm_conc_connection_list[0].mode) {
+		if (WLAN_REG_IS_24GHZ_CH_FREQ(pm_conc_connection_list[0].freq))
+			index = PM_PASSTHRU_24_1x1_2x2;
+		else
+			index = PM_PASSTHRU_5_1x1_2x2;
 	}
 
 	policy_mgr_debug("mode:%d freq:%d chain:%d index:%d",
