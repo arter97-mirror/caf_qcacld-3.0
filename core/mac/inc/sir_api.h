@@ -5209,12 +5209,13 @@ struct wlan_passthru_hecap {
  * @gi_val: guard interval value from tx_rate_cfg
  * @nss: number of spatial streams from tx_rate_cfg
  * @max_mcs: max MCS index
- * @create_only: 1 = NEW (WMI_PEER_CREATE only); 0 = UPDATE (WMI_PEER_ASSOC)
- * @htcap_present: 1 if peer_ht_cap is valid (UPDATE only)
+ * @create_only: 1 = create peer only when capabilities are unavailable;
+ *               0 = create/update peer and send WMI_PEER_ASSOC
+ * @htcap_present: 1 if peer_ht_cap is valid
  * @peer_ht_cap: peer HT caps; byte-copy of sta_info.ht_capa in HDD
- * @vhtcap_present: 1 if peer_vht_cap is valid (UPDATE only)
+ * @vhtcap_present: 1 if peer_vht_cap is valid
  * @peer_vht_cap: peer VHT caps; byte-copy of sta_info.vht_capa in HDD
- * @hecap_present: 1 if peer_he_cap is valid (UPDATE only)
+ * @hecap_present: 1 if peer_he_cap is valid
  * @peer_he_cap: peer HE MAC/PHY caps; byte-copy of sta_info.he_capa in HDD.
  *               MCS/NSS maps are absent (ieee80211_he_cap_elem carries none);
  *               LIM uses self caps for MCS maps, peer caps for MAC/PHY
