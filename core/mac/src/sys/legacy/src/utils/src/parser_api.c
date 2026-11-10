@@ -70,6 +70,7 @@
 #include <wlan_vdev_mgr_utils_api.h>
 #include "cfg_mlme_he_caps.h"
 #include "cfg_ucfg_api.h"
+#include <wlan_dnw_api.h>
 
 #define BW_160 160
 
@@ -1532,12 +1533,16 @@ populate_dot11f_vht_caps(struct mac_context *mac,
 			return QDF_STATUS_SUCCESS;
 		}
 
-		if (wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq)) {
+		if (wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq))
 			pDot11f->supportedChannelWidthSet = 0;
-		} else {
-			if (pe_session->ch_width <= CH_WIDTH_80MHZ)
-				pDot11f->supportedChannelWidthSet = 0;
-		}
+
+		if (pe_session->ch_width < CH_WIDTH_80MHZ ||
+		    (pe_session->ch_width == CH_WIDTH_80MHZ &&
+		     wlan_mlme_get_max_curr_bw(
+				mac->pdev,
+				pe_session->curr_op_freq,
+				pe_session->ch_width) < CH_WIDTH_160MHZ))
+			pDot11f->supportedChannelWidthSet = 0;
 
 		if (pe_session->ht_config.adv_coding_cap)
 			pDot11f->ldpcCodingCap =
@@ -1735,6 +1740,8 @@ populate_dot11f_vht_operation(struct mac_context *mac,
 						band_mask);
 	}
 
+	ch_params.ch_width = wlan_dnw_update_bandwidth(pe_session->vdev,
+						       ch_params.ch_width);
 	if (band == (REG_BAND_2G) && ch_params.ch_width == CH_WIDTH_40MHZ) {
 		if (ch_params.mhz_freq_seg0 ==  pe_session->curr_op_freq + 10)
 			sec_chan_freq = pe_session->curr_op_freq + 20;
@@ -8212,26 +8219,53 @@ populate_dot11f_twt_he_cap(struct mac_context *mac_ctx,
  *
  * Populdate the HE capability IE based on the session.
  */
-QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx, struct pe_session *session,
+QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
+				   struct pe_session *session,
+				   enum QDF_OPMODE opmode, qdf_freq_t freq,
+				   enum phy_ch_width ch_width,
 				   tDot11fIEhe_cap *he_cap)
 {
-	uint8_t *ppet;
+	uint8_t *ppet, nss;
 	uint32_t value = 0;
+	enum phy_ch_width max_ch_width;
 
 	he_cap->present = 1;
+	nss = session ? session->nss : WLAN_MAX_VDEV_NSS;
 
 	if (!session) {
 		qdf_mem_copy(he_cap, &mac_ctx->mlme_cfg->he_caps.dot11_he_cap,
 			     sizeof(tDot11fIEhe_cap));
-		return QDF_STATUS_SUCCESS;
+		if (!freq)
+			goto fill_nss;
+	} else {
+		/** TODO: String items needs attention. **/
+		qdf_mem_copy(he_cap, &session->he_config, sizeof(*he_cap));
+		populate_dot11f_twt_he_cap(mac_ctx, session, he_cap);
+		/*
+		 * If the AP or P2P GO initially starts with an 80 MHz
+		 * bandwidth and later upgrades to 160 MHz, set the HE
+		 * capabilities to reflect a 160 MHz bandwidth.
+		 */
+		if (session->opmode == QDF_STA_MODE ||
+		    session->opmode == QDF_P2P_CLIENT_MODE) {
+			max_ch_width = wlan_mlme_get_max_bw();
+			if ((ch_width == CH_WIDTH_80MHZ) &&
+			    (max_ch_width >= CH_WIDTH_160MHZ))
+				ch_width = CH_WIDTH_160MHZ;
+		}
 	}
 
-	/** TODO: String items needs attention. **/
-	qdf_mem_copy(he_cap, &session->he_config, sizeof(*he_cap));
+	/*
+	 * session can be NULL from this point on (caller supplied
+	 * freq/ch_width directly instead of a session, e.g. passthru
+	 * peer setup) -- use the freq/ch_width params below, never
+	 * session->curr_op_freq or session->ch_width, or this will
+	 * NULL deref.
+	 */
 	if (he_cap->ppet_present) {
 		value = WNI_CFG_HE_PPET_LEN;
 		/* if session is present, populate PPET based on band */
-		if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq))
+		if (!wlan_reg_is_24ghz_ch_freq(freq))
 			qdf_mem_copy(he_cap->ppet.ppe_threshold.ppe_th,
 				     mac_ctx->mlme_cfg->he_caps.he_ppet_5g,
 				     value);
@@ -8246,17 +8280,38 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx, struct pe_sessio
 	} else {
 		he_cap->ppet.ppe_threshold.num_ppe_th = 0;
 	}
-	populate_dot11f_twt_he_cap(mac_ctx, session, he_cap);
 
-	if (wlan_reg_is_5ghz_ch_freq(session->curr_op_freq) ||
-	    wlan_reg_is_6ghz_chan_freq(session->curr_op_freq)) {
-		if (session->ch_width <= CH_WIDTH_80MHZ) {
+	if (WLAN_REG_IS_24GHZ_CH_FREQ(freq)) {
+		he_cap->chan_width_1 = 0;
+		he_cap->chan_width_2 = 0;
+		he_cap->chan_width_3 = 0;
+		he_cap->chan_width_5 = 0;
+		he_cap->chan_width_6 = 0;
+	} else {
+		he_cap->chan_width_0 = 0;
+		he_cap->chan_width_4 = 0;
+		he_cap->chan_width_6 = 0;
+		if (ch_width < CH_WIDTH_40MHZ) {
+			he_cap->chan_width_1 = 0;
 			he_cap->chan_width_2 = 0;
 			he_cap->chan_width_3 = 0;
-		} else if (session->ch_width == CH_WIDTH_160MHZ) {
+		} else if (ch_width <= CH_WIDTH_80MHZ) {
+			he_cap->chan_width_2 = 0;
+			he_cap->chan_width_3 = 0;
+		} else if (ch_width == CH_WIDTH_160MHZ) {
 			he_cap->chan_width_3 = 0;
 		}
 	}
+
+fill_nss:
+	he_cap->rx_he_mcs_map_lt_80 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	he_cap->tx_he_mcs_map_lt_80 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	*(uint16_t *)he_cap->rx_he_mcs_map_160 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	*(uint16_t *)he_cap->tx_he_mcs_map_160 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	*(uint16_t *)he_cap->rx_he_mcs_map_80_80 |=
+					HE_DISABLE_MCS_OVER_NSS(nss);
+	*(uint16_t *)he_cap->tx_he_mcs_map_80_80 |=
+					HE_DISABLE_MCS_OVER_NSS(nss);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -8318,8 +8373,11 @@ populate_dot11f_he_operation(struct mac_context *mac_ctx,
 			     struct pe_session *session, tDot11fIEhe_op *he_op)
 {
 	enum reg_6g_ap_type ap_pwr_type;
+	enum phy_ch_width ch_width;
+
 	qdf_mem_copy(he_op, &session->he_op, sizeof(*he_op));
 
+	ch_width = wlan_dnw_update_bandwidth(session->vdev, session->ch_width);
 	he_op->present = 1;
 	he_op->vht_oper_present = 0;
 	if (session->he_6ghz_band ||
@@ -8327,11 +8385,11 @@ populate_dot11f_he_operation(struct mac_context *mac_ctx,
 	    WLAN_REG_IS_6GHZ_CHAN_FREQ(session->curr_op_freq))) {
 		he_op->oper_info_6g_present = 1;
 		if (session->bssType != eSIR_INFRA_AP_MODE) {
-			he_op->oper_info_6g.info.ch_width = session->ch_width;
+			he_op->oper_info_6g.info.ch_width = ch_width;
 			he_op->oper_info_6g.info.center_freq_seg0 =
 						session->ch_center_freq_seg0;
-			if (session->ch_width == CH_WIDTH_80P80MHZ ||
-			    session->ch_width == CH_WIDTH_160MHZ) {
+			if (ch_width == CH_WIDTH_80P80MHZ ||
+			    ch_width == CH_WIDTH_160MHZ) {
 				he_op->oper_info_6g.info.center_freq_seg1 =
 					session->ch_center_freq_seg1;
 				he_op->oper_info_6g.info.ch_width =
@@ -10563,6 +10621,8 @@ QDF_STATUS populate_dot11f_eht_operation(struct mac_context *mac_ctx,
 	eht_op->eht_op_information_present = 1;
 
 	oper_ch_width = wlan_mlme_get_ap_oper_ch_width(session->vdev);
+	oper_ch_width = wlan_dnw_update_bandwidth(session->vdev,
+						  oper_ch_width);
 	if (oper_ch_width == CH_WIDTH_320MHZ) {
 		eht_op->channel_width = WLAN_EHT_CHWIDTH_320;
 		eht_op->ccfs0 = session->ch_center_freq_seg0;
