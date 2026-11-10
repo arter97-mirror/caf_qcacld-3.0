@@ -1219,7 +1219,7 @@ static void dp_resolve_rx_ol_mode(struct wlan_dp_psoc_context *dp_ctx)
 }
 
 #ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
-#ifdef QCA_WIFI_3_0_ADRASTEA
+#if defined(QCA_WIFI_3_0_ADRASTEA) && !defined(QCA_WIFI_WCN6450)
 /**
  * wlan_dp_gro_rx_ctx_id_remap() - Remap a CE-pipe based Rx context id to a
  *  bounded value
@@ -1259,7 +1259,7 @@ static inline uint8_t wlan_dp_gro_rx_ctx_id_remap(uint8_t rx_ctx_id)
 {
 	return rx_ctx_id;
 }
-#endif /* QCA_WIFI_3_0_ADRASTEA */
+#endif /* QCA_WIFI_3_0_ADRASTEA && !QCA_WIFI_WCN6450 */
 #endif /* WLAN_FEATURE_DYNAMIC_RX_AGGREGATION */
 
 #ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
