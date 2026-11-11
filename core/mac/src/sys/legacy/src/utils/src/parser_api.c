@@ -18190,8 +18190,8 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 
 	/* Must consume exactly all payload bytes */
 	if (parsed_len != uhr_op_payload_len) {
-		pe_err_rl("UHR parse mismatch: parsed %zu, payload %zu",
-			  parsed_len, uhr_op_payload_len);
+		pe_debug_rl("UHR parse mismatch: parsed %zu, payload %zu",
+			    parsed_len, uhr_op_payload_len);
 		return QDF_STATUS_E_PROTO;
 	}
 
@@ -18288,8 +18288,7 @@ sir_convert_probe_frame2_uhr_op_struct(uint8_t *pframe,
 				&p_probe_resp->uhr_op_ie);
 
 		if (QDF_IS_STATUS_ERROR(status)) {
-			/* optionally pe_debug for visibility */
-			pe_err("UHR Op IE parse failed: %d", status);
+			pe_debug("UHR Op IE parse failed: %d", status);
 			return;
 		}
 
@@ -18319,8 +18318,7 @@ sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
 				&bcn_struct->uhr_op_ie);
 
 		if (QDF_IS_STATUS_ERROR(status)) {
-			/* optionally pe_debug for visibility */
-			pe_err("UHR Op IE parse failed: %d", status);
+			pe_debug("UHR Op IE parse failed: %d", status);
 			return;
 		}
 
@@ -18639,8 +18637,7 @@ sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 				&p_assoc_rsp->uhr_cap_ie);
 
 		if (QDF_IS_STATUS_ERROR(status)) {
-			/* optionally pe_debug for visibility */
-			pe_err("UHR Cap IE parse failed: %d", status);
+			pe_debug("UHR Cap IE parse failed: %d", status);
 			return;
 		}
 	}
@@ -18674,8 +18671,7 @@ sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 				&p_assoc_req->uhr_cap_ie);
 
 		if (QDF_IS_STATUS_ERROR(status)) {
-			/* optionally pe_debug for visibility */
-			pe_err("UHR Cap IE parse failed: %d", status);
+			pe_debug("UHR Cap IE parse failed: %d", status);
 			return;
 		}
 	}
@@ -18704,8 +18700,7 @@ sir_convert_probe_frame2_uhr_cap_struct(uint8_t *pframe,
 				&p_probe_resp->uhr_cap_ie);
 
 		if (QDF_IS_STATUS_ERROR(status)) {
-			/* optionally pe_debug for visibility */
-			pe_err("UHR Cap IE parse failed: %d", status);
+			pe_debug("UHR Cap IE parse failed: %d", status);
 			return;
 		}
 	}
