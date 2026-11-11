@@ -39738,8 +39738,9 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 	/* Verify the BW before accepting this request */
 	ch_width = hdd_map_nl_chan_width(chandef->width);
 
-	if (ch_width > CH_WIDTH_10MHZ ||
-	   (!cds_is_sub_20_mhz_enabled() && ch_width > CH_WIDTH_160MHZ)) {
+	if (ch_width > CH_WIDTH_320MHZ ||
+	    (!cds_is_sub_20_mhz_enabled() &&
+	    (ch_width == CH_WIDTH_5MHZ || ch_width == CH_WIDTH_10MHZ))) {
 		hdd_err("invalid BW received %d", ch_width);
 		return -EINVAL;
 	}
@@ -39771,6 +39772,9 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 		     QDF_MAC_ADDR_SIZE);
 
 	ch_params.ch_width = ch_width;
+	if (ch_width == CH_WIDTH_320MHZ && chandef->center_freq1)
+		ch_params.mhz_freq_seg1 = chandef->center_freq1;
+
 	wlan_reg_set_channel_params_for_pwrmode(hdd_ctx->pdev,
 						chandef->chan->center_freq,
 						sec_ch_2g_freq, &ch_params,
@@ -39805,6 +39809,9 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 	req->ch_width = ch_width;
 
 	ch_params.ch_width = ch_width;
+
+	if (ch_width == CH_WIDTH_320MHZ && chandef->center_freq1)
+		ch_params.mhz_freq_seg1 = chandef->center_freq1;
 	hdd_select_cbmode(adapter, chandef->chan->center_freq, sec_ch_2g_freq,
 			  &ch_params);
 
