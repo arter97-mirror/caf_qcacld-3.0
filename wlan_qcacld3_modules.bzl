@@ -109,6 +109,9 @@ _target_chipset_map = {
     "shikra": [
         "wlan",
     ],
+    "shikra_tiny": [
+        "wlan",
+    ],
 }
 _target_chipset_map["art16k"] = _target_chipset_map["art"]
 _target_chipset_map["honu16k"] = _target_chipset_map["honu"]
@@ -2931,7 +2934,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
 
     srcs = native.glob(iglobs) + _fixed_srcs
 
-    if target == "sdxkova" or target == "shikra":
+    if target == "sdxkova" or target == "shikra" or target == "shikra_tiny":
         out = "wlan.ko"
     elif target == "sa510m" or target == "sa510m.1g":
         out = "{}.ko".format(chipset)
@@ -2974,7 +2977,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "//dataipa:{}_{}_ipam".format(target, variant),
         ]
 
-    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le" and target != "hamoa_la" and target != "glymur" and target != "pebble-le" and target != "honu" and target != "honu16k" and target != "shikra":
+    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le" and target != "hamoa_la" and target != "glymur" and target != "pebble-le" and target != "honu" and target != "honu16k" and target != "shikra" and target != "shikra_tiny":
         deps = deps + [
             "//vendor/qcom/opensource/dataipa:include_headers",
             "//vendor/qcom/opensource/dataipa:{}_{}_ipam".format(target, variant),
@@ -3108,7 +3111,7 @@ def define_dist(target, variant, chipsets):
             destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
         )
 
-    if target != "sdxkova" and target != "alor-le" and target != "pebble-le" and target != "shikra":
+    if target != "sdxkova" and target != "alor-le" and target != "pebble-le" and target != "shikra" and target != "shikra_tiny":
         pkg_files(
             name = tv + "_dist_files",
             srcs = dataList,
