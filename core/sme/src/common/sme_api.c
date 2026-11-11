@@ -12001,6 +12001,8 @@ void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
 		     sizeof(struct wlan_uhr_cap_info));
 	qdf_mem_copy(&mac_ctx->uhr_cap_5g, mlme_uhr_cap,
 		     sizeof(struct wlan_uhr_cap_info));
+
+	mac_ctx->usr_uhr_testbed_cfg = true;
 }
 
 void sme_reset_uhr_caps(mac_handle_t mac_handle, uint8_t vdev_id)
@@ -12035,6 +12037,8 @@ void sme_reset_uhr_caps(mac_handle_t mac_handle, uint8_t vdev_id)
 	}
 	csr_update_session_uhr_cap(mac_ctx, session, vdev);
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+
+	mac_ctx->usr_uhr_testbed_cfg = false;
 }
 
 void sme_update_uhr_2x_ldpc(mac_handle_t mac_handle, uint8_t vdev_id,
