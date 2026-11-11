@@ -264,6 +264,20 @@ static void hdd_hif_set_attribute(struct hif_opaque_softc *hif_ctx)
 {}
 #endif
 
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+static void hdd_hif_set_pktlog(struct hif_opaque_softc *hif_ctx, bool pktlog)
+{
+	if (pktlog)
+		return;
+
+	hif_set_attribute(hif_ctx, HIF_LOWMEM_CE_NO_PKTLOG_CFG);
+}
+#else
+static void hdd_hif_set_pktlog(struct hif_opaque_softc *hif_ctx, bool pktlog)
+{
+}
+#endif
+
 /**
  * hdd_hif_register_shutdown_notifier() - Register HIF shutdown notifier
  * @hif_ctx: HIF Context
@@ -407,6 +421,7 @@ int hdd_hif_open(struct device *dev, void *bdev, const struct hif_bus_id *bid,
 	}
 
 	hdd_hif_set_attribute(hif_ctx);
+	hdd_hif_set_pktlog(hif_ctx, cds_is_packet_log_enabled());
 
 	status = hif_enable(hif_ctx, dev, bdev, bid, bus_type,
 			    (reinit == true) ?  HIF_ENABLE_TYPE_REINIT :
