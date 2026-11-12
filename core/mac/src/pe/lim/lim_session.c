@@ -1185,6 +1185,15 @@ lim_roam_store_nss_from_reassoc_req(struct mac_context *mac_ctx,
 							   tx_nss, rx_nss);
 		if (QDF_IS_STATUS_ERROR(status))
 			pe_debug("Failed to set curr bss nss %d", status);
+
+		/*
+		 * vdev's own stored NSS was just set above via
+		 * wlan_vdev_mlme_set_bss_nss_params() to this exact
+		 * tx_nss/rx_nss -- use it to de-symmetrize the reassoc req
+		 * frame's own MCS/NSS maps in place.
+		 */
+		lim_desymmetrize_assocreq_frame_nss(vdev, frame, frame_len,
+						    subtype == LIM_REASSOC);
 	} else if (wlan_vdev_mlme_is_mlo_link_vdev(vdev) ||
 		   mlo_get_single_link_ml_roaming(mac_ctx->psoc, cur_vdev_id)) {
 		status = lim_mlo_roam_store_nss_from_reassoc_req(mac_ctx,

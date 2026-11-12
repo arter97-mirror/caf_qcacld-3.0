@@ -831,6 +831,63 @@ sir_convert_meas_req_frame2_struct(struct mac_context *, uint8_t *,
  */
 void lim_extract_nss_from_mcs_ies(struct sir_dot11f_nss_info *mcs_ies);
 
+/**
+ * lim_update_assocreq_caps_for_nss() - Re-encode the MCS/NSS maps of
+ * auto-aligned HT/VHT/HE/EHT caps for a given Tx/Rx NSS, in place
+ * @caps: Auto-aligned caps whose vht_cap/he_mcs_bw_map/eht_mcs_bw_map
+ * pointers are into a live, writable buffer (e.g. pe_session->assoc_req, or
+ * a received reassoc req frame buffer)
+ * @tx_nss: Target Tx NSS
+ * @rx_nss: Target Rx NSS
+ *
+ * Patches every present capability type (VHT and/or HE and/or EHT) in
+ * place: VHT/HE reuse the exact OR-mask approach of
+ * lim_update_dot11f_vht_caps_for_nss()/wlan_mlme_set_he_mcsset_for_nss()
+ * (disable all streams above the target NSS, leave lower streams'
+ * already-encoded MCS level untouched); EHT directly overwrites every
+ * byte's Rx/Tx nibble pair, matching how wlan_mlme_set_eht_mcsset_for_nss()
+ * originally built them. Used to de-symmetrize a frame buffer that
+ * currently carries CR 4529958's max(tx_nss, rx_nss) in both directions.
+ *
+ * Return: None
+ */
+void
+lim_update_assocreq_caps_for_nss(struct wlan_assocreq_basic_caps *caps,
+				 uint8_t tx_nss, uint8_t rx_nss);
+
+/**
+ * lim_desymmetrize_assocreq_frame_nss() - De-symmetrize an Association/
+ * Reassociation Request frame body's VHT/HE/EHT MCS/NSS maps in place
+ * @vdev: Object manager vdev. Its own stored NSS (read via
+ * wlan_vdev_mlme_get_bss_nss_params()) is used for the frame's outside
+ * (self/reporting link) caps; vdev->mlo_dev_ctx is used to resolve each
+ * partner link's own NSS, by link_id, via mlo_mgr_get_ap_link_by_link_id().
+ * A PE session is deliberately not used here, since one is not guaranteed
+ * to be found/current for the right vdev in every caller (especially during
+ * MLO roaming).
+ * @buf: Frame body (fixed fields + IEs, no MAC header -- matching
+ * util_parse_assocreq_phy_mlo_caps_body()'s convention), writable in place
+ * @len: Length of buf
+ * @is_reassoc: True if buf is a Reassociation Request body (10-byte fixed
+ * fields: Capability Info + Listen Interval + Current AP Address), false if
+ * it is an Association Request body (4-byte fixed fields). Getting this
+ * wrong misaligns every IE lookup by 6 bytes. Both roam call sites already
+ * have a subtype (LIM_ASSOC/LIM_REASSOC) handy to pass through here; the
+ * initial-connection send path is always a true Association Request.
+ *
+ * Auto-aligns buf via util_parse_assocreq_phy_mlo_caps_body(), re-encodes
+ * the outside caps for vdev's own stored NSS, then loops every Multi-Link
+ * Per-STA Profile found and re-encodes each for that specific link's own
+ * cnx_tx_nss/cnx_rx_nss from the MLO manager.
+ *
+ * Return: QDF_STATUS_SUCCESS in the case of success, QDF_STATUS value giving
+ * the reason for error in the case of failure
+ */
+QDF_STATUS
+lim_desymmetrize_assocreq_frame_nss(struct wlan_objmgr_vdev *vdev,
+				    uint8_t *buf, qdf_size_t len,
+				    bool is_reassoc);
+
 #define LIM_PARSE_MCS_IES_FOR_NSS(_mcs_ies, _ptr, _dot11mode) \
 	do { \
 		(_mcs_ies)->dot11mode = _dot11mode; \
