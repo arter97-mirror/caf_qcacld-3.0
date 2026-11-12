@@ -859,8 +859,10 @@ int osif_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	if (ret)
 		goto mem_free;
 
-	if (qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_FLUSH)
+	if (qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_FLUSH) {
+		wlan_p2p_del_usd_rand_mac(psoc, vdev_id);
 		goto end;
+	}
 
 	if (!tb[QCA_WLAN_VENDOR_ATTR_USD_INSTANCE_ID]) {
 		osif_err("P2P instance ID parse failed");

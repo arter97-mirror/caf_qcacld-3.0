@@ -493,6 +493,44 @@ QDF_STATUS p2p_process_set_rand_mac_rsp(struct p2p_mac_filter_rsp *resp);
  */
 void p2p_del_all_rand_mac_vdev(struct wlan_objmgr_vdev *vdev);
 
+/*
+ * USD publish/subscribe random mac entries use the u8 USD instance id as
+ * cookie. Instance id 0 is reserved, and this range stays clear of the idr
+ * based mgmt tx/ROC cookies, which start at 0x100.
+ */
+#define P2P_USD_INSTANCE_ID_MIN 1
+#define P2P_USD_INSTANCE_ID_MAX U8_MAX
+
+/**
+ * p2p_del_rand_mac_by_addr() - del random mac filter of given addr in vdev
+ * @soc: soc object
+ * @vdev_id: vdev id
+ * @mac: random mac addr to be removed
+ *
+ * This function drops every unprotected cookie of the random mac entry that
+ * matches @mac and clears its FW filter once no cookie remains. A protected
+ * cookie keeps the entry and its FW filter in place.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+p2p_del_rand_mac_by_addr(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
+			 const uint8_t *mac);
+
+/**
+ * p2p_del_usd_rand_mac() - del USD random mac filters in vdev
+ * @soc: soc object
+ * @vdev_id: vdev id
+ *
+ * This function drops the USD publish/subscribe instance cookies from all
+ * random mac entries of the vdev and clears the FW filter of every entry
+ * left without any cookie.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+p2p_del_usd_rand_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id);
+
 /**
  * p2p_del_all_rand_mac_soc() - del all random mac filter in soc
  * @soc: soc object

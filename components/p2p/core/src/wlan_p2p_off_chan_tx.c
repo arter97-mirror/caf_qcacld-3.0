@@ -2687,6 +2687,111 @@ void p2p_del_all_rand_mac_vdev(struct wlan_objmgr_vdev *vdev)
 	qdf_spin_unlock(&p2p_vdev_obj->random_mac_lock);
 }
 
+/**
+ * p2p_del_rand_mac_cookies() - drop unprotected cookies of random mac entries
+ * @soc: soc object
+ * @vdev_id: vdev id
+ * @mac: only process the entry with this addr; NULL processes all entries
+ * @min_cookie: lowest cookie value to drop
+ * @max_cookie: highest cookie value to drop
+ *
+ * Cookies added via the protected path are never dropped here, so the entry
+ * and its FW filter stay in place until the protected owner releases them.
+ * The FW filter of an entry is cleared once its cookie list becomes empty.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+p2p_del_rand_mac_cookies(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
+			 const uint8_t *mac, uint64_t min_cookie,
+			 uint64_t max_cookie)
+{
+	uint32_t i;
+	uint32_t freq;
+	uint8_t addr[QDF_MAC_ADDR_SIZE];
+	struct action_frame_cookie *action_cookie;
+	struct action_frame_cookie *action_cookie_next;
+	struct action_frame_random_mac *random_mac;
+	struct p2p_vdev_priv_obj *p2p_vdev_obj;
+	struct wlan_objmgr_vdev *vdev;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(soc, vdev_id, WLAN_P2P_ID);
+	if (!vdev) {
+		p2p_debug("vdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	p2p_vdev_obj = wlan_objmgr_vdev_get_comp_private_obj(
+				vdev, WLAN_UMAC_COMP_P2P);
+	if (!p2p_vdev_obj) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_P2P_ID);
+		p2p_debug("p2p vdev object is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_spin_lock(&p2p_vdev_obj->random_mac_lock);
+	for (i = 0; i < MAX_RANDOM_MAC_ADDRS; i++) {
+		random_mac = &p2p_vdev_obj->random_mac[i];
+		if (!random_mac->in_use)
+			continue;
+
+		if (mac && qdf_mem_cmp(random_mac->addr, mac,
+				       QDF_MAC_ADDR_SIZE))
+			continue;
+
+		qdf_list_for_each_del(&random_mac->cookie_list, action_cookie,
+				      action_cookie_next, cookie_node) {
+			if (action_cookie->skip_timeout_clear ||
+			    action_cookie->cookie < min_cookie ||
+			    action_cookie->cookie > max_cookie)
+				continue;
+			delete_action_frame_cookie(&random_mac->cookie_list,
+						   action_cookie);
+		}
+
+		if (!qdf_list_empty(&random_mac->cookie_list)) {
+			p2p_debug("random_mac:vdev %d addr " QDF_MAC_ADDR_FMT " still referenced",
+				  vdev_id, QDF_MAC_ADDR_REF(random_mac->addr));
+			continue;
+		}
+
+		random_mac->in_use = false;
+		freq = random_mac->freq;
+		qdf_mem_copy(addr, random_mac->addr, QDF_MAC_ADDR_SIZE);
+		qdf_spin_unlock(&p2p_vdev_obj->random_mac_lock);
+		qdf_mc_timer_stop(&random_mac->clear_timer);
+		p2p_clear_mac_filter(soc, vdev_id, addr, freq);
+		p2p_debug("random_mac:del vdev %d freq %d addr " QDF_MAC_ADDR_FMT,
+			  vdev_id, freq, QDF_MAC_ADDR_REF(addr));
+		qdf_spin_lock(&p2p_vdev_obj->random_mac_lock);
+	}
+	qdf_spin_unlock(&p2p_vdev_obj->random_mac_lock);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_P2P_ID);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+p2p_del_rand_mac_by_addr(struct wlan_objmgr_psoc *soc, uint32_t vdev_id,
+			 const uint8_t *mac)
+{
+	if (!soc || !mac)
+		return QDF_STATUS_E_INVAL;
+
+	return p2p_del_rand_mac_cookies(soc, vdev_id, mac, 0, U64_MAX);
+}
+
+QDF_STATUS
+p2p_del_usd_rand_mac(struct wlan_objmgr_psoc *soc, uint32_t vdev_id)
+{
+	if (!soc)
+		return QDF_STATUS_E_INVAL;
+
+	return p2p_del_rand_mac_cookies(soc, vdev_id, NULL,
+					P2P_USD_INSTANCE_ID_MIN,
+					P2P_USD_INSTANCE_ID_MAX);
+}
+
 static void
 p2p_del_rand_mac_vdev_enum_handler(struct wlan_objmgr_psoc *psoc,
 				   void *obj, void *arg)

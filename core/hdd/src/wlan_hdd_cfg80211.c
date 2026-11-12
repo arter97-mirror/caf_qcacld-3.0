@@ -228,6 +228,7 @@
 #include "os_if_telemetry.h"
 #endif
 #include "wlan_p2p_ucfg_api.h"
+#include "wlan_p2p_api.h"
 #include "wlan_cfg80211_p2p.h"
 #include "wlan_ll_sap_api.h"
 #include "wlan_mlo_link_recfg.h"
@@ -40871,6 +40872,16 @@ wlan_hdd_cfg80211_stop_pd(struct wiphy *wiphy, struct wireless_dev *wdev)
 		hdd_err("USD peer delete request timed out: %d", status);
 
 end:
+	/*
+	 * Peer delete above only tears down PASN peers. The PD mac addr
+	 * rx-filter installed by PD action-frame TX is refcounted by tx
+	 * cookies that may never drain, so remove it here to avoid stale FW
+	 * random-mac entries piling up across ranging sessions. Protected
+	 * entries (e.g. PMSR random mac) are left for their owner to release.
+	 */
+	wlan_p2p_del_rand_mac_by_addr(hdd_ctx->psoc,
+				      sta_adapter->deflink->vdev_id,
+				      wdev->address);
 	wifi_pos_set_usd_delete_ctx(hdd_ctx->psoc, NULL);
 	osif_request_put(request);
 	hdd_exit();
