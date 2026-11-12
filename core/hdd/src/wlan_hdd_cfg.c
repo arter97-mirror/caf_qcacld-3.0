@@ -39,6 +39,7 @@
 #include <cds_api.h>
 #include <wlan_hdd_regulatory.h>
 #include "wlan_hdd_he.h"
+#include "wlan_hdd_cfg80211.h"
 #include <wlan_policy_mgr_api.h>
 #include "wifi_pos_api.h"
 #include "wlan_hdd_green_ap.h"
@@ -50,6 +51,7 @@
 #include "cfg_ucfg_api.h"
 #include "hdd_dp_cfg.h"
 #include <wma_api.h>
+#include "wma.h"
 #include "wlan_hdd_object_manager.h"
 #include "wlan_dp_ucfg_api.h"
 #include "wlan_cmn.h"
@@ -1170,7 +1172,7 @@ static void hdd_update_nss_in_vdev(struct wlan_hdd_link_info *link_info,
 	if (!vdev)
 		return;
 
-	hdd_store_nss_chains_cfg_in_vdev(adapter->hdd_ctx, vdev);
+	hdd_store_nss_chains_cfg_in_vdev(vdev);
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_ID);
 }
 
@@ -1191,6 +1193,7 @@ static void hdd_set_sap_nss_params(struct wlan_hdd_link_info *link_info,
  *
  * Return: None
  */
+
 static QDF_STATUS
 hdd_get_sap_rx_nss(struct wlan_hdd_link_info *link_info, uint8_t *rx_nss)
 {
@@ -1324,6 +1327,36 @@ hdd_get_sap_restart_required_for_nss(struct wlan_hdd_link_info *link_info,
 	return false;
 }
 
+/**
+ * hdd_update_sta_nss_in_disconnect() - Update STA vdev NSS in disconnect state
+ * @link_info: Link info pointer in HDD adapter
+ * @mac_handle: MAC handle
+ * @tx_nss: requested Tx NSS
+ * @rx_nss: requested Rx NSS
+ *
+ * Mirrors hdd_config_vendor_nss_chains() disconnect path: writes the
+ * requested NSS directly to the vdev's ini_cfg and dynamic_cfg so that
+ * PE reads the correct value via mlme_get_vdev_nss_by_freq_from_dyn()
+ * at association. Also keeps the global mac_ctx ini_cfg in sync.
+ */
+static void
+hdd_update_sta_nss_in_disconnect(struct wlan_hdd_link_info *link_info,
+				 mac_handle_t mac_handle,
+				 uint8_t tx_nss, uint8_t rx_nss)
+{
+	struct wlan_mlme_nss_chains user_cfg = {0};
+	enum nss_chains_band_info band;
+	struct hdd_adapter *adapter = link_info->adapter;
+
+	for (band = NSS_CHAINS_BAND_2GHZ; band < NSS_CHAINS_BAND_MAX; band++) {
+		sme_update_nss_in_mlme_cfg(mac_handle, rx_nss, tx_nss,
+					   adapter->device_mode, band);
+		hdd_populate_vdev_nss(&user_cfg, tx_nss, rx_nss, band);
+	}
+
+	hdd_apply_nss_chains_vdev_init_req(link_info, &user_cfg);
+}
+
 QDF_STATUS hdd_update_nss(struct wlan_hdd_link_info *link_info,
 			  uint8_t tx_nss, uint8_t rx_nss)
 {
@@ -1339,6 +1372,7 @@ QDF_STATUS hdd_update_nss(struct wlan_hdd_link_info *link_info,
 	uint8_t enable2x2;
 	mac_handle_t mac_handle;
 	uint8_t vht_enable_mimo = WLAN_MIMO_CAP_DISABLE;
+	enum phy_ch_width ch_width = CH_WIDTH_80MHZ;
 
 	if (tx_nss > hdd_ctx->num_rf_chains || rx_nss > hdd_ctx->num_rf_chains) {
 		hdd_err("Cannot support tx nss = %u, rx nss = %u greater than num rf chains = %u",
@@ -1401,7 +1435,25 @@ QDF_STATUS hdd_update_nss(struct wlan_hdd_link_info *link_info,
 			return QDF_STATUS_SUCCESS;
 		}
 
-		hdd_update_nss_in_vdev(link_info, mac_handle, tx_nss, rx_nss);
+		/*
+		 * For STA/P2P-CLI use the per-vdev path (writes to dynamic_cfg,
+		 * which PE reads at association). For SAP/P2P-GO use the
+		 * original global-pool path.
+		 */
+		if (adapter->device_mode == QDF_STA_MODE ||
+		    adapter->device_mode == QDF_P2P_CLIENT_MODE)
+			hdd_update_sta_nss_in_disconnect(link_info, mac_handle,
+							 tx_nss, rx_nss);
+		else
+			hdd_update_nss_in_vdev(link_info, mac_handle,
+					       tx_nss, rx_nss);
+
+		/*
+		 * Update HE/EHT MCS capability maps regardless of path.
+		 * sme_nss_chains_update_no_session handles vdev dynamic_cfg;
+		 * this call additionally updates the HE/EHT capability IEs
+		 * (sme_update_he_cap_nss / sme_update_eht_cap_nss).
+		 */
 		sme_set_nss_capability(mac_handle, link_info->vdev_id,
 				       rx_nss, adapter->device_mode);
 
@@ -1430,24 +1482,39 @@ QDF_STATUS hdd_update_nss(struct wlan_hdd_link_info *link_info,
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	if (wma_get_vht_ch_width() >= WNI_CFG_VHT_CHANNEL_WIDTH_160MHZ)
+		ch_width = CH_WIDTH_160MHZ;
+
 	if (tx_nss == 1 && rx_nss == 2) {
 		/* 1x2 */
 		rx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_2x2_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_2x2_MODE,
+							true);
 		tx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_1x1_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_1x1_MODE,
+							true);
 	} else if (enable2x2) {
 		/* 2x2 */
 		rx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_2x2_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_2x2_MODE,
+							true);
 		tx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_2x2_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_2x2_MODE,
+							true);
 	} else {
 		/* 1x1 */
 		rx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_1x1_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_1x1_MODE,
+							true);
 		tx_supp_data_rate =
-			VHT_GET_DATARATE_FOR_NSS_AND_GI(NSS_1x1_MODE, true);
+			VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+							NSS_1x1_MODE,
+							true);
 	}
 
 	/* Update Rx Highest Long GI data Rate */
@@ -2315,6 +2382,8 @@ int hdd_set_ldpc(struct wlan_hdd_link_info *link_info, int value)
 	int ret;
 	QDF_STATUS status;
 	struct mlme_ht_capabilities_info ht_cap_info;
+	int ldpc_enable;
+	bool is_2x_ldpc;
 
 	hdd_debug("%d", value);
 
@@ -2323,33 +2392,46 @@ int hdd_set_ldpc(struct wlan_hdd_link_info *link_info, int value)
 		return -EINVAL;
 	}
 
+	/* value 2 = 2xLDPC (UHR only): treat as LDPC enabled for caps */
+	is_2x_ldpc = (value == 2);
+	ldpc_enable = is_2x_ldpc ? 1 : value;
+
 	status = ucfg_mlme_get_ht_cap_info(hdd_ctx->psoc, &ht_cap_info);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("Failed to get HT capability info");
 		return -EIO;
 	}
 
-	ht_cap_info.adv_coding_cap = value;
+	ht_cap_info.adv_coding_cap = ldpc_enable;
 	status = ucfg_mlme_set_ht_cap_info(hdd_ctx->psoc, ht_cap_info);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("Failed to set HT capability info");
 		return -EIO;
 	}
-	status = ucfg_mlme_cfg_set_vht_ldpc_coding_cap(hdd_ctx->psoc, value);
+	status = ucfg_mlme_cfg_set_vht_ldpc_coding_cap(hdd_ctx->psoc,
+						       ldpc_enable);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("Failed to set VHT LDPC capability info");
 		return -EIO;
 	}
 	ret = sme_update_ht_config(mac_handle, link_info->vdev_id,
-				   WNI_CFG_HT_CAP_INFO_ADVANCE_CODING, value);
+				   WNI_CFG_HT_CAP_INFO_ADVANCE_CODING,
+				   ldpc_enable);
 	if (ret)
 		hdd_err("Failed to set LDPC value");
 	ret = sme_update_he_ldpc_supp(mac_handle,
-				      link_info->vdev_id, value);
+				      link_info->vdev_id, ldpc_enable);
 	if (ret)
 		hdd_err("Failed to set HE LDPC value");
 	ret = sme_set_auto_rate_ldpc(mac_handle, link_info->vdev_id,
-				     (value ? 0 : 1));
+				     (ldpc_enable ? 0 : 1));
+
+	if (!ret && is_2x_ldpc) {
+		ret = wma_cli_set_command(link_info->vdev_id,
+					  wmi_vdev_param_2x_ldpc, 1, VDEV_CMD);
+		if (ret)
+			hdd_err("Failed to set 2xLDPC vdev param");
+	}
 
 	return ret;
 }
@@ -2440,7 +2522,11 @@ int hdd_set_rx_stbc(struct wlan_hdd_link_info *link_info, int value)
 	mac_handle_t mac_handle = hdd_ctx->mac_handle;
 	int ret;
 	QDF_STATUS status;
-	struct mlme_ht_capabilities_info ht_cap_info;
+	bool ht_rx_stbc;
+	bool vht_rx_stbc;
+	tDot11fIEhe_cap he_cap_info = {0};
+	int ht_value = value, vht_value = value;
+	int he_lt_80mhz_value = value, he_gt_80mhz_value = value;
 
 	hdd_debug("%d", value);
 
@@ -2451,25 +2537,64 @@ int hdd_set_rx_stbc(struct wlan_hdd_link_info *link_info, int value)
 
 	if (value) {
 		/* make sure HT capabilities allow this */
-		status = ucfg_mlme_get_ht_cap_info(hdd_ctx->psoc,
-						   &ht_cap_info);
+		status = ucfg_mlme_get_ht_rx_stbc_orig(hdd_ctx->psoc,
+						       &ht_rx_stbc);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			hdd_err("Failed to get HT capability info");
 			return -EIO;
 		}
-		if (!ht_cap_info.rx_stbc) {
-			hdd_warn("RX STBC not supported");
-			return -EINVAL;
+
+		if (!ht_rx_stbc) {
+			hdd_debug("HT RX STBC not supported, skip HT");
+			ht_value = 0;
+		}
+
+		/* make sure VHT capabilities allow this */
+		status = ucfg_mlme_cfg_get_vht_rx_stbc_orig(hdd_ctx->psoc,
+							    &vht_rx_stbc);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			hdd_err("Failed to get VHT capability info");
+			return -EIO;
+		}
+
+		if (!vht_rx_stbc) {
+			hdd_debug("VHT RX STBC not supported, skip VHT");
+			vht_value = 0;
+		}
+
+		/* make sure HE capabilities allow this */
+		status = ucfg_mlme_cfg_get_he_caps(hdd_ctx->psoc,
+						   &he_cap_info);
+
+		if (QDF_IS_STATUS_ERROR(status)) {
+			hdd_err("Failed to get HE capability info");
+			return -EIO;
+		}
+
+		if (!he_cap_info.rx_stbc_lt_80mhz) {
+			hdd_debug("HE RX STBC LT80 not supported, skip");
+			he_lt_80mhz_value = 0;
+		}
+
+		if (!he_cap_info.rx_stbc_gt_80mhz) {
+			hdd_debug("HE RX STBC GT80 not supported, skip");
+			he_gt_80mhz_value = 0;
 		}
 	}
 	ret = sme_update_ht_config(mac_handle, link_info->vdev_id,
 				   WNI_CFG_HT_CAP_INFO_RX_STBC,
-				   value);
+				   ht_value);
 	if (ret)
 		hdd_err("Failed to set RX STBC value");
 
-	ret = sme_update_he_rx_stbc_cap(mac_handle,
-					link_info->vdev_id, value);
+	ret = sme_update_vht_rx_stbc_cap(mac_handle,
+					 link_info->vdev_id, vht_value);
+	if (ret)
+		hdd_err("Failed to set VHT RX STBC value");
+
+	ret = sme_update_he_rx_stbc_cap(mac_handle, link_info->vdev_id,
+					he_lt_80mhz_value,
+					he_gt_80mhz_value);
 	if (ret)
 		hdd_err("Failed to set HE RX STBC value");
 
@@ -2761,7 +2886,7 @@ int hdd_update_channel_width(struct wlan_hdd_link_info *link_info,
 	}
 
 	op_mode = link_info->adapter->device_mode;
-	if (op_mode != QDF_STA_MODE) {
+	if (op_mode != QDF_STA_MODE && op_mode != QDF_P2P_CLIENT_MODE) {
 		hdd_debug("vdev %d: op mode %d, CW update not supported",
 			  link_info->vdev_id, op_mode);
 		return -EINVAL;

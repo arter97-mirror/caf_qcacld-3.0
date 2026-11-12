@@ -510,7 +510,7 @@ void dp_softap_get_bss_peer_tx_flow_idx(void *soc, qdf_nbuf_t nbuf,
 					       QDF_NBUF_SRC_MAC_OFFSET);
 	cdp_peer_get_info_by_peer_addr(soc, src_mac_addr->bytes, *link_id,
 				       &peer_info);
-	dp_set_peer_txpt_idx(nbuf, &peer_info);
+	dp_set_peer_search_idx(nbuf, &peer_info);
 }
 
 #else
@@ -552,7 +552,7 @@ dp_softap_validate_peer_state(struct wlan_dp_link *dp_link,
 
 	cdp_peer_get_info_by_peer_addr(soc, mac_addr.bytes, *link_id,
 				       &peer_info);
-	dp_set_peer_txpt_idx(nbuf, &peer_info);
+	dp_set_peer_search_idx(nbuf, &peer_info);
 
 	*link_id = peer_info.vdev_id;
 	peer_state = peer_info.state;
@@ -636,27 +636,20 @@ static void dp_softap_config_tx_pkt_tracing(struct wlan_dp_intf *dp_intf,
 	DPTRACE(qdf_dp_trace(nbuf, QDF_DP_TRACE_TX_PACKET_PTR_RECORD,
 			     QDF_TRACE_DEFAULT_PDEV_ID,
 			     qdf_nbuf_data_addr(nbuf),
-			     sizeof(qdf_nbuf_data(nbuf)),
+			     qdf_nbuf_len(nbuf),
 			     QDF_TX));
 }
 
 #ifdef WLAN_FEATURE_FILS_SK_SAP
-static inline
 void dp_softap_fils_hlp_rx(struct wlan_dp_intf *dp_intf,
 			   qdf_nbuf_t netbuf)
 {
 	struct wlan_dp_psoc_context *dp_ctx = dp_intf->dp_ctx;
 
-	dp_ctx->dp_ops.dp_fils_hlp_rx(dp_intf->intf_id,
+	dp_ctx->dp_ops.dp_fils_hlp_rx(dp_intf->def_link->link_id,
 				      dp_ctx->dp_ops.callback_ctx,
 				      netbuf);
 }
-#else
-static inline
-void dp_softap_fils_hlp_rx(struct wlan_dp_intf *dp_intf,
-			   qdf_nbuf_t netbuf)
-{ }
-
 #endif
 
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_MULTI_LINK_SAP) && \
@@ -810,7 +803,8 @@ QDF_STATUS dp_softap_start_xmit(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link,
 			 QDF_NBUF_CB_PACKET_TYPE_DHCP)) {
 		dp_softap_inspect_dhcp_packet(dp_link, nbuf, QDF_TX);
 		if (QDF_IS_STATUS_SUCCESS(dp_softap_handle_hlp(dp_intf,
-							       dest_mac_addr)))
+							       dest_mac_addr,
+							       nbuf)))
 			return QDF_STATUS_SUCCESS;
 	}
 
@@ -1054,12 +1048,12 @@ QDF_STATUS dp_softap_rx_packet_cbk(void *link_ctx, qdf_nbuf_t rx_buf)
 		dp_event_eapol_log(nbuf, QDF_RX);
 		qdf_dp_trace_log_pkt(dp_link->link_id,
 				     nbuf, QDF_RX, QDF_TRACE_DEFAULT_PDEV_ID,
-				     dp_intf->device_mode);
+				     dp_intf->device_mode, 0);
 		DPTRACE(qdf_dp_trace(nbuf,
 				     QDF_DP_TRACE_RX_PACKET_PTR_RECORD,
 				     QDF_TRACE_DEFAULT_PDEV_ID,
 				     qdf_nbuf_data_addr(nbuf),
-				     sizeof(qdf_nbuf_data(nbuf)), QDF_RX));
+				     qdf_nbuf_len(nbuf), QDF_RX));
 		DPTRACE(qdf_dp_trace_data_pkt(nbuf, QDF_TRACE_DEFAULT_PDEV_ID,
 					      QDF_DP_TRACE_RX_PACKET_RECORD,
 					      0, QDF_RX));
@@ -1151,12 +1145,12 @@ QDF_STATUS dp_softap_wds_ext_rx_handler(struct wlan_dp_link *link,
 		dp_event_eapol_log(nbuf, QDF_RX);
 		qdf_dp_trace_log_pkt(link->link_id,
 				     nbuf, QDF_RX, QDF_TRACE_DEFAULT_PDEV_ID,
-				     intf->device_mode);
+				     intf->device_mode, 0);
 		DPTRACE(qdf_dp_trace(nbuf,
 				     QDF_DP_TRACE_RX_PACKET_PTR_RECORD,
 				     QDF_TRACE_DEFAULT_PDEV_ID,
 				     qdf_nbuf_data_addr(nbuf),
-				     sizeof(qdf_nbuf_data(nbuf)), QDF_RX));
+				     qdf_nbuf_len(nbuf), QDF_RX));
 		DPTRACE(qdf_dp_trace_data_pkt(nbuf, QDF_TRACE_DEFAULT_PDEV_ID,
 					      QDF_DP_TRACE_RX_PACKET_RECORD,
 					      0, QDF_RX));

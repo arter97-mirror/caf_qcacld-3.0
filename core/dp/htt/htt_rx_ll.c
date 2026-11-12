@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -969,6 +969,16 @@ htt_rx_offload_msdu_pop_ll(htt_pdev_handle pdev,
 	*fw_desc = HTT_RX_OFFLOAD_DELIVER_IND_MSDU_DESC_GET(*msdu_hdr);
 
 	qdf_nbuf_pull_head(buf, HTT_RX_OFFLOAD_DELIVER_IND_MSDU_HDR_BYTES);
+
+	if (qdf_unlikely(msdu_len > qdf_nbuf_len(buf))) {
+		__QDF_TRACE_RL(QDF_TRACE_LEVEL_ERROR, QDF_MODULE_ID_HTT,
+			       "%s: drop frame with invalid msdu len %u %zu",
+			       __func__, msdu_len, qdf_nbuf_len(buf));
+		htt_rx_desc_frame_free(pdev, buf);
+		*head_buf = *tail_buf = NULL;
+		return 1;
+	}
+
 	qdf_nbuf_set_pktlen(buf, msdu_len);
 	return 0;
 }
@@ -1021,6 +1031,16 @@ htt_rx_offload_paddr_msdu_pop_ll(htt_pdev_handle pdev,
 	*fw_desc = HTT_RX_OFFLOAD_DELIVER_IND_MSDU_DESC_GET(*msdu_hdr);
 
 	qdf_nbuf_pull_head(buf, HTT_RX_OFFLOAD_DELIVER_IND_MSDU_HDR_BYTES);
+
+	if (qdf_unlikely(msdu_len > qdf_nbuf_len(buf))) {
+		__QDF_TRACE_RL(QDF_TRACE_LEVEL_ERROR, QDF_MODULE_ID_HTT,
+			       "%s: drop frame with invalid msdu len %u %zu",
+			       __func__, msdu_len, qdf_nbuf_len(buf));
+		htt_rx_desc_frame_free(pdev, buf);
+		*head_buf = *tail_buf = NULL;
+		return 1;
+	}
+
 	qdf_nbuf_set_pktlen(buf, msdu_len);
 	return 0;
 }
@@ -1647,7 +1667,7 @@ htt_rx_amsdu_rx_in_order_pop_ll(htt_pdev_handle pdev,
 				     QDF_DP_TRACE_RX_HTT_PACKET_PTR_RECORD,
 				     QDF_TRACE_DEFAULT_PDEV_ID,
 				     qdf_nbuf_data_addr(msdu),
-				     sizeof(qdf_nbuf_data(msdu)), QDF_RX));
+				     qdf_nbuf_len(msdu), QDF_RX));
 
 		qdf_nbuf_trim_tail(msdu,
 				   HTT_RX_BUF_SIZE -

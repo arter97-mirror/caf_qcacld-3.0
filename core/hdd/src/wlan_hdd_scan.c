@@ -48,6 +48,7 @@
 #include "wlan_utility.h"
 #include "wlan_hdd_object_manager.h"
 #include "nan_ucfg_api.h"
+#include "wifi_pos_ucfg_api.h"
 #include "wlan_dp_api.h"
 #include "wlan_osif_priv.h"
 #include "wlan_hdd_main.h"
@@ -695,11 +696,14 @@ static int __wlan_hdd_cfg80211_scan(struct wlan_hdd_link_info *link_info,
 		}
 	}
 
-	if ((QDF_P2P_CLIENT_MODE == adapter->device_mode ||
-	     QDF_P2P_DEVICE_MODE == adapter->device_mode) &&
-	    !ucfg_nan_is_sta_p2p_ndp_supported(hdd_ctx->psoc)) {
-		/* Disable NAN Discovery if enabled */
-		ucfg_nan_disable_concurrency(hdd_ctx->psoc);
+	if (QDF_P2P_CLIENT_MODE == adapter->device_mode ||
+	    QDF_P2P_DEVICE_MODE == adapter->device_mode) {
+		/* Abort ongoing PMSR to avoid P2P discovery failure */
+		ucfg_wifi_pos_pmsr_complete_on_concurrency(hdd_ctx->psoc);
+
+		if (!ucfg_nan_is_sta_p2p_ndp_supported(hdd_ctx->psoc))
+			/* Disable NAN Discovery if enabled */
+			ucfg_nan_disable_concurrency(hdd_ctx->psoc);
 	}
 
 	if (adapter->device_mode == QDF_P2P_DEVICE_MODE &&
@@ -1503,8 +1507,9 @@ int wlan_hdd_sched_scan_stop(struct net_device *dev)
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	struct hdd_context *hdd_ctx;
 	struct wlan_objmgr_vdev *vdev;
-	int ret;
+	int ret = 0;
 	bool pno_offload_enabled;
+	struct wlan_hdd_link_info *link_info;
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
 		hdd_err("Command not allowed in FTM mode");
@@ -1525,12 +1530,20 @@ int wlan_hdd_sched_scan_stop(struct net_device *dev)
 		hdd_debug("PnoOffload is not enabled!!!");
 		return -EINVAL;
 	}
-
-	vdev = hdd_objmgr_get_vdev_by_user(adapter->deflink, WLAN_OSIF_SCAN_ID);
-	if (!vdev)
-		return -EINVAL;
-	ret = wlan_cfg80211_sched_scan_stop(vdev);
-	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_SCAN_ID);
+	/*
+	 * For MLO find the vdev on which PNO was enabled, as deflink might have
+	 * changed due to roaming/link switch.
+	 */
+	hdd_adapter_for_each_link_info(adapter, link_info) {
+		if (!link_info->vdev)
+			continue;
+		vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_OSIF_SCAN_ID);
+		if (!vdev)
+			continue;
+		if (ucfg_scan_get_pno_in_progress(vdev))
+			ret = wlan_cfg80211_sched_scan_stop(vdev);
+		hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_SCAN_ID);
+	}
 
 	return ret;
 }

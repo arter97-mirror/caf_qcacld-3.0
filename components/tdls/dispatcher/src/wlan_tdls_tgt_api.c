@@ -258,6 +258,11 @@ QDF_STATUS tgt_tdls_mgmt_frame_process_rx_cb(
 		vdev_id = wlan_vdev_get_id(vdev);
 	}
 
+	if (mgmt_rx_params->buf_len < TDLS_PUBLIC_ACTION_FRAME_TDLS_IE_OFFSET) {
+		tdls_err("TDLS: frame too short %u", mgmt_rx_params->buf_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	rx_mgmt_event = qdf_mem_malloc_atomic(sizeof(*rx_mgmt_event));
 	if (!rx_mgmt_event)
 		return QDF_STATUS_E_NOMEM;
@@ -344,7 +349,31 @@ void tgt_tdls_peers_deleted_notification(struct wlan_objmgr_psoc *psoc,
 }
 
 void tgt_tdls_delete_all_peers_indication(struct wlan_objmgr_psoc *psoc,
-					  uint32_t session_id)
+					  uint32_t session_id,
+					  enum wlan_tdls_peer_delete_reason reason)
 {
-	tdls_check_and_indicate_delete_all_peers(psoc, session_id);
+	tdls_check_and_indicate_delete_all_peers(psoc, session_id, reason);
+}
+
+/**
+ * tgt_tdls_request_stats_info() - Send WMI_REQUEST_STATS_INFO_CMDID to FW
+ * @psoc: PSOC object
+ * @vdev_id: vdev_id
+ * @enable: 1 = enable FW TDLS stats collection
+ *
+ * Invokes the request_stats_info tx_op if registered by the target_if layer.
+ * If the op is not registered (e.g. older FW), returns success silently.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise.
+ */
+QDF_STATUS tgt_tdls_request_stats_info(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id, uint32_t enable)
+{
+	struct wlan_lmac_if_tdls_tx_ops *tdls_ops = NULL;
+
+	tdls_ops = wlan_psoc_get_tdls_txops(psoc);
+	if (tdls_ops && tdls_ops->request_stats_info)
+		return tdls_ops->request_stats_info(psoc, vdev_id, enable);
+
+	return QDF_STATUS_SUCCESS;
 }

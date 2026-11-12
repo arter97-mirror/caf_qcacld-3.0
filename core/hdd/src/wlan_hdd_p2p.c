@@ -60,10 +60,48 @@
 #include "wlan_twt_ucfg_ext_cfg.h"
 #include "wlan_twt_ucfg_ext_api.h"
 #include "wlan_twt_ucfg_api.h"
+#include "wlan_p2p_api.h"
+#include "wlan_hdd_wifi_pos_pasn.h"
+#include "wlan_hdd_wmm.h"
+#include "wifi_pos_ucfg_api.h"
+#include "wifi_pos_api.h"
 
 /* Ms to Time Unit Micro Sec */
 #define MS_TO_TU_MUS(x)   ((x) * 1024)
 #define MAX_MUS_VAL       (INT_MAX / 1024)
+
+static struct wireless_dev *
+wlan_hdd_p2p_get_pd_wdev_by_mac(const uint8_t *mac_addr)
+{
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	struct hdd_adapter *pd_adapter;
+
+	if (!hdd_ctx || !mac_addr)
+		return NULL;
+
+	if (wlan_hdd_validate_context(hdd_ctx))
+		return NULL;
+
+	pd_adapter = hdd_get_adapter_by_macaddr(hdd_ctx, (uint8_t *)mac_addr);
+	if (pd_adapter && wlan_hdd_is_pd_iface(&pd_adapter->wdev))
+		return &pd_adapter->wdev;
+
+	return NULL;
+}
+
+static struct osif_p2p_legacy_ops hdd_p2p_legacy_ops = {
+	.osif_get_pd_wdev_by_mac_addr_cb = wlan_hdd_p2p_get_pd_wdev_by_mac,
+};
+
+void wlan_hdd_p2p_register_legacy_cb(void)
+{
+	osif_p2p_set_legacy_cb(&hdd_p2p_legacy_ops);
+}
+
+void wlan_hdd_p2p_unregister_legacy_cb(void)
+{
+	osif_p2p_reset_legacy_cb();
+}
 
 /* Clean up RoC context at hdd_stop_adapter*/
 void
@@ -173,11 +211,12 @@ wlan_hdd_get_sta_vdev_for_p2p_dev(struct wlan_objmgr_psoc *psoc,
 	return vdev;
 }
 
+#define MAX_REMAIN_ON_CHANNEL_DURATION (2000)
 static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 						 struct wireless_dev *wdev,
 						 struct ieee80211_channel *chan,
 						 unsigned int duration,
-						 u64 *cookie)
+						 u64 *cookie, const u8 *rx_addr)
 {
 	struct net_device *dev = wdev->netdev;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
@@ -237,9 +276,21 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 		return -EBUSY;
 	}
 
+	if (adapter->device_mode == QDF_P2P_CLIENT_MODE ||
+	    adapter->device_mode == QDF_P2P_GO_MODE ||
+	    adapter->device_mode == QDF_P2P_DEVICE_MODE)
+		/* Abort ongoing PMSR to avoid P2P discovery failure */
+		ucfg_wifi_pos_pmsr_complete_on_concurrency(psoc);
+
 	/* Disable NAN Discovery if enabled */
 	if (!ucfg_nan_is_sta_p2p_ndp_supported(hdd_ctx->psoc))
 		ucfg_nan_disable_concurrency(hdd_ctx->psoc);
+
+	if (rx_addr)
+		wlan_p2p_request_random_mac(psoc, wlan_vdev_get_id(vdev),
+					    (uint8_t *)rx_addr,
+					    chan->center_freq, *cookie,
+					    duration);
 
 	hdd_debug("ROC req: vdev %d adapter device mode %d vdev device mode %d opmode %d",
 		  wlan_vdev_get_id(vdev), adapter->device_mode,
@@ -252,6 +303,29 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 	return qdf_status_to_os_return(status);
 }
 
+#ifdef CFG80211_REMAIN_ON_CHANNEL_WITH_SRC_MAC
+int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
+					struct wireless_dev *wdev,
+					struct ieee80211_channel *chan,
+					unsigned int duration, u64 *cookie,
+					const u8 *rx_addr)
+{
+	int errno;
+	struct osif_vdev_sync *vdev_sync;
+
+	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_remain_on_channel(wiphy, wdev, chan,
+						      duration, cookie,
+						      rx_addr);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+#else
 int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 					struct wireless_dev *wdev,
 					struct ieee80211_channel *chan,
@@ -265,12 +339,13 @@ int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 		return errno;
 
 	errno = __wlan_hdd_cfg80211_remain_on_channel(wiphy, wdev, chan,
-						      duration, cookie);
+						      duration, cookie, NULL);
 
 	osif_vdev_sync_op_stop(vdev_sync);
 
 	return errno;
 }
+#endif
 
 static int
 __wlan_hdd_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
@@ -313,6 +388,9 @@ __wlan_hdd_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
 	hdd_debug("Cancel RoC req: vdev:%d adapter_device_mode:%d vdev_device_mode:%d",
 		  wlan_vdev_get_id(vdev), adapter->device_mode,
 		  wlan_vdev_mlme_get_opmode(vdev));
+	wlan_p2p_random_mac_handle_tx_done(adapter->hdd_ctx->psoc,
+					   wlan_vdev_get_id(vdev), cookie, 0);
+
 	status = wlan_cfg80211_cancel_roc(vdev, cookie, adapter->device_mode);
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_P2P_ID);
 
@@ -340,6 +418,55 @@ int wlan_hdd_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
 	return errno;
 }
 
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/**
+ * hdd_get_ml_sap_link_info_by_frame_da() - resolve the SAP link_info owning
+ * the peer a mgmt frame is addressed to
+ * @adapter: SAP adapter
+ * @buf: outgoing 802.11 mgmt frame (starts with the frame header)
+ *
+ * When a Multi-Link SAP mgmt-tx request doesn't carry a resolvable MLO
+ * link_id, don't guess via deflink — look up which link vdev the
+ * destination peer actually belongs to.
+ *
+ * Return: matching link_info, or NULL if the peer/vdev can't be resolved
+ */
+static struct wlan_hdd_link_info *
+hdd_get_ml_sap_link_info_by_frame_da(struct hdd_adapter *adapter,
+				     const uint8_t *buf)
+{
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	struct wlan_frame_hdr *wh = (struct wlan_frame_hdr *)buf;
+	struct wlan_objmgr_peer *peer;
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_hdd_link_info *link_info = NULL;
+
+	peer = wlan_objmgr_get_peer_by_mac(hdd_ctx->psoc, wh->i_addr1,
+					   WLAN_OSIF_P2P_ID);
+	if (!peer)
+		return NULL;
+
+	vdev = wlan_peer_get_vdev(peer);
+	if (vdev)
+		link_info = hdd_get_link_info_by_vdev(hdd_ctx,
+						      wlan_vdev_get_id(vdev));
+
+	wlan_objmgr_peer_release_ref(peer, WLAN_OSIF_P2P_ID);
+
+	if (link_info && link_info->adapter != adapter)
+		link_info = NULL;
+
+	return link_info;
+}
+#else
+static inline struct wlan_hdd_link_info *
+hdd_get_ml_sap_link_info_by_frame_da(struct hdd_adapter *adapter,
+				     const uint8_t *buf)
+{
+	return NULL;
+}
+#endif
+
 #define WLAN_AUTH_FRAME_MIN_LEN 2
 static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			      struct ieee80211_channel *chan, bool offchan,
@@ -348,28 +475,45 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			      bool dont_wait_for_ack, u64 *cookie, int link_id)
 {
 	QDF_STATUS status;
-	struct net_device *dev = wdev->netdev;
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
-	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	struct net_device *dev;
+	struct hdd_adapter *adapter;
+	struct hdd_context *hdd_ctx;
 	struct wlan_objmgr_vdev *vdev;
 	uint8_t type, sub_type;
 	uint16_t auth_algo;
 	QDF_STATUS qdf_status;
 	int ret;
 	uint32_t assoc_resp_len, ft_info_len = 0;
-	const uint8_t  *assoc_resp;
+	const uint8_t *assoc_resp;
 	void *ft_info;
 	struct hdd_ap_ctx *ap_ctx;
 	struct wlan_hdd_link_info *link_info;
 	uint8_t vdev_id;
 	enum QDF_OPMODE opmode = QDF_STA_MODE;
 
+	dev = hdd_wdev_get_netdev(wdev);
+	if (!dev) {
+		hdd_err("Failed to get netdev from wdev");
+		return -EINVAL;
+	}
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
 		hdd_err("Command not allowed in FTM mode");
 		return -EINVAL;
 	}
 
-	link_info = hdd_get_link_info_by_link_id(adapter, link_id);
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		return ret;
+
+	link_info = NULL;
+	if (adapter->device_mode == QDF_SAP_MODE && link_id == -1 &&
+	    buf && len >= sizeof(struct wlan_frame_hdr))
+		link_info = hdd_get_ml_sap_link_info_by_frame_da(adapter, buf);
+	if (!link_info)
+		link_info = hdd_get_link_info_by_link_id(adapter, link_id);
 	if (!link_info) {
 		hdd_err("invalid link_info");
 		return -EINVAL;
@@ -377,10 +521,6 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 
 	if (wlan_hdd_validate_vdev_id(link_info->vdev_id))
 		return -EINVAL;
-
-	ret = wlan_hdd_validate_context(hdd_ctx);
-	if (ret)
-		return ret;
 
 	type = WLAN_HDD_GET_TYPE_FRM_FC(buf[0]);
 	sub_type = WLAN_HDD_GET_SUBTYPE_FRM_FC(buf[0]);
@@ -399,6 +539,12 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	     adapter->device_mode == QDF_NAN_DISC_MODE) &&
 	    (type == WLAN_FC0_TYPE_MGMT &&
 	    sub_type == SIR_MAC_MGMT_AUTH)) {
+		if (len < sizeof(struct wlan_frame_hdr) ||
+		    len > MAX_MGMT_MPDU_LEN) {
+			hdd_err("Invalid auth frame len %zu", len);
+			return -EINVAL;
+		}
+
 		/* Request ROC for PASN authentication frame */
 		if (len > (sizeof(struct wlan_frame_hdr) +
 			   WLAN_AUTH_FRAME_MIN_LEN)) {
@@ -419,9 +565,10 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			   TRACE_CODE_HDD_SEND_MGMT_TX,
 			   link_info->vdev_id, 0);
 
+		qdf_get_random_bytes(cookie, sizeof(*cookie));
 		qdf_status = sme_send_mgmt_tx(hdd_ctx->mac_handle,
 					      link_info->vdev_id,
-					      buf, len);
+					      buf, len, *cookie);
 
 		if (QDF_IS_STATUS_SUCCESS(qdf_status))
 			return qdf_status_to_os_return(qdf_status);
@@ -509,7 +656,35 @@ int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
 	int link_id = -1;
-	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
+
+	if (wlan_hdd_is_pd_iface(wdev)) {
+		struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+		struct hdd_adapter *sta_adapter;
+		struct wlan_objmgr_vdev *sta_vdev;
+		/* PD wdev is netdev-less; MAC is stored in wdev->address */
+		const uint8_t *pd_mac = wdev->address;
+
+		errno = wlan_hdd_validate_context(hdd_ctx);
+		if (errno)
+			return errno;
+
+		sta_adapter = hdd_get_adapter(hdd_ctx, QDF_STA_MODE);
+		if (!sta_adapter || !sta_adapter->wdev.netdev) {
+			hdd_err("No usable STA adapter for PD mgmt tx");
+			return -EINVAL;
+		}
+
+		sta_vdev = hdd_objmgr_get_vdev_by_user(sta_adapter->deflink,
+						       WLAN_WIFI_POS_OSIF_ID);
+		if (sta_vdev) {
+			wifi_pos_set_pd_wdev_mac(sta_vdev, pd_mac);
+			hdd_objmgr_put_vdev_by_user(sta_vdev,
+						    WLAN_WIFI_POS_OSIF_ID);
+		}
+		wdev = &sta_adapter->wdev;
+	}
+
+	errno = osif_vdev_sync_wdev_op_start(wdev, &vdev_sync);
 	if (errno)
 		return errno;
 
@@ -938,6 +1113,17 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 	case QDF_STA_MODE:
 	case QDF_MONITOR_MODE:
 		break;
+	case QDF_PD_MODE:
+		if (policy_mgr_get_connection_count_with_mlo(hdd_ctx->psoc) > 1) {
+			hdd_err("PMSR not allowed when concurrency exists");
+			return ERR_PTR(-EAGAIN);
+		}
+
+		if (hdd_is_roaming_in_progress(hdd_ctx))
+			return ERR_PTR(-EAGAIN);
+
+		break;
+	case QDF_NDI_MODE:
 	case QDF_NAN_DISC_MODE:
 		if (ucfg_nan_is_fw_support_standard_mode(hdd_ctx->psoc))
 			break;
@@ -1023,9 +1209,15 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 			mode = QDF_P2P_DEVICE_MODE;
 		}
 
-		device_address = wlan_hdd_get_intf_addr(hdd_ctx, mode);
-		if (!device_address)
-			return ERR_PTR(-EINVAL);
+		if (mode == QDF_PD_MODE) {
+			device_address = (uint8_t *)params->macaddr;
+			hdd_debug("PD_MODE : mac_addr: " QDF_MAC_ADDR_FMT,
+				  QDF_MAC_ADDR_REF(device_address));
+		} else {
+			device_address = wlan_hdd_get_intf_addr(hdd_ctx, mode);
+			if (!device_address)
+				return ERR_PTR(-EINVAL);
+		}
 
 		if (policy_mgr_mlo_sap_concurrency_allow(hdd_ctx->psoc) &&
 		    (QDF_SAP_MODE == mode || QDF_STA_MODE == mode))
@@ -1192,12 +1384,19 @@ void hdd_clean_up_interface(struct hdd_context *hdd_ctx,
 
 int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
-	struct net_device *dev = wdev->netdev;
 	struct hdd_context *hdd_ctx = (struct hdd_context *) wiphy_priv(wiphy);
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_adapter *adapter;
+	struct net_device *dev;
 	int errno;
 
 	hdd_enter();
+
+	dev = hdd_wdev_get_netdev(wdev);
+	if (!dev) {
+		hdd_err("Failed to get netdev from wdev");
+		return -EINVAL;
+	}
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
 		hdd_err("Command not allowed in FTM mode");
@@ -1228,6 +1427,24 @@ int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 
 	if (wlan_hdd_is_session_type_monitor(adapter->device_mode))
 		ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc, 0);
+
+	if (wlan_hdd_is_pd_iface(wdev)) {
+		struct hdd_adapter *sta_adapter =
+				hdd_get_adapter(hdd_ctx, QDF_STA_MODE);
+
+		if (sta_adapter) {
+			struct wlan_objmgr_vdev *sta_vdev;
+
+			sta_vdev = hdd_objmgr_get_vdev_by_user(
+						sta_adapter->deflink,
+						WLAN_WIFI_POS_OSIF_ID);
+			if (sta_vdev) {
+				wifi_pos_set_pd_wdev_mac(sta_vdev, NULL);
+				hdd_objmgr_put_vdev_by_user(sta_vdev,
+							    WLAN_WIFI_POS_OSIF_ID);
+			}
+		}
+	}
 
 	if (adapter->device_mode == QDF_SAP_MODE &&
 	    ucfg_pre_cac_is_active(hdd_ctx->psoc)) {
@@ -1269,11 +1486,19 @@ int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 static void
 _wlan_hdd_del_wds_ext_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
-	struct net_device *dev = wdev->netdev;
-	struct hdd_wds_ext *osifp = netdev_priv(dev);
-	struct qdf_net_if *nif = (struct qdf_net_if *)osifp->parent_netdev;
+	struct net_device *dev;
+	struct hdd_wds_ext *osifp;
+	struct qdf_net_if *nif;
 
 	hdd_enter();
+
+	dev = hdd_wdev_get_netdev(wdev);
+	if (!dev) {
+		hdd_err("Failed to get netdev from wdev");
+		return;
+	}
+	osifp = netdev_priv(dev);
+	nif = (struct qdf_net_if *)osifp->parent_netdev;
 
 	if (osifp->parent_netdev) {
 		qdf_net_if_release_dev(nif);
@@ -1315,9 +1540,16 @@ wlan_hdd_del_wds_ext_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+	struct net_device *dev;
 
 	if (wdev->iftype != NL80211_IFTYPE_AP_VLAN)
 		return -EINVAL;
+
+	dev = hdd_wdev_get_netdev(wdev);
+	if (!dev) {
+		hdd_err("Failed to get netdev from wdev");
+		return -EINVAL;
+	}
 
 	/*
 	 * Need to remove existing AP/VLAN interfaces even when driver is
@@ -1327,14 +1559,17 @@ wlan_hdd_del_wds_ext_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 	if (qdf_is_recovering()) {
 		hdd_debug("Recovering, perform best-effort WDS EXT cleanup");
 		_wlan_hdd_del_wds_ext_intf(wiphy, wdev);
+		vdev_sync = osif_vdev_sync_unregister(wdev->netdev);
+		if (vdev_sync)
+			osif_vdev_sync_destroy(vdev_sync);
 		return 0;
 	}
 
-	errno = osif_vdev_sync_trans_start_wait(wdev->netdev, &vdev_sync);
+	errno = osif_vdev_sync_wdev_trans_start_wait(wdev, &vdev_sync);
 	if (errno)
 		return errno;
 
-	osif_vdev_sync_unregister(wdev->netdev);
+	osif_vdev_sync_unregister(dev);
 	osif_vdev_sync_wait_for_ops(vdev_sync);
 
 	_wlan_hdd_del_wds_ext_intf(wiphy, wdev);
@@ -1356,17 +1591,27 @@ int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(wdev->netdev);
+	struct hdd_adapter *adapter;
+	struct net_device *dev;
+
+	dev = hdd_wdev_get_netdev(wdev);
+	if (!dev) {
+		hdd_err("Failed to get netdev from wdev");
+		return -EINVAL;
+	}
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 
 	if (!wlan_hdd_del_wds_ext_intf(wiphy, wdev))
 		return 0;
 
 	adapter->delete_in_progress = true;
-	errno = osif_vdev_sync_trans_start_wait(wdev->netdev, &vdev_sync);
-	if (errno)
+	errno = osif_vdev_sync_wdev_trans_start_wait(wdev, &vdev_sync);
+	if (errno) {
+		adapter->delete_in_progress = false;
 		return errno;
+	}
 
-	osif_vdev_sync_unregister(wdev->netdev);
+	osif_vdev_sync_unregister(dev);
 	osif_vdev_sync_wait_for_ops(vdev_sync);
 
 	adapter->is_virtual_iface = true;
@@ -1490,6 +1735,100 @@ wlan_cfg80211_rx_mgmt_ext(struct wireless_dev *wdev,
 #endif
 
 /**
+ * hdd_deliver_mgmt_frame_to_adapter() - indicate a received mgmt frame to
+ *	cfg80211 for a single, already-resolved adapter
+ * @hdd_ctx: pointer to hdd context
+ * @adapter: adapter to deliver the frame on
+ * @link_info: link on @adapter that received the frame, or NULL if the
+ *	caller has no specific link context (falls back to
+ *	adapter->deflink)
+ * @frm_len: frame length
+ * @pb_frames: pointer to frame body
+ * @frame_type: frame type
+ * @rx_freq: rx freq
+ * @rx_rssi: rx rssi
+ * @rx_flags: rx mgmt flags
+ *
+ * Performs the same cfg80211 RX-mgmt indication done in
+ * __hdd_indicate_mgmt_frame_to_user()'s check_adapter loop, but for a
+ * single adapter that has already been resolved by the caller. Used by
+ * fan-out delivery paths that must not re-enter adapter resolution (and
+ * so cannot call hdd_indicate_mgmt_frame_to_user() directly, since that
+ * would recurse back into hdd_find_adapter_for_nan_oui_frames()).
+ *
+ * Return: None
+ */
+static void
+hdd_deliver_mgmt_frame_to_adapter(struct hdd_context *hdd_ctx,
+				  struct hdd_adapter *adapter,
+				  struct wlan_hdd_link_info *link_info,
+				  uint32_t frm_len, uint8_t *pb_frames,
+				  uint8_t frame_type, uint32_t rx_freq,
+				  int8_t rx_rssi, enum rxmgmt_flags rx_flags)
+{
+	struct hdd_adapter *assoc_adapter;
+	enum nl80211_rxmgmt_flags nl80211_flag = 0;
+	bool eht_capab;
+
+	if (!adapter->dev) {
+		hdd_err("adapter->dev is NULL");
+		return;
+	}
+
+	if (WLAN_HDD_ADAPTER_MAGIC != adapter->magic) {
+		hdd_err("adapter has invalid magic");
+		return;
+	}
+
+	if (!link_info)
+		link_info = adapter->deflink;
+
+	if (hdd_is_qos_action_frame(pb_frames, frm_len)) {
+		if (QDF_IS_STATUS_SUCCESS(
+			sme_update_dsc_pto_up_mapping(
+					hdd_ctx->mac_handle,
+					adapter->dscp_to_up_map,
+					adapter->deflink->vdev_id)))
+			hdd_send_dscp_up_map_to_fw(adapter);
+	}
+
+	assoc_adapter = adapter;
+	ucfg_psoc_mlme_get_11be_capab(hdd_ctx->psoc, &eht_capab);
+	if (hdd_adapter_is_link_adapter(adapter) && eht_capab) {
+		assoc_adapter = hdd_adapter_get_mlo_adapter_from_link(adapter);
+		if (!assoc_adapter) {
+			hdd_err("Assoc adapter is NULL");
+			return;
+		}
+	}
+
+	hdd_debug_rl("vdev %d (if_idx %d): Indicate Frame type %d len %d freq %d rx_rssi %d over NL80211",
+		     link_info->vdev_id, assoc_adapter->dev->ifindex,
+		     frame_type, frm_len, rx_freq, rx_rssi);
+
+	wlan_hdd_cfg80211_convert_rxmgmt_flags(rx_flags, &nl80211_flag);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || \
+	defined(WLAN_FEATURE_MULTI_LINK_SAP)
+	wlan_cfg80211_rx_mgmt_ext(assoc_adapter->dev->ieee80211_ptr,
+				  link_info, rx_freq, rx_rssi,
+				  pb_frames, frm_len, nl80211_flag);
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
+	cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr,
+			 rx_freq, rx_rssi * 100, pb_frames, frm_len,
+			 NL80211_RXMGMT_FLAG_ANSWERED | nl80211_flag);
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 12, 0))
+	cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr,
+			 rx_freq, rx_rssi * 100, pb_frames,
+			 frm_len, NL80211_RXMGMT_FLAG_ANSWERED,
+			 GFP_ATOMIC);
+#else
+	cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr, rx_freq,
+			 rx_rssi * 100,
+			 pb_frames, frm_len, GFP_ATOMIC);
+#endif /* LINUX_VERSION_CODE */
+}
+
+/**
  * hdd_compare_nan_address() - compare the cached NAN MAC address with
  * destination address from the frame
  * @hdd_ctx: pointer to hdd context
@@ -1535,23 +1874,78 @@ hdd_get_usd_adapter(struct hdd_context *hdd_ctx)
 #endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
 
 /**
+ * hdd_deliver_nan_oui_frame_to_mcast_registrants() - deliver a NAN-OUI
+ *	multicast action frame to every up adapter whose iftype has
+ *	registered multicast delivery for this subtype
+ * @hdd_ctx: pointer to hdd context
+ * @frm_len: frame length
+ * @pb_frames: pointer to frame body
+ * @sub_type: frame sub type
+ * @rx_freq: rx freq
+ * @rx_rssi: rx rssi
+ * @rx_flags: rx mgmt flags
+ *
+ * Return: true if delivered to at least one adapter
+ */
+static bool
+hdd_deliver_nan_oui_frame_to_mcast_registrants(struct hdd_context *hdd_ctx,
+					       uint32_t frm_len,
+					       uint8_t *pb_frames,
+					       uint8_t sub_type,
+					       uint32_t rx_freq,
+					       int8_t rx_rssi,
+					       enum rxmgmt_flags rx_flags)
+{
+	struct hdd_adapter *adapter, *next_adapter = NULL;
+	wlan_net_dev_ref_dbgid dbgid = NET_DEV_HOLD_SENT_FRAME_TO_USERSPACE;
+	bool delivered = false;
+
+	hdd_for_each_adapter_dev_held_safe(hdd_ctx, adapter, next_adapter,
+					   dbgid) {
+		if (!adapter->dev || !(adapter->dev->flags & IFF_UP))
+			goto next_adapt;
+
+		if (!(adapter->mgmt_frame_mcast_stypes & BIT(sub_type)))
+			goto next_adapt;
+
+		hdd_debug("Delivering NAN OUI mcast frame to iftype %d adapter",
+			  adapter->wdev.iftype);
+		hdd_deliver_mgmt_frame_to_adapter(hdd_ctx, adapter, NULL,
+						  frm_len, pb_frames, sub_type,
+						  rx_freq, rx_rssi, rx_flags);
+		delivered = true;
+next_adapt:
+		hdd_adapter_dev_put_debug(adapter, dbgid);
+	}
+
+	return delivered;
+}
+
+/**
  * hdd_find_adapter_for_nan_oui_frames() - find adapter for NAN OUI frames
  * @hdd_ctx: pointer to hdd context
  * @frm_len: frame length
  * @pb_frames: pointer to frame body
  * @sub_type: frame sub type
+ * @rx_freq: rx freq
+ * @rx_rssi: rx rssi
+ * @rx_flags: rx mgmt flags
  *
  * This function find the adapter for NAN OUI action frames. It compares
  * destination with P2P multicast address or NAN discovery address. if
  * destination matches either of P2P or NAN MAC address, it returns
- * corresponding adapter to it.
+ * corresponding adapter to it. If the destination is the P2P/USD
+ * multicast address and no USD adapter is cached, the frame is instead
+ * delivered directly to every up adapter whose iftype has registered
+ * multicast delivery for this subtype.
  *
  * return: NAN OUI adapter
  */
 static struct hdd_adapter *
 hdd_find_adapter_for_nan_oui_frames(struct hdd_context *hdd_ctx,
 				    uint32_t frm_len, uint8_t *pb_frames,
-				    uint8_t sub_type)
+				    uint8_t sub_type, uint32_t rx_freq,
+				    int8_t rx_rssi, enum rxmgmt_flags rx_flags)
 {
 	struct action_frm_hdr *action_hdr;
 	tpSirMacVendorSpecificPublicActionFrameHdr vendor_specific;
@@ -1571,10 +1965,15 @@ hdd_find_adapter_for_nan_oui_frames(struct hdd_context *hdd_ctx,
 		return NULL;
 
 	/* check if it is P2P MC address */
-	if (!qdf_mem_cmp(dest_addr, P2P_MC_ADDR, P2P_MC_ADDR_SIZE)) {
+	if (!qdf_mem_cmp(dest_addr, P2P_MC_ADDR, P2P_MC_ADDR_SIZE) ||
+	    !qdf_mem_cmp(dest_addr, USD_ADDR, USD_ADDR_SIZE)) {
 		adapter = hdd_get_usd_adapter(hdd_ctx);
-		if (!adapter)
+		if (!adapter) {
+			hdd_deliver_nan_oui_frame_to_mcast_registrants(
+				hdd_ctx, frm_len, pb_frames, sub_type,
+				rx_freq, rx_rssi, rx_flags);
 			return NULL;
+		}
 
 		hdd_debug("USD adapter found for dest_addr:" QDF_MAC_ADDR_FMT,
 			  QDF_MAC_ADDR_REF(dest_addr));
@@ -1604,11 +2003,8 @@ __hdd_indicate_mgmt_frame_to_user(struct wlan_hdd_link_info *link_info,
 	struct hdd_context *hdd_ctx;
 	uint8_t *dest_addr = NULL;
 	uint16_t auth_algo;
-	enum nl80211_rxmgmt_flags nl80211_flag = 0;
 	bool is_pasn_auth_frame = false;
-	struct hdd_adapter *assoc_adapter;
 	struct hdd_adapter *adapter = link_info->adapter;
-	bool eht_capab;
 	struct hdd_ap_ctx *ap_ctx;
 	struct hdd_adapter *curr_adapter = NULL;
 	struct hdd_adapter *next_adapter = NULL;
@@ -1654,19 +2050,36 @@ __hdd_indicate_mgmt_frame_to_user(struct wlan_hdd_link_info *link_info,
 	/* Get adapter from Destination mac address of the frame */
 	dest_addr = &pb_frames[WLAN_HDD_80211_FRM_DA_OFFSET];
 	if (type == WLAN_FC0_TYPE_MGMT &&
-	    sub_type != SIR_MAC_MGMT_PROBE_REQ && !is_pasn_auth_frame &&
+	    sub_type != SIR_MAC_MGMT_PROBE_REQ &&
 	    !qdf_is_macaddr_broadcast((struct qdf_mac_addr *)dest_addr)) {
 		adapter = hdd_get_adapter_by_macaddr(hdd_ctx, dest_addr);
 		if (adapter)
 			goto check_adapter;
+
 		adapter = hdd_get_adapter_by_rand_macaddr(hdd_ctx, dest_addr);
 		if (adapter)
 			goto check_adapter;
+
 		adapter = hdd_find_adapter_for_nan_oui_frames(hdd_ctx, frm_len,
 							      pb_frames,
-							      sub_type);
+							      sub_type, rx_freq,
+							      rx_rssi,
+							      rx_flags);
 		if (adapter)
 			goto check_adapter;
+
+		/*
+		 * Forward the PASN authentication frame on available adapter
+		 * when macaddress based adapter lookup fails
+		 */
+		if (is_pasn_auth_frame) {
+			adapter = link_info->adapter;
+			if (!adapter) {
+				hdd_err("adapter is NULL for PASN frame");
+				return;
+			}
+			goto check_adapter;
+		}
 
 		/*
 		 * Under assumption that we don't receive any action
@@ -1699,60 +2112,10 @@ check_adapter:
 		if (curr_adapter != adapter)
 			goto next_adapt;
 
-		if (!adapter->dev) {
-			hdd_err("adapter->dev is NULL");
-			goto next_adapt;
-		}
-
-		if (WLAN_HDD_ADAPTER_MAGIC != adapter->magic) {
-			hdd_err("adapter has invalid magic");
-			goto next_adapt;
-		}
-
-		/* Channel indicated may be wrong. TODO */
-		/* Indicate an action frame. */
-		if (hdd_is_qos_action_frame(pb_frames, frm_len))
-			sme_update_dsc_pto_up_mapping(
-						hdd_ctx->mac_handle,
-						adapter->dscp_to_up_map,
-						adapter->deflink->vdev_id);
-
-		assoc_adapter = adapter;
-		ucfg_psoc_mlme_get_11be_capab(hdd_ctx->psoc, &eht_capab);
-		if (hdd_adapter_is_link_adapter(adapter) && eht_capab) {
-			assoc_adapter =
-				hdd_adapter_get_mlo_adapter_from_link(adapter);
-			if (!assoc_adapter) {
-				hdd_err("Assoc adapter is NULL");
-				goto next_adapt;
-			}
-		}
-
-		/* Indicate Frame Over Normal Interface */
-		hdd_debug_rl("vdev %d (if_idx %d): Indicate Frame type %d len %d freq %d rx_rssi %d over NL80211",
-			     link_info->vdev_id, assoc_adapter->dev->ifindex,
-			     frame_type, frm_len, rx_freq, rx_rssi);
-
-		wlan_hdd_cfg80211_convert_rxmgmt_flags(rx_flags, &nl80211_flag);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || \
-	defined(WLAN_FEATURE_MULTI_LINK_SAP)
-		wlan_cfg80211_rx_mgmt_ext(assoc_adapter->dev->ieee80211_ptr,
-					  link_info, rx_freq, rx_rssi,
-					  pb_frames, frm_len, nl80211_flag);
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
-		cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr,
-				 rx_freq, rx_rssi * 100, pb_frames, frm_len,
-				 NL80211_RXMGMT_FLAG_ANSWERED | nl80211_flag);
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 12, 0))
-		cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr,
-				 rx_freq, rx_rssi * 100, pb_frames,
-				 frm_len, NL80211_RXMGMT_FLAG_ANSWERED,
-				 GFP_ATOMIC);
-#else
-		cfg80211_rx_mgmt(assoc_adapter->dev->ieee80211_ptr, rx_freq,
-				 rx_rssi * 100,
-				 pb_frames, frm_len, GFP_ATOMIC);
-#endif /* LINUX_VERSION_CODE */
+		hdd_deliver_mgmt_frame_to_adapter(hdd_ctx, curr_adapter,
+						  link_info, frm_len,
+						  pb_frames, frame_type,
+						  rx_freq, rx_rssi, rx_flags);
 next_adapt:
 		hdd_adapter_dev_put_debug(curr_adapter, dbgid);
 	}

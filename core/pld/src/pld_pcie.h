@@ -243,6 +243,11 @@ static inline void *pld_pcie_smmu_get_mapping(struct device *dev)
 }
 #endif
 
+static inline int pld_pcie_set_bmps(struct device *dev, bool disable)
+{
+	return 0;
+}
+
 static inline int
 pld_pcie_smmu_map(struct device *dev,
 		  phys_addr_t paddr, uint32_t *iova_addr, size_t size)
@@ -1215,7 +1220,7 @@ static inline int pld_pcie_get_direct_link_sid(struct device *dev,
 }
 #endif
 
-#ifdef CONFIG_DT_CPU_MASK_DP_INTR
+#ifdef FEATURE_DT_CPU_MASK_DP_INTR
 static inline void
 pld_pcie_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
 					    unsigned int *cpumask)
@@ -1241,7 +1246,21 @@ pld_pcie_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
 						 unsigned int *cpumask)
 {
 }
-#endif /* CONFIG_DT_CPU_MASK_DP_INTR */
+#endif /* FEATURE_DT_CPU_MASK_DP_INTR */
+
+#ifdef WLAN_DP_NAPI_IPI_REDIRECT
+static inline bool
+pld_pcie_get_napi_ipi_redirect_enabled(struct device *dev)
+{
+	return cnss_get_napi_ipi_redirect_enabled(dev);
+}
+#else
+static inline bool
+pld_pcie_get_napi_ipi_redirect_enabled(struct device *dev)
+{
+	return false;
+}
+#endif /* WLAN_DP_NAPI_IPI_REDIRECT */
 
 static inline int
 pld_pcie_get_iova_info(struct device *dev, uint64_t *addr, uint64_t *size)
@@ -1253,6 +1272,11 @@ static inline
 int pld_pcie_set_vendor_wonder_priv_data(const void *priv_data)
 {
 	return cnss_set_vendor_wonder_priv_data(priv_data);
+}
+
+static inline int pld_pcie_set_bmps(struct device *dev, bool disable)
+{
+	return cnss_set_bmps(dev, disable);
 }
 #endif
 #endif

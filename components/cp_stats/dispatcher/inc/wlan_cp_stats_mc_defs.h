@@ -67,6 +67,8 @@
  * @TYPE_POWER_DATAPATH_STATS: power datapath stats was requested
  * @TYPE_QSH_SCAN_STATS: QSH scan stats was requested
  * @TYPE_COEX_STATS: coex stats requested
+ * @TYPE_TAS_METRICS: TAS avg TX power metrics requested
+ * @TYPE_TAS_CURRENT_PLIMIT: TAS effective per-chain power limits requested
  * @TYPE_MAX: maximum value
  */
 enum stats_req_type {
@@ -80,6 +82,10 @@ enum stats_req_type {
 	TYPE_POWER_DATAPATH_STATS,
 	TYPE_QSH_SCAN_STATS,
 	TYPE_COEX_STATS,
+#ifdef WLAN_FEATURE_CTAS
+	TYPE_TAS_METRICS,
+	TYPE_TAS_CURRENT_PLIMIT,
+#endif /* WLAN_FEATURE_CTAS */
 	TYPE_MAX,
 };
 
@@ -103,6 +109,11 @@ enum stats_req_type {
  * @TX_RATE_EHT80: EHT 80 rates
  * @TX_RATE_EHT160: EHT 160 rates
  * @TX_RATE_EHT320: EHT 320 rates
+ * @TX_RATE_UHR20: UHR 20 rates
+ * @TX_RATE_UHR40: UHR 40 rates
+ * @TX_RATE_UHR80: UHR 80 rates
+ * @TX_RATE_UHR160: UHR 160 rates
+ * @TX_RATE_UHR320: UHR 320 rates
  */
 enum tx_rate_info {
 	TX_RATE_LEGACY = 0x1,
@@ -123,6 +134,13 @@ enum tx_rate_info {
 	TX_RATE_EHT80 = 0x8000,
 	TX_RATE_EHT160 = 0x10000,
 	TX_RATE_EHT320 = 0x20000,
+#ifdef WLAN_FEATURE_11BN
+	TX_RATE_UHR20  = 0x40000,
+	TX_RATE_UHR40  = 0x80000,
+	TX_RATE_UHR80  = 0x100000,
+	TX_RATE_UHR160 = 0x200000,
+	TX_RATE_UHR320 = 0x400000,
+#endif
 };
 
 /**
@@ -244,12 +262,67 @@ struct medium_assess_data {
 	uint32_t my_rx_count;
 };
 
+#ifdef WLAN_FEATURE_CTAS
+/**
+ * struct wlan_tas_chain_metrics - per-chain TX power region (GET_METRICS)
+ * @chain_no: antenna chain number
+ * @chain_operating_band: 0=2GHz, 1=5GHz, 2=6GHz
+ * @chain_power_region: 0=invalid,1=low,2=medium,3=high,4=extra_high
+ */
+struct wlan_tas_chain_metrics {
+	uint32_t chain_no;
+	uint32_t chain_operating_band;
+	uint32_t chain_power_region;
+};
+
+/**
+ * struct wlan_tas_metrics_event - abstracted GET_METRICS response
+ * @fw_status: 0=success, 1=failure
+ * @time_window_in_sec: regulatory measurement time window
+ * @num_chains: number of valid entries in @chains
+ * @chains: per-chain power region data
+ */
+struct wlan_tas_metrics_event {
+	uint32_t fw_status;
+	uint32_t time_window_in_sec;
+	uint32_t num_chains;
+	struct wlan_tas_chain_metrics chains[WLAN_TAS_MAX_CHAINS];
+};
+
+/**
+ * struct wlan_tas_chain_plimit - per-chain TX power limit (GET_PLIMIT)
+ * @chain_no: antenna chain number
+ * @chain_operating_band: 0=2GHz, 1=5GHz, 2=6GHz
+ * @power_limit_dbm: power limit in units of 0.25 dBm (signed)
+ */
+struct wlan_tas_chain_plimit {
+	uint32_t chain_no;
+	uint32_t chain_operating_band;
+	int32_t  power_limit_dbm;
+};
+
+/**
+ * struct wlan_tas_plimit_event - abstracted GET_PLIMIT response
+ * @fw_status: 0=success, 1=failure
+ * @dsi_id: Device State Index for which limits are filled
+ * @num_chains: number of valid entries in @chains
+ * @chains: per-chain power limit data
+ */
+struct wlan_tas_plimit_event {
+	uint32_t fw_status;
+	uint32_t dsi_id;
+	uint32_t num_chains;
+	struct wlan_tas_chain_plimit chains[WLAN_TAS_MAX_CHAINS];
+};
+#endif /* WLAN_FEATURE_CTAS */
+
 /**
  * struct request_info: details of each request
  * @cookie: identifier for os_if request
  * @u: unified data type for callback to process tx power/peer rssi/
- *     station stats/mib stats/peer stats/coex policy stats request when
- *     response comes and congestion notification callback.
+ *     station stats/mib stats/peer stats/coex policy stats/
+ *     power datapath stats request when response comes and congestion
+ *     notification callback.
  * @vdev_id: vdev_id of request
  * @pdev_id: pdev_id of request
  * @peer_mac_addr: peer mac address
@@ -277,6 +350,13 @@ struct request_info {
 					  bool last);
 		void (*get_coex_stats_cb)(struct wlan_coex_policy_stats *stats,
 					  void *cookie);
+#ifdef WLAN_FEATURE_CTAS
+		void (*get_tas_metrics_cb)(struct wlan_tas_metrics_event *ev,
+					   void *cookie);
+		void (*get_tas_current_plimit_cb)(
+				struct wlan_tas_plimit_event *ev,
+				void *cookie);
+#endif /* WLAN_FEATURE_CTAS */
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 		void (*get_big_data_stats_cb)(struct big_data_stats_event *ev,
 					      void *cookie);
@@ -284,6 +364,11 @@ struct request_info {
 #ifdef WLAN_FEATURE_QSH_SCAN
 		void (*get_qsh_stats_cb)(struct qsh_stats_event *ev,
 					 void *cookie);
+#endif
+#ifdef WLAN_FEATURE_POWER_STATISTICS
+		void (*get_power_stats_cb)(
+			struct cp_stats_power_datapath_info *ev,
+			void *cookie);
 #endif
 	} u;
 	uint32_t vdev_id;
@@ -443,7 +528,7 @@ struct cp_stats_power_info {
 };
 
 /**
- * struct cp_stats_tx_rate_info - CP stats TX rate information
+ * struct cp_stats_tx_rate_info - CP stats TX rate info
  * @core_index: Core index
  * @rate_index: Rate index
  * @band: Band (2.4GHz/5GHz/6GHz)
@@ -463,25 +548,57 @@ struct cp_stats_tx_rate_info {
 };
 
 /**
+ * struct cp_stats_rx_rate_info - CP stats RX rate info
+ * @core_index: Core index
+ * @rate_index: Rate index
+ * @band: Band (2.4GHz/5GHz/6GHz)
+ * @bw: Bandwidth
+ * @nss: Number of spatial streams
+ * @count: Packet count
+ */
+struct cp_stats_rx_rate_info {
+	uint32_t core_index;
+	uint32_t rate_index;
+	uint32_t band;
+	uint32_t bw;
+	uint32_t nss;
+	uint32_t count;
+};
+
+/**
  * struct cp_stats_power_datapath_info - CP stats power and datapath info
  * @status: Status from firmware (0 = success, non-zero = error)
  * @stats_type_bitmap: Stats type bitmap indicating which stats are included
+ * @wlan_soc_pwr_on_time: WLAN power on time (ms)
+ * @wlan_soc_sleep_levels_num: Number of sleep levels supported. Could be less
+ * than WMI_MAX_SLEEP_LEVELS based on the chip
+ * @wlan_soc_sleep_time_per_level: soc sleep level. Same WMI_MAX_SLEEP_LEVELS
+ * is used for sizing
  * @num_power_stats: Number of power stats entries (num_cores)
  * @num_tx_rate_stats: Number of TX rate stats entries
+ * @num_rx_rate_stats: Number of RX rate stats entries
  * @power_stats: Power statistics array (dynamically allocated)
  * @power_stats_valid: Indicates if power_stats is valid
  * @tx_rate_stats: TX rate statistics array (dynamically allocated)
  * @tx_rate_stats_valid: Indicates if tx_rate_stats is valid
+ * @rx_rate_stats: RX rate statistics array (dynamically allocated)
+ * @rx_rate_stats_valid: Indicates if rx_rate_stats is valid
  */
 struct cp_stats_power_datapath_info {
 	uint32_t status;
 	uint32_t stats_type_bitmap;
+	uint32_t wlan_soc_pwr_on_time;
+	uint32_t wlan_soc_sleep_levels_num;
+	uint32_t wlan_soc_sleep_time_per_level[WMI_MAX_SLEEP_LEVELS];
 	uint32_t num_power_stats;
 	uint32_t num_tx_rate_stats;
+	uint32_t num_rx_rate_stats;
 	struct cp_stats_power_info *power_stats;
 	bool power_stats_valid;
 	struct cp_stats_tx_rate_info *tx_rate_stats;
 	bool tx_rate_stats_valid;
+	struct cp_stats_rx_rate_info *rx_rate_stats;
+	bool rx_rate_stats_valid;
 };
 #endif
 

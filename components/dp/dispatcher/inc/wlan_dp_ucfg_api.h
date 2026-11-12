@@ -353,6 +353,21 @@ QDF_STATUS ucfg_dp_rx_ol_init(struct wlan_objmgr_psoc *psoc,
  */
 uint8_t ucfg_dp_get_def_link(struct wlan_objmgr_vdev *vdev);
 
+#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+/**
+ * ucfg_dp_fast_xmit() - Fast TX path for L2L SFE-forwarded frames
+ * @nbuf: n/w buffer to transmit
+ * @vdev: vdev mapped to STA DP interface
+ *
+ * Inline fast path for fast_xmit=1 frames arriving from SFE.  Handles
+ * stats, suspend/transitioning guards, and tx_fast dispatch directly
+ * without calling dp_start_xmit.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise.
+ */
+QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev);
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
+
 /**
  * ucfg_dp_start_xmit() - Transmit packet on STA interface
  * @nbuf: n/w buffer to transmitted
@@ -1083,15 +1098,6 @@ void ucfg_dp_set_nud_stats_cb(struct wlan_objmgr_psoc *psoc, void *cookie);
 void ucfg_dp_clear_nud_stats_cb(struct wlan_objmgr_psoc *psoc);
 
 /**
- * ucfg_dp_set_dump_dp_trace() - set DP Trace
- * @cmd_type : command
- * @count : Number of lines to dump
- *
- * Return: None
- */
-void ucfg_dp_set_dump_dp_trace(uint16_t cmd_type, uint16_t count);
-
-/**
  * ucfg_dp_req_get_arp_stats() - Send Get ARP set request to FW
  * @psoc: psoc context
  * @params : Get ARP stats param
@@ -1737,6 +1743,21 @@ void ucfg_dp_txrx_soc_detach(ol_txrx_soc_handle soc);
 void ucfg_dp_txrx_set_default_affinity(struct wlan_objmgr_psoc *psoc);
 
 /**
+ * ucfg_dp_static_irq_affinity_set() - Pin TX/RX ring IRQs to fixed CPUs
+ * @psoc: psoc handle
+ *
+ * Must be called after cds_dp_open() so the SOC handle is available.
+ * Return: None
+ */
+#ifdef FEATURE_STATIC_IRQ_AFFINITY
+void ucfg_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc);
+#else
+static inline void
+ucfg_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
+{}
+#endif /* FEATURE_STATIC_IRQ_AFFINITY */
+
+/**
  * ucfg_dp_txrx_attach_target() - DP target attach
  * @soc: DP SoC handle
  * @pdev_id: DP pdev id
@@ -2190,6 +2211,16 @@ bool
 ucfg_dp_get_dump_periodic_custom_stats_enable(struct wlan_objmgr_vdev *vdev);
 #endif
 
+/**
+ * ucfg_dp_cfg_is_stc_enabled - Check if STC is enabled
+ *
+ * This function queries the DP (Data Path) configuration to determine whether
+ * Smart Traffic Classification (STC) is enabled for the current context.
+ *
+ * Return: true if STC is enabled, false otherwise.
+ */
+bool ucfg_dp_cfg_is_stc_enabled(void);
+
 #ifdef WLAN_DP_FEATURE_STC
 /**
  * ucfg_dp_flow_classify_result() - Indicate Flow classify result
@@ -2241,6 +2272,17 @@ ucfg_telemetry_start_opm_stats(struct wlan_objmgr_vdev *vdev,
 			       uint32_t periodicity);
 QDF_STATUS
 ucfg_telemetry_stop_opm_stats(struct wlan_objmgr_vdev *vdev);
+
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+bool ucfg_dp_stc_predictive_roaming_enabled(struct wlan_objmgr_psoc *psoc);
+#else
+static inline bool
+ucfg_dp_stc_predictive_roaming_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif
+
 #else
 static inline QDF_STATUS
 ucfg_telemetry_start_opm_stats(struct wlan_objmgr_vdev *vdev,
@@ -2253,6 +2295,12 @@ static inline QDF_STATUS
 ucfg_telemetry_stop_opm_stats(struct wlan_objmgr_vdev *vdev)
 {
 	return QDF_STATUS_SUCCESS;
+}
+
+static inline bool
+ucfg_dp_stc_predictive_roaming_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
 }
 #endif /* WLAN_DP_FEATURE_STC */
 

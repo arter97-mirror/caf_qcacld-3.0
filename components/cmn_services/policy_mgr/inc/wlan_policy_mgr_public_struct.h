@@ -154,6 +154,10 @@ enum sap_csa_reason_code {
  * @link_ctrl_f_dont_reschedule_workqueue: don't reschedule force scc workqueue
  * after set link response
  * @link_ctrl_f_link_recfg: link recfg set link. It will not be serialized
+ * @link_ctrl_f_smd_link_recfg: link recfg set link issued from the SMD roam
+ * path. Like @link_ctrl_f_link_recfg it will not be serialized, but the
+ * SMD path never queues a WLAN_SER_CMD_LINK_RECFG command, so downstream
+ * active-cmd guards must be skipped for this flag as well.
  */
 enum link_control_flags {
 	link_ctrl_f_overwrite_active_bitmap =   1 << 0,
@@ -164,6 +168,7 @@ enum link_control_flags {
 	link_ctrl_f_dont_update_disallow_bitmap = 1 << 5,
 	link_ctrl_f_dont_reschedule_workqueue = 1 << 6,
 	link_ctrl_f_link_recfg =                1 << 7,
+	link_ctrl_f_smd_link_recfg =             1 << 8,
 };
 
 /* Define the max number of consecutive re-evaluate number. usually, we have
@@ -1250,7 +1255,9 @@ enum policy_mgr_two_connection_mode {
  * @PM_NAN_DISC_NDI_24_NDI_5_DBS: NDI and NAN Disc on 2.4Ghz and second NDI in
  * 5ghz DBS
  * @PM_SAP_SAP_SAP_SCC_24_SMM: AP+AP+AP on 2.4Ghz in SMM mode
+ * @PM_SAP_SAP_STA_SCC_24_SMM: AP+AP+STA on 2.4Ghz in SMM mode
  * @PM_SAP_SAP_SAP_SCC_5_SMM: AP+AP+AP on 5Ghz in SMM mode
+ * @PM_SAP_SAP_STA_SCC_5_SMM: AP+AP+STA on 5Ghz in SMM mode
  * @PM_SAP_SAP_SCC_5_STA_24_DBS: Both SAP on 5Ghz and another STA on 2.4Ghz DBS
  * @PM_SAP_SAP_STA_SCC_5_DBS: Both SAP on 5Ghz and another STA on 5Ghz DBS
  * @PM_STA_STA_5_NAN_DISC_24_DBS: Both STA on 5Ghz and NAN Disc on 2.4Ghz DBS
@@ -1371,7 +1378,9 @@ enum policy_mgr_three_connection_mode {
 	PM_NAN_DISC_NDI_P2P_SCC_MCC_24_DBS = PM_NAN_NDI_P2P_SCC_MCC_DBS,
 
 	PM_SAP_SAP_SAP_SCC_24_SMM,
+	PM_SAP_SAP_STA_SCC_24_SMM = PM_SAP_SAP_SAP_SCC_24_SMM,
 	PM_SAP_SAP_SAP_SCC_5_SMM,
+	PM_SAP_SAP_STA_SCC_5_SMM = PM_SAP_SAP_SAP_SCC_5_SMM,
 	PM_SAP_SAP_SCC_5_STA_24_DBS,
 	PM_SAP_SAP_STA_SCC_5_DBS,
 	PM_STA_STA_5_NAN_DISC_24_DBS,

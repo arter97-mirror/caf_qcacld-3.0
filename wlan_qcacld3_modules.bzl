@@ -42,10 +42,6 @@ _target_chipset_map = {
         "wcn7760",
         "fig",
     ],
-    "volcano": [
-        "qca6750",
-        "peach-v2",
-    ],
     "x1e80100": [
         "kiwi-v2",
     ],
@@ -59,6 +55,9 @@ _target_chipset_map = {
         "adrastea",
     ],
     "alor-le": [
+        "wcn7750",
+    ],
+    "pebble-le": [
         "wcn7750",
     ],
     "sdxkova": [
@@ -76,26 +75,37 @@ _target_chipset_map = {
         "qca6490",
         "qca6490_cnss2",
         "kiwi-v2",
+        "kiwi-v2_cnss2",
     ],
     "hamoa": [
         "kiwi-v2",
+        "wcn7760",
     ],
     "art": [
         "peach-v2",
         "fig",
         "fig-v2",
         "wcn7750",
-	"kiwi-v2",
+        "kiwi-v2",
+        "qca6750",
     ],
     "chora": [
-	"wcn7750",
-	"wcn6450",
+        "wcn7750",
+        "wcn6450",
+    ],
+    "hamoa_la": [
+        "kiwi-v2",
+    ],
+    "glymur": [
+        "kiwi-v2",
+        "wcn7760",
     ]
 }
 _target_chipset_map["art16k"] = _target_chipset_map["art"]
 
 _chipset_hw_map = {
     "kiwi-v2": "BERYLLIUM",
+    "kiwi-v2_cnss2": "BERYLLIUM",
     "peach": "BERYLLIUM",
     "peach-v2": "BERYLLIUM",
     "qca6750": "MOSELLE",
@@ -111,6 +121,7 @@ _chipset_hw_map = {
     "qca6574": "ROME",
     "qca6574au-3": "ROME-SDIO",
     "adrastea" : "ADRASTEA",
+    "wcn8750" : "BORON",
 }
 
 _chipset_header_map = {
@@ -131,6 +142,10 @@ _chipset_header_map = {
 	"cmn/hal/wifi3.0/fig",
     ],
     "kiwi-v2": [
+        "api/hw/kiwi/v2",
+        "cmn/hal/wifi3.0/kiwi",
+    ],
+    "kiwi-v2_cnss2": [
         "api/hw/kiwi/v2",
         "cmn/hal/wifi3.0/kiwi",
     ],
@@ -170,6 +185,10 @@ _chipset_header_map = {
     ],
     "adrastea" : [
     ],
+    "wcn8750" : [
+	"api/hw/wcn8750/v1",
+	"cmn/hal/wifi3.0/wcn8750",
+    ],
 }
 
 _hw_header_map = {
@@ -201,7 +220,6 @@ _hw_header_map = {
 
 _fixed_includes = [
     "configs/default_config.h",
-    "configs/config_to_feature.h",
 ]
 
 _fixed_ipaths = [
@@ -915,6 +933,13 @@ _conditional_srcs = {
             "cmn/hif/src/qcc2072def.c",
         ],
     },
+    "CONFIG_WCN8750_HEADERS_DEF": {
+        True: [
+            "cmn/hal/wifi3.0/wcn8750/hal_wcn8750.c",
+            "cmn/hif/src/wcn8750def.c",
+        ],
+    },
+
     "CONFIG_CP_STATS": {
         True: [
             "cmn/target_if/cp_stats/src/target_if_cp_stats.c",
@@ -1008,6 +1033,12 @@ _conditional_srcs = {
             "components/coex/dispatcher/src/wlan_coex_utils_api.c",
             "components/target_if/coex/src/target_if_coex.c",
             "os_if/coex/src/wlan_cfg80211_coex.c",
+        ],
+    },
+    "CONFIG_FEATURE_N79_COEX": {
+        True: [
+            "components/coex/core/src/wlan_n79_coex.c",
+            "core/hdd/src/wlan_hdd_n79_coex.c",
         ],
     },
     "CONFIG_FEATURE_CONCURRENCY_MATRIX": {
@@ -1656,8 +1687,10 @@ _conditional_srcs = {
             "components/tdls/core/src/wlan_tdls_main.c",
             "components/tdls/core/src/wlan_tdls_mgmt.c",
             "components/tdls/core/src/wlan_tdls_peer.c",
+            "components/tdls/core/src/wlan_tdls_stats.c",
             "components/tdls/dispatcher/src/wlan_tdls_api.c",
             "components/tdls/dispatcher/src/wlan_tdls_cfg.c",
+            "components/tdls/dispatcher/src/wlan_tdls_stats_api.c",
             "components/tdls/dispatcher/src/wlan_tdls_tgt_api.c",
             "components/tdls/dispatcher/src/wlan_tdls_ucfg_api.c",
             "components/tdls/dispatcher/src/wlan_tdls_utils_api.c",
@@ -1980,6 +2013,7 @@ _conditional_srcs = {
     },
     "CONFIG_WLAN_FEATURE_11BN_SMD": {
         True: [
+            "core/hdd/src/wlan_hdd_sysfs_smd_roam_config.c",
             "components/umac/mlme/mlo_mgr/src/wlan_smd_roam.c",
         ],
     },
@@ -1991,6 +2025,7 @@ _conditional_srcs = {
             "components/action_oui/dispatcher/src/wlan_action_oui_ucfg_api.c",
             "components/target_if/action_oui/src/target_if_action_oui.c",
             "cmn/wmi/src/wmi_unified_action_oui_tlv.c",
+            "components/action_oui/dispatcher/src/wlan_action_oui_api.c",
         ],
     },
     "CONFIG_WLAN_FEATURE_BMI": {
@@ -2681,6 +2716,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     iglobs = []
     for i in _fixed_includes:
         iglobs.append(i)
+    iglobs.append("configs/config_to_feature.h")
     for i in ipaths:
         iglobs.append("{}/*.h".format(i))
         iglobs.append("{}/**/*.h".format(i))
@@ -2697,6 +2733,16 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "pattern": "nl80211_validate_key_link_id",
             "file": "net/wireless/nl80211.c",
             "flag": "CFG80211_MLO_KEY_OPERATION_SUPPORT",
+        },
+        {
+            "pattern": "NL80211_EXT_FEATURE_ROC_ADDR_FILTER",
+            "file": "include/uapi/linux/nl80211.h",
+            "flag": "CFG80211_REMAIN_ON_CHANNEL_WITH_SRC_MAC",
+        },
+        {
+            "pattern": "(*add_key)(struct wiphy *wiphy, struct wireless_dev *wdev,",
+            "file": "include/net/cfg80211.h",
+            "flag": "CFG80211_KEY_INSTALL_SUPPORT_ON_WDEV",
         },
         {
             "pattern": "struct link_station_parameters",
@@ -2724,6 +2770,11 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "flag": "WLAN_FEATURE_11BE_MLO_TTLM",
         },
         {
+            "pattern": "NL80211_CMD_START_PD",
+            "file": "include/uapi/linux/nl80211.h",
+            "flag": "CFG80211_PD_SUPPORT",
+        },
+        {
             "pattern": "IEEE80211_CHANCTX_CHANGE_PUNCTURING",
             "file": "include/net/mac80211.h",
             "flag": "CFG80211_RU_PUNC_CHANDEF",
@@ -2743,10 +2794,25 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "file": "include/uapi/linux/nl80211.h",
             "flag": "NL80211_EXT_FEATURE_PROBE_AP_SUPPORT",
         },
+        {
+            "pattern": "ieee80211_sta_uhr_cap",
+            "file": "include/net/cfg80211.h",
+            "flag": "CFG80211_FEATURE_11BN_SUPPORT",
+        },
+        {
+            "pattern": "mld_capa_and_ops: MLD capabilities and operations (for MLO)",
+            "file": "include/net/cfg80211.h",
+            "flag": "CFG80211_IFTYPE_EXT_CAPAB_MLO_CAPS",
+        },
+        {
+            "pattern": "assoc_encrypted",
+            "file": "include/net/cfg80211.h",
+            "flag": "WLAN_FEATURE_11BI_SECURITY",
+        },
     ]
 
     cmd = 'touch "$@"\n'
-    if target != "sa510m" and target != "sa510m.1g":
+    if target != "sa510m" and target != "sa510m.1g" and target != "pineapple":
         grep_path = "common"
     else:
         grep_path = "msm-kernel"
@@ -2777,6 +2843,12 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     copts.append("-Wno-enum-compare")
     copts.append("-include")
     copts.append("$(location :{}_grep_defines)".format(tvc))
+    # Static source file: plain repo-relative path is correct here
+    # (same convention as default_config.h via _fixed_includes).
+    # $(location) is only needed for genrule outputs whose sandbox
+    # path is not known until build time.
+    copts.append("-include")
+    copts.append("configs/config_to_feature.h")
 
     native.genrule(
         name = "configs/{}_defconfig_generate_consolidate".format(tvc),
@@ -2841,7 +2913,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     kconfig = "Kconfig"
     defconfig = ":configs/{}_defconfig_generate_{}".format(tvc, variant)
 
-    if chipset == "qca6750" or chipset == "wcn7750" or chipset == "wcn6450" or chipset == "adrastea":
+    if chipset == "qca6750" or chipset == "wcn7750" or chipset == "wcn6450" or chipset == "adrastea" or chipset == "wcn8750":
         deps += [
             "//vendor/qcom/opensource/wlan/platform:{}_icnss2".format(tv),
         ]
@@ -2873,7 +2945,8 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "//dataipa:include_headers",
             "//dataipa:{}_{}_ipam".format(target, variant),
         ]
-    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le":
+
+    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "hamoa" and target != "alor-le" and target != "hamoa_la" and target != "glymur" and target != "pebble-le":
         deps = deps + [
             "//vendor/qcom/opensource/dataipa:include_headers",
             "//vendor/qcom/opensource/dataipa:{}_{}_ipam".format(target, variant),
@@ -2912,6 +2985,16 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     )
 
     combined_conditional_srcs = dict(_conditional_srcs)
+
+    # For adrastea (QCA_LL_TX_FLOW_CONTROL_V2 on an LL target), both
+    # CONFIG_WLAN_TX_FLOW_CONTROL and CONFIG_WLAN_TX_FLOW_CONTROL_V2 must
+    # use ol_txrx_flow_control.c instead of the cmn DP path.
+    if chipset == "adrastea":
+        adrastea_fc_srcs = ["core/dp/txrx/ol_txrx_flow_control.c"]
+        for key in ["CONFIG_WLAN_TX_FLOW_CONTROL", "CONFIG_WLAN_TX_FLOW_CONTROL_V2"]:
+            inner = dict(combined_conditional_srcs.get(key, {}))
+            inner[True] = adrastea_fc_srcs
+            combined_conditional_srcs[key] = inner
     wonder_kcfg_key = "CONFIG_DRIVER_PASSTHRU_MODE"
     existing_inner = combined_conditional_srcs.get(wonder_kcfg_key, {})
     existing_true_list = existing_inner.get(True, [])
@@ -2961,12 +3044,12 @@ def define_dist(target, variant, chipsets):
             strip_prefix = strip_prefix.files_only(),
         )
         pkg_install(
-            name = "{}_modules_dist".format(tvc),
+            name = "{}_wlan_qcacld3_modules_dist".format(tvc),
             srcs = [":{}_dist_files".format(tvc)],
             destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
         )
 
-    if target != "sdxkova" and target != "alor-le":
+    if target != "sdxkova" and target != "alor-le" and target != "pebble-le":
         pkg_files(
             name = tv + "_dist_files",
             srcs = dataList,
@@ -2975,7 +3058,7 @@ def define_dist(target, variant, chipsets):
         )
 
         pkg_install(
-            name = "{}_all_modules_dist".format(tv),
+            name = "{}_wlan_qcacld3_all_modules_dist".format(tv),
             srcs = [":{}_dist_files".format(tv)],
             destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
         )

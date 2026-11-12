@@ -191,6 +191,7 @@ uint8_t lim_get_max_tx_power(struct mac_context *mac,
  * @mac: mac handle
  * @session: PE Session Entry
  * @force_ap_vlp_pwr: Use VLP power for SAP and Go
+ * @gvp_tx_power: GVP tx power
  *
  * This function is used to get the maximum possible tx power from the list
  * of tx powers mentioned in @attr.
@@ -199,7 +200,8 @@ uint8_t lim_get_max_tx_power(struct mac_context *mac,
  */
 void lim_calculate_tpc(struct mac_context *mac,
 		       struct pe_session *session,
-		       bool force_ap_vlp_pwr);
+		       bool force_ap_vlp_pwr,
+		       uint8_t gvp_tx_power);
 
 /* AID pool management functions */
 
@@ -1183,16 +1185,17 @@ QDF_STATUS lim_send_ies_per_band(struct mac_context *mac_ctx,
  * @mac_ctx: Pointer to mac context
  * @session: Pointer to session entry
  * @ch_width: Input channel width
+ * @dot11_mode: Dot11 mode of the connection
  *
  * This function gets channel width for populate mcs set. This is for channel
  * width upgrade.
  *
  * Return: Updated channel width
  */
-enum phy_ch_width
-lim_get_bw_for_mcs_set(struct mac_context *mac_ctx,
-		       struct pe_session *session,
-		       enum phy_ch_width ch_width);
+enum phy_ch_width lim_get_bw_for_mcs_set(struct mac_context *mac_ctx,
+					 struct pe_session *session,
+					 enum phy_ch_width ch_width,
+					 enum mlme_dot11_mode dot11_mode);
 
 /**
  * lim_update_connect_rsn_ie() - Update the connection RSN IE
@@ -1377,6 +1380,10 @@ void lim_update_caps_info_for_bss(struct mac_context *mac_ctx,
 			uint16_t *caps, uint16_t bss_caps);
 void lim_send_set_dtim_period(struct mac_context *mac_ctx, uint8_t dtim_period,
 			      struct pe_session *session);
+void lim_update_vdev_bss_param_dtim(struct pe_session *session,
+				    uint8_t dtim_period);
+void lim_update_vdev_bss_param_use_prot(struct pe_session *session,
+					bool use_prot);
 
 QDF_STATUS lim_strip_ie(struct mac_context *mac_ctx,
 		uint8_t *addn_ie, uint16_t *addn_ielen,
@@ -1522,6 +1529,24 @@ static inline void lim_update_session_he_config_nss(struct mac_context *mac,
 {
 	wlan_mlme_set_he_mcsset_for_nss(mac->mlme_cfg, &session->he_config,
 					tx_nss, rx_nss);
+}
+
+/**
+ * lim_sym_assoc_req_he_mcs_nss() - Symmetrize HE MCS-NSS in assoc req frame
+ * @he_cap: Pointer to HE capability IE in the frame to update in-place
+ * @tx_nss: Transmit NSS
+ * @rx_nss: Receive NSS
+ *
+ * Copies the MCS maps of the higher-NSS direction onto the lower-NSS
+ * direction so the assoc request IE advertises max(tx_nss, rx_nss) for
+ * both Tx and Rx across all bandwidths.
+ *
+ * Return: None
+ */
+static inline void lim_sym_assoc_req_he_mcs_nss(tDot11fIEhe_cap *he_cap,
+						uint8_t tx_nss, uint8_t rx_nss)
+{
+	wlan_mlme_sym_he_mcsset_for_nss(he_cap, tx_nss, rx_nss);
 }
 
 /**
@@ -1946,6 +1971,11 @@ static inline void lim_update_session_he_config_nss(struct mac_context *mac,
 {
 }
 
+static inline void lim_sym_assoc_req_he_mcs_nss(tDot11fIEhe_cap *he_cap,
+						uint8_t tx_nss, uint8_t rx_nss)
+{
+}
+
 static inline void lim_log_he_op(struct mac_context *mac,
 				 tDot11fIEhe_op *he_ops,
 				 struct pe_session *session)
@@ -2326,6 +2356,50 @@ void lim_update_sta_eht_capable(struct mac_context *mac,
 				tpDphHashNode sta_ds,
 				struct pe_session *session_entry);
 
+#ifdef DRIVER_PASSTHRU_MODE
+/**
+ * lim_update_passthru_config(): Update passthru caps in add sta params
+ * @mac: pointer to MAC context
+ * @add_sta_params: pointer to add sta params
+ * @sta_ds: pointer to dph hash table entry
+ * @session_entry: pointer to PE session
+ *
+ * Return: None
+ */
+void lim_update_passthru_config(struct mac_context *mac,
+				tpAddStaParams add_sta_params,
+				tpDphHashNode sta_ds,
+				struct pe_session *session_entry);
+/**
+ * lim_passthru_mlme_vdev_disconnect_peers() - delete passthru peers
+ * @vdev_mlme:  VDEV MLME comp object
+ * @data_len: data size
+ * @data: event data
+ *
+ * API invokes passthru peer deletion.
+ *
+ * Return: SUCCESS on successful peer deletion
+ *         FAILURE, if it fails due to any
+ */
+QDF_STATUS
+lim_passthru_mlme_vdev_disconnect_peers(struct vdev_mlme_obj *vdev_mlme,
+					uint16_t data_len, void *data);
+#else
+static inline void lim_update_passthru_config(struct mac_context *mac,
+					      tpAddStaParams add_sta_params,
+					      tpDphHashNode sta_ds,
+					      struct pe_session *session_entry)
+{
+}
+
+static inline QDF_STATUS
+lim_passthru_mlme_vdev_disconnect_peers(struct vdev_mlme_obj *vdev_mlme,
+					uint16_t data_len, void *data)
+{
+	return QDF_STATUS_E_INVAL;
+}
+#endif
+
 #ifdef FEATURE_WLAN_TDLS
 /**
  * lim_update_tdls_sta_eht_capable(): Update eht_capable in add tdls sta params
@@ -2420,6 +2494,25 @@ static inline void lim_update_session_eht_config_nss(struct pe_session *session,
 						     uint8_t rx_nss)
 {
 	wlan_mlme_set_eht_mcsset_for_nss(&session->eht_config, tx_nss, rx_nss);
+}
+
+/**
+ * lim_sym_assoc_req_eht_mcs_nss() - Symmetrize EHT MCS-NSS in assoc req frame
+ * @eht_cap: Pointer to EHT capability IE in the frame to update in-place
+ * @tx_nss: Transmit NSS
+ * @rx_nss: Receive NSS
+ *
+ * Sets both Tx and Rx NSS fields to max(tx_nss, rx_nss) using the existing
+ * mlme helper which performs direct assignment.
+ *
+ * Return: None
+ */
+static inline void lim_sym_assoc_req_eht_mcs_nss(tDot11fIEeht_cap *eht_cap,
+						 uint8_t tx_nss, uint8_t rx_nss)
+{
+	uint8_t nss = QDF_MAX(tx_nss, rx_nss);
+
+	wlan_mlme_set_eht_mcsset_for_nss(eht_cap, nss, nss);
 }
 
 /**
@@ -2640,6 +2733,11 @@ lim_update_bss_eht_capable(struct mac_context *mac,
 static inline void lim_update_session_eht_config_nss(struct pe_session *session,
 						     uint8_t tx_nss,
 						     uint8_t rx_nss)
+{
+}
+
+static inline void lim_sym_assoc_req_eht_mcs_nss(tDot11fIEeht_cap *eht_cap,
+						 uint8_t tx_nss, uint8_t rx_nss)
 {
 }
 
@@ -2889,6 +2987,28 @@ void lim_send_dfs_chan_sw_ie_update(struct mac_context *mac_ctx,
  */
 void lim_process_ap_ecsa_timeout(void *session);
 
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/**
+ * lim_set_cac_chan_switch_info() - Update PE session channel switch fields
+ * @mac_ctx: pointer to Global Mac Structure
+ * @params: channel switch parameters posted from SAP
+ *
+ * Handles SIR_LIM_SET_CAC_CHAN_SWITCH_INFO message. Updates
+ * gLimChannelSwitch fields (target freq, primary channel, bandwidth,
+ * sec_ch_offset, dfsIncludeChanSwIe) in the PE session.
+ * switchCount is read from g_sap_chanswitch_beacon_cnt INI and
+ * switchMode is read from gSapChannelSwitchMode INI.
+ */
+void lim_set_cac_chan_switch_info(struct mac_context *mac_ctx,
+				  struct sap_cac_chan_switch_params *params);
+#else
+static inline
+void lim_set_cac_chan_switch_info(struct mac_context *mac_ctx,
+				  struct sap_cac_chan_switch_params *params)
+{
+}
+#endif
+
 /**
  * lim_send_csa_tx_complete() - send csa tx complete event when beacon
  * count decremented to zero
@@ -3085,6 +3205,27 @@ void lim_req_send_delba_ind_process(struct mac_context *mac_ctx,
  */
 void lim_send_beacon(struct mac_context *mac_ctx, struct pe_session *session);
 
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/**
+ * lim_send_beacon_tmpl_during_cac() - This function send beacon tmpl during cac
+ * @mac_ctx: pointer to Global Mac Structure
+ * @sessionid: session id
+ *
+ * This Function is invoked to send the beacon tmpl in cac
+ *
+ * Return: none
+ */
+void lim_send_beacon_tmpl_during_cac(struct mac_context *mac_ctx,
+				     uint8_t sessionid);
+
+#else
+static inline
+void lim_send_beacon_tmpl_during_cac(struct mac_context *mac_ctx,
+				     uint8_t sessionid)
+{
+}
+#endif
+
 /**
  * lim_ndi_mlme_vdev_up_transition() - Send event to transition NDI VDEV to UP
  * @session: session pointer
@@ -3222,18 +3363,31 @@ QDF_STATUS lim_ap_mlme_vdev_up_send(struct vdev_mlme_obj *vdev_mlme,
 				    uint16_t data_len, void *data);
 
 /**
- * lim_ap_mlme_vdev_disconnect_peers - Disconnect peers
+ * lim_ap_mlme_vdev_disconnect_peers - Disconnect peers connected to AP vdev
  * @vdev_mlme_obj:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
+ * @is_csa_restart: true when called from the CSA restart path
+ *                  (WLAN_VDEV_SM_EV_SUSPEND_CSA_RESTART); false otherwise.
+ *                  When true and the MLO SAP MCST IE CAC feature is active,
+ *                  peer deletion is skipped if session->cac_duration_ms is
+ *                  non-zero (i.e. the new channel requires CAC).
+ *                  session->cac_duration_ms is used instead of
+ *                  mlme_get_cac_required() because the latter is consumed and
+ *                  cleared by ap_mlme_vdev_is_newchan_no_cac() before
+ *                  disconnect_peers is called.
  *
- * API trigger stations disconnection connected with AP
+ * Triggers disconnection of all stations associated with the AP.  For MLO SAP
+ * (WLAN_FEATURE_MULTI_LINK_SAP) during a CSA restart onto a channel that
+ * requires CAC, peer teardown is suppressed and the vdev state machine is
+ * advanced directly via lim_disconnect_complete().
  *
- * Return: SUCCESS on successful invocation of station disconnection
- *         FAILURE, if it fails due to any
+ * Return: QDF_STATUS_SUCCESS on successful invocation of station disconnection
+ *         QDF_STATUS_E_INVAL if the MAC context or session cannot be found
  */
 QDF_STATUS lim_ap_mlme_vdev_disconnect_peers(struct vdev_mlme_obj *vdev_mlme,
-					     uint16_t data_len, void *data);
+					     uint16_t data_len, void *data,
+					     bool is_csa_restart);
 
 /**
  * lim_ap_mlme_vdev_stop_send - Invokes VDEV stop operation
@@ -3508,6 +3662,41 @@ static inline QDF_STATUS lim_trigger_auth_req_sae(
 {}
 #endif
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * lim_process_hlp_msg() - Process FILS HLP message
+ * @mac: Pointer to global MAC context
+ * @body: Pointer to FILS HLP message
+ *
+ * Return: void
+ */
+void lim_process_hlp_msg(struct mac_context *mac,
+			 struct sir_fils_hlp_msg *body);
+
+/**
+ * lim_fils_cleanup() - Cleanup FILS session
+ * @pe_session: Pointer to PE session
+ * @mac_addr: MAC address of the peer
+ *
+ * Return: QDF_STATUS - QDF_STATUS_SUCCESS on successful cleanup
+ */
+QDF_STATUS lim_fils_cleanup(struct pe_session *pe_session,
+			    const void *mac_addr);
+#else
+static inline void
+lim_process_hlp_msg(struct mac_context *mac,
+		    struct sir_fils_hlp_msg *body)
+{
+}
+
+static inline QDF_STATUS
+lim_fils_cleanup(struct pe_session *pe_session,
+		 const void *mac_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 /**
  * lim_get_he_max_mcs_idx() - get max mcs index from he cap
  * @ch_width: channel width
@@ -3647,12 +3836,33 @@ lim_get_omn_channel_width(tDot11fIEOperatingMode *omn_ie);
  * @pe_session: Pointer to session
  * @bss_desc: Pointer to bss description
  * @force_vlp: Flag to force use VLP power
+ * @gvp_tx_power: GVP TX power
  *
  * Return: TPC status
  */
 bool
 lim_set_tpc_power(struct mac_context *mac_ctx, struct pe_session *session,
-		  struct bss_description *bss_desc, bool force_vlp);
+		  struct bss_description *bss_desc, bool force_vlp,
+		  uint8_t gvp_tx_power);
+
+/**
+ * lim_set_gvp_oper_params() - Process GVP operation parameters from
+ * userspace and set new tx power and update set_tpc command to FW
+ * @mac_ctx: Pointer to Global MAC structure
+ * @vdev_id: vdev id
+ * @gvp_data: GVP control data
+ * @gvp_oper_control: GVP operation control
+ *
+ * Looks up the pe_session for @vdev_id and applies the GVP tx power
+ * decision. pe_session must only be accessed from LIM, so this is the
+ * entry point SME uses instead of reaching into pe_session directly.
+ *
+ * Return: 0 on success else err code
+ */
+int
+lim_set_gvp_oper_params(struct mac_context *mac_ctx, uint8_t vdev_id,
+			struct gvp_ctrl_params *gvp_data,
+			uint8_t gvp_oper_control);
 
 /**
  * lim_update_tx_power() - Function to update the TX power for
@@ -3691,12 +3901,15 @@ lim_skip_tpc_update_for_sta(struct mac_context *mac,
  * @session: Pointer to PE session
  * @chan_freq: Channel frequency in MHz
  * @power_type_6g: Pointer to store the best 6 GHz power type
+ * @bw_update_allowed: Allow to update bandwidth of pe session
  *
  * This function determines the best 6 GHz power type (LPI/SP/VLP) based on
  * the session's channel width and center frequency. For 320 MHz bandwidth,
  * it uses the center frequency from ch_center_freq_seg1. The function calls
  * the regulatory module to get the best power type considering the AP's
  * defined power type and current bandwidth.
+ * Retry with progressively narrower bandwidths (160/80/40/20 MHz) when the
+ * full BW check fails and update pe session BW if bw_update_allowed is true.
  *
  * Return: QDF_STATUS_SUCCESS on success, error code otherwise
  */
@@ -3704,7 +3917,8 @@ QDF_STATUS lim_get_6g_power_type_with_bw(
 	struct mac_context *mac,
 	struct pe_session *session,
 	qdf_freq_t chan_freq,
-	enum reg_6g_ap_type *power_type_6g);
+	enum reg_6g_ap_type *power_type_6g,
+	bool bw_update_allowed);
 
 #ifdef FEATURE_WLAN_GC_SKIP_JOIN
 static inline bool
@@ -4164,6 +4378,20 @@ QDF_STATUS lim_set_session_channel_params(struct mac_context *mac,
  */
 bool lim_mismatch_bssid_da(tpSirMacMgmtHdr hdr);
 
+/**
+ * lim_get_hmac_crypto_type()- This API returns crypto type based on akm suite
+ * used.
+ * @akm: akm used for authentication
+ *
+ * This API is used to get the crypto type when HMAC-hash() needs to
+ * be generated.
+ * Eg: PMK = HMAC-Hash(SNonce || ANonce, rMSK [ || DHss ])
+ *     Here HMAC-Hash will be either hmac(sha256) or hmac(sha384)
+ *
+ * Return: Crypto type
+ */
+const uint8_t *lim_get_hmac_crypto_type(uint8_t akm);
+
 #ifdef WLAN_FEATURE_11BN
 /**
  * lim_revise_req_uhr_cap_per_band() - Revise UHR caps as per operation band
@@ -4199,6 +4427,16 @@ void lim_update_sta_uhr_capable(struct mac_context *mac,
  * Return: None
  */
 void lim_add_bss_uhr_cap(struct bss_params *add_bss, tpSirAssocRsp assoc_rsp);
+
+/**
+ * lim_add_bss_npca_cap() - Copy NPCA capability from sta_ctx into ADD BSS param
+ * @add_bss: pointer to add bss params
+ * @session: pointer to PE session
+ *
+ * Return: None
+ */
+void lim_add_bss_npca_cap(struct bss_params *add_bss,
+			  struct pe_session *session);
 
 /**
  * lim_update_stads_uhr_caps() - Copy UHR capability into STA DPH hash table
@@ -4278,6 +4516,14 @@ void lim_update_usr_uhr_cap(struct mac_context *mac_ctx,
 void lim_copy_join_req_uhr_cap(struct pe_session *session);
 
 /**
+ * lim_get_uhr_dps_support() - Check if both STA and AP support DPS
+ * @pe_session: pointer to PE session
+ *
+ * Return: true if STA dps_present and AP dps_assist_support are both set
+ */
+bool lim_get_uhr_dps_support(struct pe_session *pe_session);
+
+/**
  * lim_add_self_uhr_cap() - Copy UHR capability into add sta from PE session
  * @add_sta_params: pointer to add sta params
  * @session: pointer to PE Session
@@ -4306,6 +4552,31 @@ void lim_update_session_uhr_capable(struct pe_session *session, bool val);
  */
 QDF_STATUS lim_fill_complete_uhr_cap_ie(struct pe_session *session,
 					uint16_t total_len, uint8_t *target);
+
+/**
+ * lim_set_uhr_caps() - update UHR caps to be sent to FW as part of scan IE
+ * @mac: pointer to MAC
+ * @ie_start: pointer to start of IE buffer
+ * @num_bytes: length of IE buffer
+ * @band: 2g or 5g band
+ * @vdev_id: vdev id
+ *
+ * Return: number of MAC+PHY+DBE payload bytes written (0 on error)
+ */
+uint8_t lim_set_uhr_caps(struct mac_context *mac, uint8_t *ie_start,
+			 uint32_t num_bytes, uint8_t band, uint8_t vdev_id);
+
+/**
+ * lim_send_uhr_caps_ie() - gets UHR capability and send to firmware via wma
+ * @mac_ctx: global mac context
+ * @vdev_id: vdev for which IE is targeted
+ *
+ * This function gets UHR capability and send to firmware via wma
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_send_uhr_caps_ie(struct mac_context *mac_ctx,
+				uint8_t vdev_id);
 #else
 static inline void
 lim_update_sta_uhr_capable(struct mac_context *mac,
@@ -4324,6 +4595,11 @@ static inline void
 lim_update_stads_uhr_caps(struct mac_context *mac_ctx,
 			  tpDphHashNode sta_ds, tpSirAssocRsp assoc_rsp,
 			  struct pe_session *session_entry)
+{
+}
+
+static inline void lim_add_bss_npca_cap(struct bss_params *add_bss,
+					struct pe_session *session)
 {
 }
 
@@ -4360,6 +4636,11 @@ static inline void lim_copy_join_req_uhr_cap(struct pe_session *session)
 {
 }
 
+static inline bool lim_get_uhr_dps_support(struct pe_session *pe_session)
+{
+	return false;
+}
+
 static inline void lim_add_self_uhr_cap(tpAddStaParams add_sta_params,
 					struct pe_session *session)
 {
@@ -4373,6 +4654,19 @@ lim_update_session_uhr_capable(struct pe_session *session, bool val)
 static inline QDF_STATUS
 lim_fill_complete_uhr_cap_ie(struct pe_session *session,
 			     uint16_t total_len, uint8_t *target)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline uint8_t
+lim_set_uhr_caps(struct mac_context *mac, uint8_t *ie_start,
+		 uint32_t num_bytes, uint8_t band, uint8_t vdev_id)
+{
+	return 0;
+}
+
+static inline QDF_STATUS
+lim_send_uhr_caps_ie(struct mac_context *mac_ctx, uint8_t vdev_id)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -4400,4 +4694,136 @@ lim_fill_complete_uhr_op_ie(struct pe_session *session,
 	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif /* WLAN_FEATURE_11BN_TEST_SAP */
+
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/**
+ * lim_fill_session_security_profile() - Store Security Profile IE info
+ * in PE session from the scan entry
+ * @session: PE session
+ * @entry: scan cache entry for the candidate AP
+ *
+ * Sets session->sec_profile_num and copies the raw AP Security Profile IE
+ * when both the vdev and AP support the Security Profile element.
+ */
+void lim_fill_session_security_profile(struct pe_session *session,
+				       struct scan_cache_entry *entry);
+
+/**
+ * lim_update_session_security_profile() - Push Security Profile IE
+ * info from PE session into the roam offload config
+ * @psoc: psoc pointer
+ * @session: PE session
+ *
+ * Reads sec_profile_num from the PE session
+ * and forwards it to cm_update_session_security_profile().
+ */
+void lim_update_session_security_profile(struct wlan_objmgr_psoc *psoc,
+					 struct pe_session *session);
+
+/**
+ * lim_populate_security_profile_ie() - Populate Security Profile IE in
+ * the (Re)Association Request frame
+ * @pe_session: PE session
+ * @frm: dot11f AssocRequest frame structure
+ * @rsnx_ie: raw RSNXE from the supplicant assoc IEs, or NULL
+ *
+ * Fills frm->security_profile with the STA's Reduced RSN Capabilities,
+ * Security Profile Bitmap, and Extended RSN Capabilities when a valid
+ * profile was selected during scan.
+ */
+void lim_populate_security_profile_ie(struct pe_session *pe_session,
+				      tDot11fAssocRequest *frm,
+				      const uint8_t *rsnx_ie);
+
+/**
+ * lim_validate_assoc_rsp_security_profile() - Validate Security Profile
+ * IE in (Re)Association Response against the AP IE from scan
+ * @mac_ctx: MAC context
+ * @session_entry: PE session
+ * @assoc_rsp: parsed (Re)Association Response
+ *
+ * Return: true if validation passes, false if the frame must be rejected
+ */
+bool lim_validate_assoc_rsp_security_profile(
+		struct mac_context *mac_ctx,
+		struct pe_session *session_entry,
+		tSirAssocRsp *assoc_rsp);
+
+/*
+ * lim_override_ap_rsnxe_from_security_profile() - Override AP RSNXE
+ * pointers from the Security Profile IE Extended RSN Capabilities field
+ * @session: PE session
+ * @sp_ie: raw AP Security Profile IE from scan entry (may be NULL)
+ * @ap_rsnxe: pointer to AP RSNXE pointer to override
+ * @ap_rsnxe_len: pointer to AP RSNXE length to override
+ * @buf: caller-supplied buffer to hold the extracted caps
+ * @buf_len: size of buf
+ *
+ * When the session has a valid Security Profile IE with an Extended RSN
+ * Capabilities field, updates *ap_rsnxe and *ap_rsnxe_len to point at
+ * that field instead of the beacon RSNXE.
+ */
+void lim_override_ap_rsnxe_from_security_profile(
+			struct pe_session *session,
+			const uint8_t *sp_ie,
+			const uint8_t **ap_rsnxe, uint8_t *ap_rsnxe_len,
+			uint8_t *buf, uint8_t buf_len);
+
+/**
+ * lim_security_profile_has_ext_rsn_caps() - Check whether the session
+ * Security Profile IE carries an Extended RSN Capabilities field
+ * @session: PE session
+ * @sp_ie: raw AP Security Profile IE from scan entry (may be NULL)
+ *
+ * Return: true if a valid Security Profile IE with Extended RSN
+ * Capabilities is present, false otherwise
+ */
+bool lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
+					   const uint8_t *sp_ie);
+#else
+static inline void
+lim_fill_session_security_profile(struct pe_session *session,
+				  struct scan_cache_entry *entry)
+{
+}
+
+static inline void
+lim_update_session_security_profile(struct wlan_objmgr_psoc *psoc,
+				    struct pe_session *session)
+{
+}
+
+static inline void
+lim_populate_security_profile_ie(struct pe_session *pe_session,
+				 tDot11fAssocRequest *frm,
+				 const uint8_t *rsnx_ie)
+{
+}
+
+static inline bool
+lim_validate_assoc_rsp_security_profile(
+		struct mac_context *mac_ctx,
+		struct pe_session *session_entry,
+		tSirAssocRsp *assoc_rsp)
+{
+	return true;
+}
+
+static inline void
+lim_override_ap_rsnxe_from_security_profile(
+			struct pe_session *session,
+			const uint8_t *sp_ie,
+			const uint8_t **ap_rsnxe, uint8_t *ap_rsnxe_len,
+			uint8_t *buf, uint8_t buf_len)
+{
+}
+
+static inline bool
+lim_security_profile_has_ext_rsn_caps(struct pe_session *session,
+				      const uint8_t *sp_ie)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_SECURITY_PROFILE */
+
 #endif /* __LIM_UTILS_H */

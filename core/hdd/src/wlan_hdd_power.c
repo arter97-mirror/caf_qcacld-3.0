@@ -1245,15 +1245,50 @@ static void __wlan_hdd_ipv4_changed(struct net_device *net_dev)
 		hdd_dhcp_v4_done_ind(hdd_ctx->mac_handle, adapter);
 
 		if (adapter->dhcp_config_setsuspend) {
-			link_info = hdd_get_link_info_by_vdev(hdd_ctx,
+			/*
+			 * DHCP renewal completed. A SETSUSPENDMODE 1 command
+			 * was deferred while DHCP was in progress.
+			 *
+			 * Only ONE idle roam is allowed per screen-off state.
+			 * If idle roam monitor was already
+			 * enabled earlier in this screen-off period (e.g. the
+			 * first SETSUSPENDMODE 1 before any DHCP), do NOT
+			 * re-enable it here. Re-enabling would cause the
+			 * firmware to trigger a second idle roam scan.
+			 *
+			 * Only send the WMI enable if idle roam monitor has
+			 * not been enabled yet during this screen-off state.
+			 *
+			 * if SETSUSPENDMODE 0 was received before DHCP
+			 * completed, dhcp_config_setsuspend
+			 * was cleared and we won't reach here.
+			 */
+			if (adapter->idle_roam_monitor_enabled) {
+				hdd_nofl_debug("Idle roam already enabled this screen-off, skip re-enable after DHCP");
+			} else {
+				link_info = hdd_get_link_info_by_vdev(hdd_ctx,
 						adapter->deflink->vdev_id);
-			if (!link_info)
-				goto exit;
+				if (!link_info) {
+					adapter->dhcp_config_setsuspend = false;
+					goto exit;
+				}
 
-			hdd_handle_apf_mode_on_idle(hdd_ctx, link_info, 1);
+				if (hdd_handle_apf_mode_on_idle(hdd_ctx, link_info, 1))
+					goto exit;
+				if (hdd_send_idle_roam_suspend_mode(hdd_ctx, 1))
+					goto exit;
+				adapter->idle_roam_monitor_enabled = true;
+			}
 			adapter->dhcp_config_setsuspend = false;
 		}
 
+		/*
+		 * If SETSUSPENDMODE 1 was already processed before this DHCP
+		 * renewal (dhcp_config_setsuspend was never set), do not send
+		 * the enable command again.
+		 * If no SETSUSPENDMODE 1 was ever received
+		 * (dhcp_config_setsuspend == false), do not send any command.
+		 */
 		if (!ucfg_pmo_is_arp_offload_enabled(hdd_ctx->psoc)) {
 			hdd_debug("Offload not enabled");
 			goto exit;
@@ -2188,6 +2223,38 @@ static inline void hdd_restore_dbam_config(struct hdd_context *hdd_ctx)
 #endif
 
 /**
+ * hdd_restore_aux_listen_config() - restore and send cached aux listen
+ * config to fw after SSR
+ * @hdd_ctx: HDD context
+ *
+ * Return: void
+ */
+static void hdd_restore_aux_listen_config(struct hdd_context *hdd_ctx)
+{
+	struct hdd_adapter *adapter, *next_adapter = NULL;
+	struct wlan_hdd_link_info *link_info;
+	wlan_net_dev_ref_dbgid dbgid = NET_DEV_HOLD_GET_ADAPTER;
+
+	hdd_for_each_adapter_dev_held_safe(hdd_ctx, adapter, next_adapter,
+					   dbgid) {
+		if (hdd_is_interface_up(adapter)) {
+			hdd_adapter_for_each_active_link_info(adapter,
+							      link_info) {
+			    hdd_debug("Restore AUX_L config: vdev_id:%d aux_l_disable:%d",
+				      link_info->vdev_id,
+				      adapter->aux_l_disable);
+
+			    wma_cli_set_command(link_info->vdev_id,
+						wmi_vdev_param_aux_l_disable,
+						adapter->aux_l_disable,
+						VDEV_CMD);
+			}
+		}
+		hdd_adapter_dev_put_debug(adapter, dbgid);
+	}
+}
+
+/**
  * hdd_restore_dual_sta_config() - Restore dual sta configuration
  * @hdd_ctx: pointer to struct hdd_context
  *
@@ -2370,6 +2437,7 @@ QDF_STATUS hdd_wlan_re_init(void)
 	hdd_send_default_scan_ies(hdd_ctx);
 	hdd_restore_dual_sta_config(hdd_ctx);
 	hdd_restore_dbam_config(hdd_ctx);
+	hdd_restore_aux_listen_config(hdd_ctx);
 	hdd_info("WLAN host driver reinitiation completed!");
 
 	ucfg_mlme_get_sap_internal_restart(hdd_ctx->psoc, &value);
@@ -2385,8 +2453,6 @@ QDF_STATUS hdd_wlan_re_init(void)
 
 	if (hdd_ctx->hdd_wlan_suspended)
 		hdd_ctx->hdd_wlan_suspended = false;
-
-	wlan_hdd_wondertap_register_ops(hdd_ctx->parent_dev);
 
 	return QDF_STATUS_SUCCESS;
 
@@ -3304,6 +3370,11 @@ static int __wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 		return -EIO;
 	}
 
+	if (!wdev->netdev) {
+		hdd_err("netdev is null, set tx power failed");
+		return -EIO;
+	}
+
 	adapter = WLAN_HDD_GET_PRIV_PTR(wdev->netdev);
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
@@ -3392,6 +3463,12 @@ int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 				  int radio_idx,
 				  enum nl80211_tx_power_setting type,
 				  int mbm)
+#elif defined(CFG80211_HAS_TX_POWER_LINK_ID)
+int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  enum nl80211_tx_power_setting type,
+				  int mbm,
+				  int link_id)
 #else
 int wlan_hdd_cfg80211_set_txpower(struct wiphy *wiphy,
 				  struct wireless_dev *wdev,
@@ -3569,13 +3646,19 @@ static int __wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 {
 
 	struct hdd_context *hdd_ctx = (struct hdd_context *) wiphy_priv(wiphy);
-	struct net_device *ndev = wdev->netdev;
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(ndev);
+	struct net_device *ndev;
+	struct hdd_adapter *adapter;
 	QDF_STATUS status;
 	int ret;
 	static bool is_rate_limited;
 	struct wlan_objmgr_vdev *vdev;
 
+	ndev = hdd_wdev_get_netdev(wdev);
+	if (!ndev) {
+		hdd_err("Failed to get netdev from wdev");
+		return -EINVAL;
+	}
+	adapter = WLAN_HDD_GET_PRIV_PTR(ndev);
 	hdd_enter_dev(ndev);
 
 	if (QDF_GLOBAL_FTM_MODE == hdd_get_conparam()) {
@@ -3644,6 +3727,13 @@ static int __wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 		goto deliver_son;
 	}
 
+	if (hdd_is_sta_key_exchange_in_progress(adapter->deflink)) {
+		ucfg_mc_cp_stats_get_tx_power(vdev, dbm);
+		hdd_debug("Key exchange in progress, cached tx power = %d",
+			  *dbm);
+		goto deliver_son;
+	}
+
 	status = wlan_hdd_tx_power_request_needed(adapter);
 	if (status == QDF_STATUS_E_ALREADY) {
 		/* TX_POWER is sent by STATION_STATS by firmware and
@@ -3675,7 +3765,7 @@ int wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 				  int radio_idx,
 				  unsigned int link_id,
 				  int *dbm)
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
+#elif defined(CFG80211_HAS_TX_POWER_LINK_ID)
 int wlan_hdd_cfg80211_get_txpower(struct wiphy *wiphy,
 				  struct wireless_dev *wdev,
 				  unsigned int link_id,

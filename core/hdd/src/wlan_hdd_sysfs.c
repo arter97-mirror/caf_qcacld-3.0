@@ -98,10 +98,12 @@
 #include <wlan_hdd_sysfs_bitrates.h>
 #include <wlan_hdd_sysfs_rf_test_mode.h>
 #include <wlan_hdd_sysfs_power_datapath_stats.h>
+#include <wlan_hdd_sysfs_smd_roam_config.h>
 #include "wlan_module_ids.h"
 #include <wlan_coex_ucfg_api.h>
 #include <wlan_hdd_sysfs_apfmode.h>
 #include <wlan_hdd_sysfs_tas.h>
+#include <target_if.h>
 
 #define MAX_PSOC_ID_SIZE 10
 
@@ -176,10 +178,18 @@ static ssize_t show_driver_version(struct kobject *kobj,
 static ssize_t __show_fw_version(struct hdd_context *hdd_ctx,
 				 char *buf)
 {
+	uint8_t reg_major = 0, reg_minor = 0, bdf_major = 0, bdf_minor = 0;
+	struct target_psoc_info *tgt_hdl;
+
 	hdd_debug("Rcvd req for FW version");
 
+	tgt_hdl = wlan_psoc_get_tgt_if_handle(hdd_ctx->psoc);
+	if (tgt_hdl)
+		target_psoc_get_version_info(tgt_hdl, &reg_major, &reg_minor,
+					     &bdf_major, &bdf_minor);
+
 	return scnprintf(buf, PAGE_SIZE,
-			 "FW:%d.%d.%d.%d.%d.%d HW:%s Board version: %x Ref design id: %x Customer id: %x Project id: %x Board Data Rev: %x\n",
+			 "FW:%d.%d.%d.%d.%d.%d HW:%s Board version: %x Ref design id: %x Customer id: %x Project id: %x Board Data Rev: %x REG DB: %u:%u\n",
 			 hdd_ctx->fw_version_info.major_spid,
 			 hdd_ctx->fw_version_info.minor_spid,
 			 hdd_ctx->fw_version_info.siid,
@@ -191,7 +201,8 @@ static ssize_t __show_fw_version(struct hdd_context *hdd_ctx,
 			 hdd_ctx->hw_bd_info.ref_design_id,
 			 hdd_ctx->hw_bd_info.customer_id,
 			 hdd_ctx->hw_bd_info.project_id,
-			 hdd_ctx->hw_bd_info.board_data_rev);
+			 hdd_ctx->hw_bd_info.board_data_rev,
+			 reg_major, reg_minor);
 }
 
 static ssize_t show_fw_version(struct kobject *kobj,
@@ -251,6 +262,7 @@ static void hdd_power_debugstats_cb(struct power_stats_response *response,
 
 	/* copy fixed-sized data */
 	priv->power_stats = *response;
+	priv->power_stats.debug_registers = NULL;
 
 	/* copy variable-size data */
 	if (response->num_debug_register) {
@@ -1221,11 +1233,13 @@ hdd_sysfs_create_sta_adapter_root_obj(struct hdd_adapter *adapter)
 	hdd_sysfs_sta_bitrates_create(adapter);
 	hdd_sysfs_power_datapath_stats_create(adapter);
 	hdd_sysfs_ipa_create(adapter);
+	hdd_sysfs_smd_roam_config_create(adapter);
 }
 
 static void
 hdd_sysfs_destroy_sta_adapter_root_obj(struct hdd_adapter *adapter)
 {
+	hdd_sysfs_smd_roam_config_destroy(adapter);
 	hdd_sysfs_ipa_destroy(adapter);
 	hdd_sysfs_power_datapath_stats_destroy(adapter);
 	hdd_sysfs_sta_bitrates_destroy(adapter);
@@ -1336,6 +1350,18 @@ hdd_sysfs_destroy_monitor_adapter_root_obj(struct hdd_adapter *adapter)
 {
 	hdd_sysfs_unit_test_target_destroy(adapter);
 	hdd_sysfs_monitor_mode_channel_destroy(adapter);
+	hdd_sysfs_txrx_stats_destroy(adapter);
+}
+
+static void
+hdd_sysfs_create_passthru_adapter_root_obj(struct hdd_adapter *adapter)
+{
+	hdd_sysfs_txrx_stats_create(adapter);
+}
+
+static void
+hdd_sysfs_destroy_passthru_adapter_root_obj(struct hdd_adapter *adapter)
+{
 	hdd_sysfs_txrx_stats_destroy(adapter);
 }
 
@@ -1488,6 +1514,9 @@ void hdd_create_adapter_sysfs_files(struct hdd_adapter *adapter)
 	case QDF_NDI_MODE:
 		hdd_sysfs_create_ndi_adapter_root_obj(adapter);
 		break;
+	case QDF_PASSTHRU_MODE:
+		hdd_sysfs_create_passthru_adapter_root_obj(adapter);
+		break;
 	default:
 		break;
 	}
@@ -1525,6 +1554,9 @@ void hdd_destroy_adapter_sysfs_files(struct hdd_adapter *adapter)
 		break;
 	case QDF_NDI_MODE:
 		hdd_sysfs_destroy_ndi_adapter_root_obj(adapter);
+		break;
+	case QDF_PASSTHRU_MODE:
+		hdd_sysfs_destroy_passthru_adapter_root_obj(adapter);
 		break;
 	default:
 		break;

@@ -32,6 +32,7 @@
 #include "wlan_action_oui_public_struct.h"
 #include "wlan_action_oui_priv.h"
 #include "wlan_action_oui_objmgr.h"
+#include "wmi_unified_priv.h"
 
 #define action_oui_log(level, args...) \
 	QDF_TRACE(QDF_MODULE_ID_ACTION_OUI, level, ## args)
@@ -109,26 +110,46 @@ bool wlan_action_oui_is_empty(struct wlan_objmgr_psoc *psoc,
 			      enum action_oui_id action_id);
 
 /**
- * wlan_action_oui_cleanup() - Remove all of existing oui entry.
+ * wlan_action_oui_cleanup() - Cleanup action OUI with special handling
  * @psoc_priv: action oui objmgr private context
- * @action_id: type of action to be removed
+ * @action_id: type of action to be cleaned up
  *
- * This is a wrapper function which invokes internal function to remove
- * all of existing oui entry.
+ * This function handles cleanup of action OUI entries. For Mutual exclusive
+ * list, it cleans up all the mutually exclusive lists.
+ * For other action IDs, it performs standard cleanup.
  *
- * Return: QDF_STATUS_SUCCESS If remove is successful.
+ * Return: QDF_STATUS
  */
 QDF_STATUS
 wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
 			enum action_oui_id action_id);
 
 /**
+ * wlan_action_oui_restore_default_and_send() - Restore default and send
+ * action OUI to firmware
+ * @psoc_priv: action oui objmgr private context
+ * @action_id: type of action to be restored and sent
+ *
+ * This function cleans up the action OUI configuration, restores default list,
+ * and sends the configuration to firmware.
+ *
+ * Return: QDF_STATUS_SUCCESS if restore and send is successful.
+ */
+QDF_STATUS
+wlan_action_oui_restore_default_and_send(
+			struct action_oui_psoc_priv *psoc_priv,
+			enum action_oui_id action_id);
+
+/**
  * action_oui_psoc_enable() - Notify action OUI psoc enable
  * @psoc: objmgr psoc object
+ * @load_default_config: flag to indicate if we need to load
+ * default config or not.
  *
- * Return: void
+ * Return: QDF_STATUS
  */
-void action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc);
+QDF_STATUS action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc,
+				  bool load_default_config);
 
 /**
  * action_oui_psoc_disable() - Notify action OUI psoc disable
@@ -148,6 +169,32 @@ void action_oui_psoc_disable(struct wlan_objmgr_psoc *psoc);
  * Return: True if action oui v2 is enabled by both target cap and ini config.
  */
 bool wlan_action_oui_v2_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_is_nss_allowlist_denylist_config_supported() - Check NSS allow/denylist
+ * support
+ * @psoc: psoc object
+ *
+ * This function checks whether both the required FW services for NSS
+ * allowlist/denylist configuration are enabled.
+ *
+ * Return: true if both services are enabled, else false
+ */
+bool
+wlan_is_nss_allowlist_denylist_config_supported(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_is_ul_tx_beamformer_config_supported() - Check UL TX beamformer config
+ * support
+ * @psoc: psoc object
+ *
+ * This function checks whether the required FW service for UL TX
+ * beamformer configuration is enabled.
+ *
+ * Return: true if required service is enabled, else false
+ */
+bool
+wlan_is_ul_tx_beamformer_config_supported(struct wlan_objmgr_psoc *psoc);
 
 /**
  * wlan_action_oui_add_token() - Add action oui token to oui extension
@@ -210,12 +257,20 @@ wlan_action_oui_extension_store(struct wlan_objmgr_psoc *psoc,
  *
  * Return: QDF_STATUS.
  */
-static inline uint32_t
-wlan_action_oui_max_ext_num(enum action_oui_id action_id)
-{
-	return  action_id < ACTION_OUI_HOST_ONLY ?
-		ACTION_OUI_MAX_EXT_TO_FW : ACTION_OUI_MAX_EXT_HOST_ONLY;
-}
+uint32_t
+wlan_action_oui_max_ext_num(enum action_oui_id action_id);
+
+/**
+ * wlan_action_oui_id_valid() - Check if action OUI ID is valid
+ * @action_id: action OUI ID to validate
+ *
+ * This function validates if the given action OUI ID is a valid/supported
+ * action OUI type. It checks against all defined action OUI IDs including
+ * firmware-only, host-only, and dynamic action OUI types.
+ *
+ * Return: true if action_id is valid, false otherwise
+ */
+bool wlan_action_oui_id_valid(enum action_oui_id action_id);
 
 /**
  * wlan_action_oui_extension_dump() - Dump oui extension of action oui
@@ -224,6 +279,54 @@ wlan_action_oui_max_ext_num(enum action_oui_id action_id)
  * Return: void
  */
 void wlan_action_oui_extension_dump(struct action_oui_extension *oui_ext);
+
+/**
+ * wlan_action_oui_is_dynamic() - Check if action OUI ID is dynamic
+ * @action_id: action OUI ID to check
+ *
+ * This function checks if the given action OUI ID belongs to dynamic OUI
+ * category. Dynamic OUI IDs have variable data length and are identified
+ * by specific enum values (128 and 129).
+ *
+ * Return: true if action_id is 128 or 129, false otherwise
+ */
+bool wlan_action_oui_is_dynamic(enum action_oui_id action_id);
+
+/**
+ * action_oui_get_active_action_id() - Get active action_id based on
+ * arbitrator type
+ * @psoc: pointer to psoc object
+ * @arbitrator_type: arbitrator type (NSS, etc.)
+ *
+ * This function checks which list is non-empty for the given arbitrator type
+ * and returns the corresponding action_id. For NSS arbitrator, it checks
+ *
+ * Return: action_oui_id if a non-empty list is found, ACTION_OUI_MAXIMUM_ID
+ *         if no active list is found or on error
+ */
+enum action_oui_id
+action_oui_get_active_action_id(
+			 struct wlan_objmgr_psoc *psoc,
+			 enum action_oui_arbitrator_type arbitrator_type);
+
+/**
+ * action_oui_get_nss_policy() - Get NSS arbitrator list match result
+ * @psoc: pointer to psoc object
+ * @attr: action OUI search attributes (contains AP info like OUI, MAC, etc.)
+ * @found_in_list: pointer to filled match result
+ * @list_type: pointer to filled list type
+ *
+ * This function identifies the active NSS arbitrator list and fills whether
+ * the AP is found in that list. The caller is responsible for applying the
+ * NSS min/max decision logic using the returned list type and match result.
+ *
+ * Return: void
+ */
+void
+action_oui_get_nss_policy(struct wlan_objmgr_psoc *psoc,
+			  struct action_oui_search_attr *attr,
+			  bool *found_in_list,
+			  uint32_t *list_type);
 #else
 static inline
 bool wlan_action_oui_search(struct wlan_objmgr_psoc *psoc,
@@ -241,15 +344,18 @@ bool wlan_action_oui_is_empty(struct wlan_objmgr_psoc *psoc,
 }
 
 static inline QDF_STATUS
-wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
-			enum action_oui_id action_id)
+wlan_action_oui_restore_default_and_send(
+				struct action_oui_psoc_priv *psoc_priv,
+				enum action_oui_id action_id)
 {
 	return QDF_STATUS_SUCCESS;
 }
 
 static inline
-void action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc)
+QDF_STATUS action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc,
+				  bool load_default_config)
 {
+	return QDF_STATUS_SUCCESS;
 }
 
 static inline
@@ -263,8 +369,49 @@ bool wlan_action_oui_v2_enabled(struct wlan_objmgr_psoc *psoc)
 	return false;
 }
 
+static inline bool
+wlan_is_nss_allowlist_denylist_config_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline bool
+wlan_is_ul_tx_beamformer_config_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
 static inline void
 wlan_action_oui_extension_dump(struct action_oui_extension *oui_ext)
+{
+}
+
+static inline
+bool wlan_action_oui_id_valid(enum action_oui_id action_id)
+{
+	return false;
+}
+
+static inline
+bool wlan_action_oui_is_dynamic(enum action_oui_id action_id)
+{
+	return false;
+}
+
+static inline enum action_oui_id
+action_oui_get_active_action_id(
+			struct wlan_objmgr_psoc *psoc,
+			enum action_oui_arbitrator_type arbitrator_type)
+{
+	return ACTION_OUI_MAXIMUM_ID;
+}
+
+static inline void
+action_oui_get_nss_policy(
+		   struct wlan_objmgr_psoc *psoc,
+		   struct action_oui_search_attr *attr,
+		   bool *found_in_list,
+		   uint32_t *list_type)
 {
 }
 #endif

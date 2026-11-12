@@ -24,6 +24,7 @@
 #define _WLAN_MLME_API_H_
 
 #include <wlan_mlme_public_struct.h>
+#include "wlan_action_oui_public_struct.h"
 #include <wlan_objmgr_psoc_obj.h>
 #include <wlan_cmn.h>
 #include "sme_api.h"
@@ -197,6 +198,28 @@ wlan_mlme_get_enable_deauth_to_disassoc_map(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_mlme_get_ht_cap_info(struct wlan_objmgr_psoc *psoc,
 				     struct mlme_ht_capabilities_info
 				     *ht_cap_info);
+
+/**
+ * wlan_mlme_get_ht_rx_stbc_orig() - Get the original(target/ini resolved)
+ * HT RX STBC capability, unaffected by runtime rx_stbc toggles
+ * @psoc: pointer to psoc object
+ * @value: pointer to the value which will be filled for the caller
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS wlan_mlme_get_ht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc,
+					 bool *value);
+
+/**
+ * wlan_mlme_set_ht_rx_stbc_orig() - Set the original(target/ini resolved)
+ * HT RX STBC capability
+ * @psoc: pointer to psoc object
+ * @value: data to be set
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS wlan_mlme_set_ht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc,
+					 bool value);
 
 /**
  * wlan_mlme_get_manufacturer_name() - get manufacturer name
@@ -507,6 +530,67 @@ wlan_mlme_convert_ap_policy_config(
 QDF_STATUS
 wlan_mlme_set_ap_policy(struct wlan_objmgr_vdev *vdev,
 			enum host_concurrent_ap_policy ap_cfg_policy);
+
+/**
+ * wlan_mlme_set_kck() - Store KCK in mlme_legacy_priv
+ * @vdev: pointer to vdev
+ * @kck: KCK buffer
+ * @kck_len: KCK length
+ *
+ * Return: QDF_STATUS
+ */
+#ifdef WLAN_FEATURE_11BI_SECURITY
+QDF_STATUS wlan_mlme_set_kck(struct wlan_objmgr_vdev *vdev,
+			     const uint8_t *kck, uint16_t kck_len);
+
+/**
+ * wlan_mlme_get_kck() - Retrieve KCK from mlme_legacy_priv
+ * @vdev: pointer to vdev
+ * @kck_buf: Buffer to store KCK
+ * @kck_len: Pointer to update with actual KCK length
+ * @max_len: Max length of provided buffer
+ *
+ * The caller must zero @kck_buf (e.g. via qdf_mem_zero()) as soon as it
+ * is done using the KCK, to limit how long the key material persists in
+ * caller-owned memory.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mlme_get_kck(struct wlan_objmgr_vdev *vdev,
+			     uint8_t *kck_buf, uint16_t *kck_len,
+			     uint16_t max_len);
+
+/**
+ * wlan_mlme_clear_kck() - Zero and clear the stored KCK
+ * @vdev: pointer to vdev
+ *
+ * Must be called on disconnect / key delete to ensure KCK does not
+ * persist in memory after the session ends.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mlme_clear_kck(struct wlan_objmgr_vdev *vdev);
+#else
+static inline QDF_STATUS
+wlan_mlme_set_kck(struct wlan_objmgr_vdev *vdev,
+		  const uint8_t *kck, uint16_t kck_len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wlan_mlme_get_kck(struct wlan_objmgr_vdev *vdev,
+		  uint8_t *kck_buf, uint16_t *kck_len, uint16_t max_len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wlan_mlme_clear_kck(struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
 
 /**
  * wlan_mlme_get_ap_policy() - Get ap config policy value
@@ -1644,6 +1728,42 @@ QDF_STATUS mlme_update_tgt_uhr_caps_in_cfg(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS mlme_cfg_get_uhr_caps(struct wlan_objmgr_psoc *psoc,
 				 struct wlan_mlme_uhr_caps *uhr_cap);
+
+/**
+ * mlme_cfg_get_uhr_caps_2g() - Get 2.4 GHz UHR capability info
+ * @psoc: pointer to psoc object
+ * @uhr_cap: Caps that needs to be filled.
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS mlme_cfg_get_uhr_caps_2g(struct wlan_objmgr_psoc *psoc,
+				    struct wlan_mlme_uhr_caps *uhr_cap);
+
+/**
+ * mlme_cfg_get_uhr_caps_5g() - Get 5/6 GHz UHR capability info
+ * @psoc: pointer to psoc object
+ * @uhr_cap: Caps that needs to be filled.
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS mlme_cfg_get_uhr_caps_5g(struct wlan_objmgr_psoc *psoc,
+				    struct wlan_mlme_uhr_caps *uhr_cap);
+
+void wlan_mlme_set_npca_support(struct wlan_objmgr_psoc *psoc,
+				struct wlan_psoc_host_mac_phy_caps_ext2 *cap);
+
+bool wlan_mlme_is_npca_supported(struct wlan_objmgr_psoc *psoc);
+#else
+static inline
+void wlan_mlme_set_npca_support(struct wlan_objmgr_psoc *psoc,
+				struct wlan_psoc_host_mac_phy_caps_ext2 *cap)
+{}
+
+static inline
+bool wlan_mlme_is_npca_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
 #endif
 
 /**
@@ -2389,6 +2509,17 @@ QDF_STATUS
 wlan_mlme_cfg_get_vht_rx_stbc(struct wlan_objmgr_psoc *psoc, bool *value);
 
 /**
+ * wlan_mlme_cfg_get_vht_rx_stbc_orig() - gets the original(target/ini
+ * resolved) vht rx stbc capability, unaffected by runtime rx_stbc toggles
+ * @psoc: psoc context
+ * @value: pointer to get required data
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_mlme_cfg_get_vht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc, bool *value);
+
+/**
  * wlan_mlme_cfg_set_vht_rx_stbc() - sets vht rx stbc into
  * cfg item
  * @psoc: psoc context
@@ -2767,6 +2898,17 @@ QDF_STATUS
 wlan_mlme_get_force_sap_enabled(struct wlan_objmgr_psoc *psoc, bool *value);
 
 /**
+ * wlan_mlme_get_nss_chain_shift() - Wrapper to fetch the NSS shift for mode
+ * @device_mode: QDF_OPMODE for which needs NSS shift index
+ *
+ * Returns NSS shift from LSB
+ */
+static inline uint8_t wlan_mlme_get_nss_chain_shift(enum QDF_OPMODE device_mode)
+{
+	return mlme_get_nss_chain_shift(device_mode);
+}
+
+/**
  * wlan_mlme_get_enable_dynamic_nss_chains_cfg() - API to get whether dynamic
  * nss and chain config is enabled or not
  * @psoc: psoc context
@@ -2833,6 +2975,24 @@ wlan_mlme_cfg_set_prefer_curr_hw_mode_nss(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS
 wlan_mlme_cfg_get_prefer_curr_hw_mode_nss(struct wlan_objmgr_psoc *psoc,
 					  bool *value);
+
+/**
+ * wlan_mlme_fetch_psoc_nss_chain_params_for_mode() - wrapper to populate
+ * nss/chains
+ * @psoc: psoc object
+ * @mode_ini_cfg: output nss/chains config
+ * @device_mode: vdev operating mode
+ * @rf_chains_supported: max rf chains supported by fw/hw
+ * @cfg_src: source config to use
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_mlme_fetch_psoc_nss_chain_params_for_mode(struct wlan_objmgr_psoc *psoc,
+					       struct wlan_mlme_nss_chains *mode_ini_cfg,
+					       enum QDF_OPMODE device_mode,
+					       uint8_t rf_chains_supported,
+					       enum wlan_mlme_cfg_nss_src cfg_src);
 
 /**
  * wlan_mlme_cfg_get_dynamic_nss_chains_support() - API to get current value of
@@ -3358,6 +3518,14 @@ QDF_STATUS
 wlan_mlme_update_mlo_recfg_info(struct wlan_objmgr_psoc *psoc,
 				uint8_t vdev_id,
 				struct wlan_link_recfg_info *recfg_info);
+
+/**
+ * wlan_mlme_get_mlo_sap_mcst_ie_support() - Get MLO SAP MCST IE INI config
+ * @psoc: pointer to psoc object
+ *
+ * Return: true if MLO SAP MCST IE support is enabled via INI
+ */
+bool wlan_mlme_get_mlo_sap_mcst_ie_support(struct wlan_objmgr_psoc *psoc);
 #else
 static inline bool
 wlan_mlme_is_link_recfg_support(struct wlan_objmgr_psoc *psoc)
@@ -3446,6 +3614,12 @@ wlan_mlme_get_mlo_prefer_percentage(
 				struct wlan_objmgr_psoc *psoc,
 				int8_t *mlo_prefer_percentage)
 {}
+
+static inline bool
+wlan_mlme_get_mlo_sap_mcst_ie_support(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
 #endif
 
 /**
@@ -4065,7 +4239,21 @@ wlan_mlme_get_idle_roam_band(struct wlan_objmgr_psoc *psoc, uint32_t *val);
 QDF_STATUS
 wlan_mlme_get_self_bss_roam(struct wlan_objmgr_psoc *psoc,
 			    uint8_t *enable_self_bss_roam);
+
+/**
+ * wlan_mlme_init_roam_high_rssi_delta() - Initialize roam_high_rssi_delta
+ * to sentinel value indicating it has not been configured via vendor command
+ * @psoc: pointer to psoc object
+ *
+ * Return: None
+ */
+void wlan_mlme_init_roam_high_rssi_delta(struct wlan_objmgr_psoc *psoc);
 #else
+static inline void
+wlan_mlme_init_roam_high_rssi_delta(struct wlan_objmgr_psoc *psoc)
+{
+}
+
 static inline QDF_STATUS
 wlan_mlme_get_roam_reason_vsie_status(struct wlan_objmgr_psoc *psoc,
 				      uint8_t *roam_reason_vsie_enable)
@@ -4334,6 +4522,32 @@ wlan_mlme_get_bmiss_timeout_on_wakeup(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS
 wlan_mlme_get_bmiss_timeout_on_sleep(struct wlan_objmgr_psoc *psoc,
 				     uint8_t *val);
+
+#ifdef WLAN_FEATURE_STA_BEACON_LOSS_CONFIG
+/**
+ * wlan_mlme_set_bmiss_timeout_in_secs_on_wakeup() - Set bmiss timeout for
+ * non-WOW (active) mode
+ * @psoc: pointer to psoc object
+ * @val:  value to set
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+wlan_mlme_set_bmiss_timeout_in_secs_on_wakeup(struct wlan_objmgr_psoc *psoc,
+					      uint8_t val);
+
+/**
+ * wlan_mlme_set_bmiss_timeout_in_secs_on_sleep() - Set bmiss timeout for WOW
+ * (sleep) mode
+ * @psoc: pointer to psoc object
+ * @val:  value to set
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+wlan_mlme_set_bmiss_timeout_in_secs_on_sleep(struct wlan_objmgr_psoc *psoc,
+					     uint8_t val);
+#endif
 
 /**
  * wlan_mlme_adaptive_11r_enabled() - check if adaptive 11r feature is enaled
@@ -4704,6 +4918,14 @@ mlme_is_twt_enabled(struct wlan_objmgr_psoc *psoc)
  * operating in 2G/5G bands, false if host should always consider TPE IE values
  */
 bool wlan_mlme_skip_tpe(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_mlme_get_gvp_op_control() - Get GVP operation control preference
+ * @psoc: pointer to psoc object
+ *
+ * Return: 1 if channel change required, 2 if fallback to VLP, 0 if GVP disabled
+ */
+uint8_t wlan_mlme_get_gvp_op_control(struct wlan_objmgr_psoc *psoc);
 
 /**
  * wlan_mlme_is_data_stall_recovery_fw_supported() - Check if data stall
@@ -5489,6 +5711,18 @@ wlan_mlme_stats_get_periodic_display_time(struct wlan_objmgr_psoc *psoc,
 					  uint32_t *periodic_display_time);
 
 /**
+ * wlan_mlme_stats_get_chain_signal_in_signal_row() - get INI toggle for
+ * reporting per-chain RSSI on the signal row in iw station dump
+ * @psoc: pointer to psoc object
+ * @val: buffer to hold value
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+wlan_mlme_stats_get_chain_signal_in_signal_row(struct wlan_objmgr_psoc *psoc,
+					       bool *val);
+
+/**
  * wlan_mlme_is_bcn_prot_disabled_for_sap() - Is beacon protection config
  * disabled for SAP interface
  *
@@ -5531,6 +5765,31 @@ wlan_mlme_get_sap_ps_with_twt(struct wlan_objmgr_psoc *psoc);
  *
  */
 enum phy_ch_width wlan_mlme_get_max_bw(void);
+
+/**
+ * wlan_get_bw_for_mcs_set() - Get bandwidth for MCS set configuration
+ * @ch_width: Current channel width
+ * @dot11_mode: 802.11 mode (HT/VHT/HE/EHT)
+ * @pdev: pdev pointer
+ * @freq: channel frequency
+ * @punct_bitmap: puncture bitmap of the operating channel (0 if none)
+ *
+ * This API determines the appropriate bandwidth for MCS rate configuration
+ * by considering the current channel width, maximum supported bandwidth,
+ * and the 802.11 mode. It ensures firmware is populated with the highest
+ * possible MCS rates for potential bandwidth upgrades.
+ *
+ * The punct_bitmap must be passed for EHT peers so the regulatory channel
+ * width derivation does not treat statically-punctured subchannels as
+ * disabled and incorrectly downgrade the reported bandwidth.
+ *
+ * Return: Channel width to use for MCS rate configuration
+ */
+enum phy_ch_width wlan_get_bw_for_mcs_set(enum phy_ch_width ch_width,
+					  enum mlme_dot11_mode dot11_mode,
+					  struct wlan_objmgr_pdev *pdev,
+					  uint32_t freq,
+					  uint16_t punct_bitmap);
 
 /**
  * wlan_mlme_get_sta_ch_width() - Get current operating
@@ -5607,6 +5866,25 @@ void wlan_mlme_set_he_mcsset_for_nss(struct wlan_mlme_cfg *mlme_cfg,
 				     uint8_t tx_nss, uint8_t rx_nss)
 {
 	mlme_set_he_mcsset_for_nss(mlme_cfg, dst_he_cap, tx_nss, rx_nss);
+}
+
+/**
+ * wlan_mlme_sym_he_mcsset_for_nss() - Wrapper to symmetrize HE MCS-NSS
+ * @he_cap: Pointer to HE capability IE struct to update in-place
+ * @tx_nss: Tx value of NSS
+ * @rx_nss: Rx value of NSS
+ *
+ * Copies the MCS maps of the higher-NSS direction onto the lower-NSS
+ * direction so the advertised Tx and Rx are symmetric at max(tx_nss,
+ * rx_nss). Does not reference base_he_cap from mlme_cfg.
+ *
+ * Return: void
+ */
+static inline
+void wlan_mlme_sym_he_mcsset_for_nss(tDot11fIEhe_cap *he_cap,
+				     uint8_t tx_nss, uint8_t rx_nss)
+{
+	mlme_sym_he_mcsset_for_nss(he_cap, tx_nss, rx_nss);
 }
 
 /**
@@ -6129,6 +6407,30 @@ QDF_STATUS wlan_mlme_get_sta_indoor_ch_peer_scc(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_mlme_get_sta_dfs_ch_peer_scc(struct wlan_objmgr_psoc *psoc,
 					     bool *value);
 
+/*
+ * wlan_mlme_set_dar_config_bitmap() - Cache DAR feature bitmap to vdev priv obj
+ * @psoc: pointer to psoc object
+ * @vdev_id: Vdev id on which the DAR is configured
+ * @bitmap: DAR feature bitmap
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+wlan_mlme_set_dar_config_bitmap(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+				uint32_t bitmap);
+
+/*
+ * wlan_mlme_get_dar_config_bitmap() - Get DAR feature bitmap from vdev priv obj
+ * @psoc: pointer to psoc object
+ * @vdev_id: Fetch DAR bitmap from vdev priv object corresponds to vdev_id
+ * @bitmap: Buffer to hold the DAR feature bitmap
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+wlan_mlme_get_dar_config_bitmap(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+				uint32_t *bitmap);
+
 /**
  * wlan_mlme_get_high_band_roaming_threshold_time_ms() - Get high band roaming
  * threshold time in millisecond.
@@ -6223,4 +6525,21 @@ bool wlan_mlme_get_p2p_gc_keep_awake_during_noa(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS wlan_mlme_set_p2p_gc_keep_awake_during_noa(struct wlan_objmgr_psoc *psoc,
 						      bool value);
+
+/**
+ * wlan_mlme_determine_allowed_nss() - determine allowed NSS in MLME
+ * @psoc: pointer to psoc object
+ * @attr: action OUI search attributes
+ * @tx_nss: pointer to TX NSS value (input/output)
+ * @rx_nss: pointer to RX NSS value (input/output)
+ *
+ * This dispatcher API applies MLME-side NSS allow/deny decision logic using
+ * the action OUI NSS policy and hardware min/max NSS limits.
+ *
+ * Return: void
+ */
+void wlan_mlme_determine_allowed_nss(struct wlan_objmgr_psoc *psoc,
+				     struct action_oui_search_attr *attr,
+				     uint8_t *tx_nss, uint8_t *rx_nss);
+
 #endif /* _WLAN_MLME_API_H_ */

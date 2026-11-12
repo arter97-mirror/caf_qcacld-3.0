@@ -125,6 +125,7 @@
 #include "wlan_ll_sap_ucfg_api.h"
 #include "wlan_nan_api.h"
 #include "wlan_policy_mgr_ll_sap.h"
+#include <enet.h>
 #include <wlan_cfg80211.h>
 #include "osif_twt_ext_req.h"
 #ifdef WLAN_FEATURE_MLO_SAP_LINK_REMOVAL
@@ -154,6 +155,7 @@
 #define MAX_SAP_NUM_CONCURRENCY_WITH_NAN 1
 #endif
 #include "../../core/src/reg_priv_objs.h"
+#include "wlan_hdd_n79_coex.h"
 
 #ifndef BSS_MEMBERSHIP_SELECTOR_HT_PHY
 #define BSS_MEMBERSHIP_SELECTOR_HT_PHY  127
@@ -615,17 +617,12 @@ int hdd_hostapd_stop_no_trans(struct net_device *dev)
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	int ret;
 
 	hdd_enter_dev(dev);
 
 	qdf_mtrace(QDF_MODULE_ID_HDD, QDF_MODULE_ID_HDD,
 		   TRACE_CODE_HDD_HOSTAPD_STOP_REQUEST,
 		   NO_SESSION, 0);
-
-	ret = wlan_hdd_validate_context(hdd_ctx);
-	if (ret)
-		return ret;
 
 	/*
 	 * Some tests requires to do "ifconfig down" only to bring
@@ -879,6 +876,10 @@ static int __hdd_hostapd_set_mac_address(struct net_device *dev, void *addr)
 	}
 
 	hdd_set_mld_address(adapter, &mac_addr);
+
+	if (!qdf_atomic_test_bit(SOFTAP_ADD_INTF_LINK,
+				 adapter->deflink->link_flags))
+		qdf_copy_macaddr(&adapter->deflink->link_addr, &mac_addr);
 
 	/* Currently for SL-ML-SAP use same MAC for both MLD and link */
 	hdd_update_dynamic_mac(hdd_ctx, &adapter->mac_addr, &mac_addr);
@@ -1209,8 +1210,6 @@ static void hdd_chan_change_notify_update(struct wlan_hdd_link_info *link_info)
 
 	vdev_id = wlan_vdev_get_id(vdev);
 
-	wlan_twt_concurrency_update(adapter->hdd_ctx);
-
 	if (hdd_adapter_is_link_adapter(adapter)) {
 		hdd_debug("replace link adapter dev with ml adapter dev");
 		assoc_adapter = hdd_adapter_get_mlo_adapter_from_link(adapter);
@@ -1236,6 +1235,8 @@ static void hdd_chan_change_notify_update(struct wlan_hdd_link_info *link_info)
 		goto exit;
 	}
 
+	wlan_twt_concurrency_update(adapter->hdd_ctx);
+
 	if (wlan_vdev_mlme_is_mlo_vdev(vdev))
 		link_id = wlan_vdev_get_link_id(vdev);
 
@@ -1259,6 +1260,9 @@ notify:
 		  chandef.center_freq1, chandef.center_freq2,
 		  puncture_bitmap);
 
+	hdd_send_gvp_oper_ctrl_event(adapter->hdd_ctx,
+				     chandef.chan->center_freq,
+				     adapter->device_mode, true);
 	wlan_cfg80211_ch_switch_notify(dev, &chandef, link_id, puncture_bitmap);
 exit:
 	osif_wiphy_unlock(NULL, dev->ieee80211_ptr);
@@ -2047,6 +2051,10 @@ static void hdd_hostapd_set_sap_key(struct wlan_hdd_link_info *link_info)
 			continue;
 
 		hdd_debug("key idx %d", key_index);
+		if (key_index == 0) {
+			hdd_debug("skip key idx %d", key_index);
+			continue;
+		}
 		ucfg_crypto_set_key_req(vdev, crypto_key,
 					WLAN_CRYPTO_KEY_TYPE_GROUP);
 		wma_update_set_key(link_info->vdev_id, false, key_index,
@@ -2418,9 +2426,9 @@ static void hdd_copy_chan_params(struct wlan_objmgr_pdev *pdev,
  *
  * Return: None
  */
-static void hdd_chan_change_started_notify(struct wlan_hdd_link_info *link_info,
-					   qdf_freq_t freq,
-					   struct ch_params *ch_params)
+void hdd_chan_change_started_notify(struct wlan_hdd_link_info *link_info,
+				    qdf_freq_t freq,
+				    struct ch_params *ch_params)
 {
 	struct hdd_adapter *adapter = link_info->adapter;
 	mac_handle_t mac_handle = adapter->hdd_ctx->mac_handle;
@@ -2575,6 +2583,76 @@ static bool
 hdd_sap_is_recv_assoc_link(struct wlan_objmgr_psoc *psoc, uint8_t *peer_mac)
 {
 	return true;
+}
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21) && \
+	LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0))
+static QDF_STATUS
+wlan_hdd_cfg80211_new_sta(struct hdd_adapter *adapter,
+			  const u8 *mac, struct station_info *sinfo)
+{
+	struct wireless_dev *wdev;
+
+	wdev = &adapter->wdev;
+	if (!wdev) {
+		hdd_err("wdev is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	cfg80211_new_sta(wdev, mac, sinfo, GFP_KERNEL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_hdd_cfg80211_del_sta(struct hdd_adapter *adapter, const u8 *mac)
+{
+	struct wireless_dev *wdev;
+
+	wdev = &adapter->wdev;
+	if (!wdev) {
+		hdd_err("wdev is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	cfg80211_del_sta(wdev, mac, GFP_KERNEL);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+wlan_hdd_cfg80211_new_sta(struct hdd_adapter *adapter,
+			  const u8 *mac, struct station_info *sinfo)
+{
+	struct net_device *dev;
+
+	dev = adapter->dev;
+	if (!dev) {
+		hdd_err("dev is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	cfg80211_new_sta(dev, mac, sinfo, GFP_KERNEL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_hdd_cfg80211_del_sta(struct hdd_adapter *adapter, const u8 *mac)
+{
+	struct net_device *dev;
+
+	dev = adapter->dev;
+	if (!dev) {
+		hdd_err("dev is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	cfg80211_del_sta(dev, mac, GFP_KERNEL);
+
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -2812,6 +2890,7 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 			&ap_ctx->sap_context->ch_params);
 
 		hostapd_state->bss_state = BSS_START;
+		hdd_n79_coex_sap_start(hdd_ctx, link_info);
 		vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_DP_ID);
 		if (vdev) {
 			ucfg_dp_set_bss_state_start(vdev, true);
@@ -2904,6 +2983,10 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 						ap_ctx->dfs_cac_block_tx);
 				hdd_objmgr_put_vdev_by_user(vdev, WLAN_DP_ID);
 			}
+		} else if (hdd_ctx->dev_dfs_cac_status == DFS_CAC_IN_PROGRESS &&
+			   !wlan_util_is_vdev_in_cac_wait(hdd_ctx->pdev,
+							  WLAN_HDD_ID_OBJ_MGR)) {
+			hdd_ctx->dev_dfs_cac_status = DFS_CAC_NEVER_DONE;
 		}
 		hdd_nofl_info("Ap stopped vid %d reason=%d status %d",
 			      link_info->vdev_id,
@@ -3232,11 +3315,16 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 
 			if (notify_new_sta &&
 			    hdd_sap_is_recv_assoc_link(hdd_ctx->psoc,
-						       event->staMac.bytes))
-				cfg80211_new_sta(dev,
-						 (const u8 *)&event->
-						 staMac.bytes[0],
-						 sta_info, GFP_KERNEL);
+						       event->staMac.bytes)) {
+				qdf_status = wlan_hdd_cfg80211_new_sta(adapter,
+							(const u8 *)&event->
+							staMac.bytes[0],
+							sta_info);
+				if (QDF_IS_STATUS_ERROR(qdf_status)) {
+					qdf_mem_free(sta_info);
+					return status;
+				}
+			}
 
 			if (adapter->device_mode == QDF_SAP_MODE &&
 			    ucfg_mlme_get_wds_mode(hdd_ctx->psoc))
@@ -3418,10 +3506,12 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_context *sap_ctx,
 		if ((adapter->device_mode != QDF_P2P_GO_MODE ||
 		     (!cds_is_driver_recovering())) &&
 		     is_last_sta_info) {
-			cfg80211_del_sta(dev,
-					 (const u8 *)&sta_addr.bytes[0],
-					 GFP_KERNEL);
-			hdd_debug("indicate sta deletion event");
+			qdf_status = wlan_hdd_cfg80211_del_sta(adapter,
+						(const u8 *)&sta_addr.bytes[0]);
+			if (QDF_IS_STATUS_ERROR(status))
+				hdd_err("Error with sta deletion event");
+			else
+				hdd_debug("indicate sta deletion event");
 		}
 
 		/* Update the beacon Interval if it is P2P GO */
@@ -3727,6 +3817,7 @@ stopbss:
 		 * re-enabled
 		 */
 		hostapd_state->bss_state = BSS_STOP;
+		hdd_n79_coex_sap_stop(hdd_ctx, link_info);
 		vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_DP_ID);
 		if (!cds_is_driver_recovering() || cds_is_driver_unloading()) {
 			if (vdev) {
@@ -3796,6 +3887,10 @@ stopbss:
 		qdf_mem_free(unknownSTAEvent);
 		qdf_mem_free(maxAssocExceededEvent);
 		qdf_mem_free(we_custom_event);
+		if (adapter->user_nss_ctx) {
+			qdf_mem_free(adapter->user_nss_ctx);
+			adapter->user_nss_ctx = NULL;
+		}
 
 		/* once the event is set, structure dev/adapter should
 		 * not be touched since they are now subject to being deleted
@@ -4318,7 +4413,7 @@ int hdd_softap_set_channel_change(struct wlan_hdd_link_info *link_info,
 
 	if (!sta_cnt && !policy_mgr_is_hw_dbs_capable(hdd_ctx->psoc) &&
 	    (sta_sap_scc_on_dfs_chnl ==
-	     PM_STA_SAP_ON_DFS_MASTER_MODE_DISABLED) &&
+	     PM_STA_SAP_ON_DFS_MASTER_MODE_ENABLED) &&
 	    (wlan_reg_is_dfs_for_freq(hdd_ctx->pdev, target_chan_freq) ||
 	    (wlan_reg_is_5ghz_ch_freq(target_chan_freq) &&
 	     target_bw == CH_WIDTH_160MHZ))) {
@@ -5204,30 +5299,6 @@ bool hdd_sap_destroy_ctx(struct wlan_hdd_link_info *link_info)
 	link_info->session.ap.sap_context = NULL;
 
 	return true;
-}
-
-void hdd_sap_destroy_ctx_all(struct hdd_context *hdd_ctx, bool is_ssr)
-{
-	struct hdd_adapter *adapter, *next_adapter = NULL;
-	struct wlan_hdd_link_info *link_info;
-
-	/* sap_ctx is not destroyed as it will be leveraged for sap restart */
-	if (is_ssr)
-		return;
-
-	hdd_debug("destroying all the sap context");
-
-	hdd_for_each_adapter_dev_held_safe(hdd_ctx, adapter, next_adapter,
-					   NET_DEV_HOLD_SAP_DESTROY_CTX_ALL) {
-		if (adapter->device_mode == QDF_SAP_MODE) {
-			hdd_adapter_for_each_active_link_info(adapter,
-							      link_info) {
-				hdd_sap_destroy_ctx(link_info);
-			}
-		}
-		hdd_adapter_dev_put_debug(adapter,
-					  NET_DEV_HOLD_SAP_DESTROY_CTX_ALL);
-	}
 }
 
 void
@@ -6414,6 +6485,22 @@ wlan_hdd_add_sap_obss_scan_ie(struct wlan_hdd_link_info *link_info,
 }
 #endif
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+static inline void
+wlan_hdd_add_fils_indication_ie(struct wlan_hdd_link_info *link_info,
+				uint8_t *genie, uint16_t *total_ielen)
+{
+	wlan_hdd_add_extra_ie(link_info, genie, total_ielen,
+			      WLAN_ELEMID_FILS_INDICATION);
+}
+#else
+static inline void
+wlan_hdd_add_fils_indication_ie(struct wlan_hdd_link_info *link_info,
+				uint8_t *genie, uint16_t *total_ielen)
+{
+}
+#endif
+
 /**
  * hdd_update_11ax_apies() - update ap mode 11ax ies
  * @link_info: Pointer to link_info in adapter
@@ -6602,6 +6689,7 @@ wlan_hdd_cfg80211_update_apies(struct wlan_hdd_link_info *link_info)
 				      WLAN_ELEMID_WAPI);
 	}
 #endif
+	wlan_hdd_add_fils_indication_ie(link_info, genie, &total_ielen);
 	/* extract and add rrm ie from hostapd */
 	wlan_hdd_add_extra_ie(link_info, genie,
 			      &total_ielen, WLAN_ELEMID_RRM);
@@ -8187,6 +8275,7 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 	struct qdf_mac_addr *link_mac;
 	bool twt_resp = false;
 	uint32_t band_mask;
+	bool dfs_master_capable;
 	hdd_enter();
 
 	ret = wlan_hdd_validate_context(hdd_ctx);
@@ -8369,7 +8458,8 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 		hdd_ctx->dev_dfs_cac_status = DFS_CAC_NEVER_DONE;
 
 	if (QDF_STATUS_SUCCESS !=
-	    wlan_hdd_validate_operation_channel(hdd_ctx, config->chan_freq)) {
+	    wlan_hdd_validate_operation_channel(hdd_ctx, config->chan_freq) &&
+	    !qdf_atomic_test_bit(SOFTAP_BSS_STARTED, link_info->link_flags)) {
 		hdd_err("Invalid Ch_freq: %d", config->chan_freq);
 		ret = -EINVAL;
 		goto error;
@@ -8384,6 +8474,24 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 								    config->chan_freq)) {
 		hdd_err("No SAP start on DFS channel");
 		ret = -EOPNOTSUPP;
+		goto error;
+	}
+
+	status = ucfg_mlme_get_dfs_master_capability(hdd_ctx->psoc,
+						     &dfs_master_capable);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		hdd_err("Failed to get dfs master capable");
+		ret = -EINVAL;
+		goto error;
+	}
+
+	if (!dfs_master_capable &&
+	    policy_mgr_is_bonded_chan_dfs(hdd_ctx->psoc,
+					  config->ch_width_orig,
+					  config->ch_params.mhz_freq_seg1,
+					  config->chan_freq)) {
+		hdd_err("Failed to bringup SAP; Atleast one bonded channel is DFS");
+		ret = -EINVAL;
 		goto error;
 	}
 
@@ -8798,6 +8906,7 @@ int wlan_hdd_cfg80211_start_bss(struct wlan_hdd_link_info *link_info,
 	}
 
 	config->ch_params.ch_width = config->ch_width_orig;
+
 	if (sap_phymode_is_eht(config->SapHw_mode) ||
 	    sap_phymode_is_uhr(config->SapHw_mode))
 		wlan_reg_set_create_punc_bitmap(&config->ch_params, true);
@@ -9011,6 +9120,11 @@ free:
 			hdd_err("start bss complete failed!!");
 			ret = -EINVAL;
 		}
+
+		if (evt_data.status == QDF_STATUS_SUCCESS)
+			hdd_send_gvp_oper_ctrl_event(hdd_ctx, config->chan_freq,
+						     adapter->device_mode,
+						     true);
 	}
 	qdf_mem_free(sme_config);
 objmgr_vdev_put:
@@ -9054,7 +9168,7 @@ hdd_check_ap_assist_dfs_group_start_req(struct wlan_hdd_link_info *link_info,
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_pdev *pdev;
 	struct wlan_objmgr_psoc *psoc;
-	bool is_dfs_master = 0, is_fw_cap = false;
+	bool is_dfs_master = 0;
 	bool is_valid_ap_assist = false, is_go_dfs_owner = false;
 	struct qdf_mac_addr ap_bssid;
 
@@ -9077,8 +9191,6 @@ hdd_check_ap_assist_dfs_group_start_req(struct wlan_hdd_link_info *link_info,
 		goto vdev_ref;
 	}
 
-	is_fw_cap = ucfg_p2p_fw_support_ap_assist_dfs_group(psoc);
-
 	status = ucfg_p2p_extract_ap_assist_dfs_params(vdev, ie, ie_len,
 						       true, freq, true);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -9090,9 +9202,8 @@ hdd_check_ap_assist_dfs_group_start_req(struct wlan_hdd_link_info *link_info,
 						   &is_valid_ap_assist, NULL,
 						   &ap_bssid, NULL, NULL);
 
-	if (is_go_dfs_owner || !is_valid_ap_assist || !is_fw_cap) {
-		hdd_debug("error GO DFS owner %d, FW CAP %d",
-			  is_go_dfs_owner, is_fw_cap);
+	if (is_go_dfs_owner || !is_valid_ap_assist) {
+		hdd_debug("error GO DFS owner %d", is_go_dfs_owner);
 		status = QDF_STATUS_E_FAILURE;
 		goto vdev_ref;
 	}
@@ -9211,6 +9322,10 @@ static int __wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
 		  qdf_opmode_str(adapter->device_mode), adapter->device_mode);
 
 	if (adapter->device_mode == QDF_SAP_MODE) {
+		hdd_send_gvp_oper_ctrl_event(hdd_ctx,
+					     ap_ctx->sap_config.chan_freq,
+					     adapter->device_mode, false);
+
 		if (policy_mgr_is_vdev_ll_lt_sap(hdd_ctx->psoc,
 						 link_info->vdev_id)) {
 			wlan_ll_sap_switch_bearer_on_stop_ap(
@@ -9241,12 +9356,6 @@ static int __wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
 
 	wlan_hdd_cleanup_actionframe(link_info);
 	wlan_hdd_cleanup_remain_on_channel_ctx(link_info);
-
-	/* Restore cfg TWT responder */
-	if (!policy_mgr_is_hw_dbs_capable(hdd_ctx->psoc) &&
-	    adapter->device_mode == QDF_SAP_MODE &&
-	    !policy_mgr_is_vdev_ll_lt_sap(hdd_ctx->psoc, link_info->vdev_id))
-		ucfg_twt_cfg_reset_responder(hdd_ctx->psoc);
 
 	mutex_lock(&hdd_ctx->sap_lock);
 	if (qdf_atomic_test_bit(SOFTAP_BSS_STARTED, link_info->link_flags)) {
@@ -9349,8 +9458,10 @@ exit:
 
 #if defined(WLAN_FEATURE_MULTI_LINK_SAP) || \
 	defined(CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT)
-int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
-			      unsigned int link_id) {
+static int _wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
+				      struct net_device *dev,
+				      unsigned int link_id)
+{
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
 
@@ -9371,6 +9482,22 @@ int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
 
 	return errno;
 }
+
+#ifdef CONFIG_ML_RECONFIG_SINGLE_WIPHY
+int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+			      unsigned int link_id,
+			      struct cfg80211_ap_settings *settings)
+{
+	(void)settings;
+	return _wlan_hdd_cfg80211_stop_ap(wiphy, dev, link_id);
+}
+#else
+int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+			      unsigned int link_id)
+{
+	return _wlan_hdd_cfg80211_stop_ap(wiphy, dev, link_id);
+}
+#endif /* CONFIG_ML_RECONFIG_SINGLE_WIPHY */
 #else
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
 {
@@ -9642,10 +9769,16 @@ wlan_hdd_is_ap_ap_force_scc_override(struct wlan_hdd_link_info *link_info,
 
 	if ((ch_params.ch_width == CH_WIDTH_80MHZ) ||
 	    (ch_params.ch_width == CH_WIDTH_80P80MHZ) ||
-	    (ch_params.ch_width == CH_WIDTH_160MHZ) ||
-	    wlan_hdd_is_chwidth_320mhz(ch_params.ch_width)) {
+	    (ch_params.ch_width == CH_WIDTH_160MHZ)) {
 		if (ch_params.mhz_freq_seg0)
 			new_chandef->center_freq1 = ch_params.mhz_freq_seg0;
+	} else if (wlan_hdd_is_chwidth_320mhz(ch_params.ch_width)) {
+		/* For 320MHz, nl80211 center_freq1 is the center of the full
+		 * 320MHz span (mhz_freq_seg1/ch_cfreq2), not the primary 160MHz
+		 * subchannel center (mhz_freq_seg0/ch_cfreq1).
+		 */
+		if (ch_params.mhz_freq_seg1)
+			new_chandef->center_freq1 = ch_params.mhz_freq_seg1;
 	}
 
 	hdd_debug("override AP freq %d to first AP(vdev_id %d) center_freq:%d width:%d freq1:%d freq2:%d ",
@@ -9777,10 +9910,6 @@ void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 						    &twt_rsp_disable_svc);
 
 	ll_lt_sap = policy_mgr_is_vdev_ll_lt_sap(hdd_ctx->psoc, vdev_id);
-	if (!twt_rsp_disable_svc &&
-	    !policy_mgr_is_hw_dbs_capable(hdd_ctx->psoc) &&
-	    mode == QDF_SAP_MODE && !ll_lt_sap)
-		ucfg_twt_cfg_set_responder(hdd_ctx->psoc, false);
 
 	ucfg_twt_cfg_get_responder(hdd_ctx->psoc, &twt_res_cfg);
 	if (!twt_res_cfg && !twt_responder) {
@@ -9965,9 +10094,11 @@ wlan_hdd_go_5ghz_mcc_160_bw_override(struct wlan_hdd_link_info *link_info,
 {
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(link_info->adapter);
 	struct ch_params ch_params = {0};
+	struct ch_params probe_params = {0};
 	uint32_t freq;
 	enum nl80211_channel_type channel_type;
 	struct ieee80211_channel *ieee_chan;
+	bool cfg_sta_dfs_ch_peer_scc = false;
 
 	if (!hdd_ctx || !chandef || !new_chandef || !chandef->chan) {
 		hdd_err("hdd context or chandef is NULL");
@@ -9979,7 +10110,6 @@ wlan_hdd_go_5ghz_mcc_160_bw_override(struct wlan_hdd_link_info *link_info,
 	 * No need to downgrade BW if:
 	 * - Its not 5 GHz freq
 	 * - BW is not 160 ie less than 160.
-	 * - center freq itself is DFS.
 	 * - Go force scc is enabled.
 	 * - MCC interface not present.
 	 */
@@ -9988,14 +10118,42 @@ wlan_hdd_go_5ghz_mcc_160_bw_override(struct wlan_hdd_link_info *link_info,
 	     chandef->width != NL80211_CHAN_WIDTH_160))
 		return false;
 
-	if (wlan_reg_is_dfs_for_freq(hdd_ctx->pdev, freq))
-		return false;
+	policy_mgr_get_cfg_sta_dfs_ch_peer_scc(hdd_ctx->psoc,
+					       &cfg_sta_dfs_ch_peer_scc);
 
-	if (policy_mgr_go_scc_enforced(hdd_ctx->psoc))
-		return false;
+	/*
+	 * If cfg_sta_dfs_ch_peer_scc is enabled, downgrade a standalone DFS
+	 * GO to 80 MHz. Use the bonded-channel check for 160 MHz since the
+	 * scalar wlan_reg_is_dfs_for_freq() only checks the primary
+	 * frequency and misses composite-BW DFS overlap (e.g.
+	 * ch36/5180MHz + BW160 -> seg1=5250).
+	 */
+	if (cfg_sta_dfs_ch_peer_scc) {
+		bool is_ch_dfs = false;
 
-	if (!policy_mgr_will_freq_lead_to_mcc(hdd_ctx->psoc, freq))
-		return false;
+		if (chandef->width == NL80211_CHAN_WIDTH_160) {
+			probe_params.ch_width = CH_WIDTH_160MHZ;
+			wlan_reg_set_create_punc_bitmap(&probe_params, true);
+			if (wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
+				    hdd_ctx->pdev, freq, &probe_params,
+				    REG_CURRENT_PWR_MODE) == CHANNEL_STATE_DFS)
+				is_ch_dfs = true;
+		} else if (wlan_reg_is_dfs_for_freq(hdd_ctx->pdev, freq)) {
+			is_ch_dfs = true;
+		}
+
+		if (!is_ch_dfs)
+			return false;
+	} else {
+		if (wlan_reg_is_dfs_for_freq(hdd_ctx->pdev, freq))
+			return false;
+
+		if (policy_mgr_go_scc_enforced(hdd_ctx->psoc))
+			return false;
+
+		if (!policy_mgr_will_freq_lead_to_mcc(hdd_ctx->psoc, freq))
+			return false;
+	}
 
 	ieee_chan = ieee80211_get_channel(hdd_ctx->wiphy, freq);
 	if (!ieee_chan) {
@@ -10363,7 +10521,8 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 		}
 
 		if (wlan_reg_is_dfs_for_freq(hdd_ctx->pdev, freq) &&
-		    ucfg_p2p_is_vdev_wfd_r2_mode(vdev)) {
+		    ucfg_p2p_is_vdev_wfd_r2_mode(vdev) &&
+		    ucfg_p2p_fw_support_ap_assist_dfs_group(hdd_ctx->psoc)) {
 			status = hdd_check_ap_assist_dfs_group_start_req(link_info,
 									 params->beacon.tail,
 									 params->beacon.tail_len,
@@ -11159,5 +11318,81 @@ void hdd_fils_hlp_rx(uint8_t vdev_id, hdd_cb_handle ctx, qdf_nbuf_t nbuf)
 			     &hlp_data_node->node);
 	qdf_spin_unlock_bh(&hdd_ctx->hdd_hlp_data_lock);
 	schedule_work(&hdd_ctx->hlp_processing_work);
+}
+
+void hdd_send_hlp_data(uint8_t vdev_id, uint8_t *hlp_data,
+		       uint16_t hlp_data_len, struct qdf_mac_addr *src_mac,
+		       struct qdf_mac_addr *dst_mac)
+{
+	struct sk_buff *skb;
+	uint16_t skb_len;
+	struct llc_snap_hdr_t *llc_hdr;
+	QDF_STATUS status;
+	struct mac_context *mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	struct wlan_objmgr_vdev *vdev;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(
+			mac_ctx->psoc,
+			vdev_id,
+			WLAN_LEGACY_MAC_ID);
+
+	if (!vdev) {
+		hdd_err("vdev is NULL for vdev_id: %u", vdev_id);
+		return;
+	}
+	if (!hlp_data || !src_mac || !dst_mac ||
+	    hlp_data_len == 0 ||
+	    hlp_data_len > CM_FILS_MAX_HLP_DATA_LEN) {
+		hdd_err("Invalid hlp_data parameters");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		return;
+	}
+
+	/* Calculate skb length */
+	skb_len = (2 * ETH_ALEN) + hlp_data_len;
+	skb = qdf_nbuf_alloc(NULL, skb_len, 0, 4, false);
+	if (!skb) {
+		hdd_err("HLP packet nbuf alloc fails");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		return;
+	}
+
+	qdf_mem_copy(skb_put(skb, ETH_ALEN),
+		     dst_mac, QDF_MAC_ADDR_SIZE);
+	qdf_mem_copy(skb_put(skb, ETH_ALEN),
+		     src_mac, QDF_MAC_ADDR_SIZE);
+
+	llc_hdr = (struct llc_snap_hdr_t *)hlp_data;
+	if (IS_SNAP(llc_hdr)) {
+		hlp_data += LLC_SNAP_HDR_OFFSET_ETHERTYPE;
+		hlp_data_len += LLC_SNAP_HDR_OFFSET_ETHERTYPE;
+	}
+
+	qdf_mem_copy(skb_put(skb, hlp_data_len), hlp_data, hlp_data_len);
+
+	/*
+	 * This HLP packet is formed from HLP info encapsulated
+	 * in assoc response frame which is AEAD encrypted.
+	 * Hence, this checksum validation can be set unnecessary.
+	 * i.e. network layer need not worry about checksum.
+	 */
+	skb->ip_summed = CHECKSUM_UNNECESSARY;
+
+	status = ucfg_dp_hlp_state_update(vdev, src_mac);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		hdd_err("Setting Peer State to HLP fails");
+		qdf_nbuf_free(skb);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		return;
+	}
+
+	status = ucfg_dp_rx_packet_cbk(vdev, (qdf_nbuf_t)skb);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		hdd_err("Sending HLP packet fails");
+		qdf_nbuf_free(skb);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		return;
+	}
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 }
 #endif

@@ -90,6 +90,8 @@ QDF_STATUS dp_allocate_ctx(void)
 	qdf_list_create(&dp_ctx->intf_list, 0);
 	TAILQ_INIT(&dp_ctx->inactive_dp_link_list);
 	wlan_dp_spm_flow_table_attach(dp_ctx);
+	if (QDF_IS_STATUS_ERROR(wlan_dp_stc_ctx_init(dp_ctx)))
+		dp_info("Failed to init STC context");
 	dp_ctx->monitor_flag = 0;
 
 	dp_attach_ctx(dp_ctx);
@@ -104,6 +106,7 @@ void dp_free_ctx(void)
 	dp_ctx =  dp_get_context();
 
 	wlan_dp_spm_flow_table_detach(dp_ctx);
+	wlan_dp_stc_ctx_deinit(dp_ctx);
 	qdf_spinlock_destroy(&dp_ctx->dp_link_del_lock);
 	qdf_spinlock_destroy(&dp_ctx->intf_list_lock);
 	qdf_list_destroy(&dp_ctx->intf_list);
@@ -246,7 +249,7 @@ QDF_STATUS dp_get_hlp_peer_state(struct wlan_dp_intf *dp_intf,
 }
 
 QDF_STATUS dp_softap_handle_hlp(struct wlan_dp_intf *dp_intf,
-				struct qdf_mac_addr *addr)
+				struct qdf_mac_addr *addr, qdf_nbuf_t nbuf)
 {
 	struct fils_peer_hlp_node *hlp_node = NULL;
 
@@ -568,26 +571,8 @@ void dp_trace_init(struct wlan_objmgr_psoc *psoc)
 	qdf_dp_trace_init(live_mode, thresh, thresh_time_limit,
 			  verbosity, proto_bitmap);
 }
-
-void dp_set_dump_dp_trace(uint16_t cmd_type, uint16_t count)
-{
-	dp_debug("DUMP_DP_TRACE_LEVEL: %d %d",
-		 cmd_type, count);
-	if (cmd_type == DUMP_DP_TRACE)
-		qdf_dp_trace_dump_all(count, QDF_TRACE_DEFAULT_PDEV_ID);
-	else if (cmd_type == ENABLE_DP_TRACE_LIVE_MODE)
-		qdf_dp_trace_enable_live_mode();
-	else if (cmd_type == CLEAR_DP_TRACE_BUFFER)
-		qdf_dp_trace_clear_buffer();
-	else if (cmd_type == DISABLE_DP_TRACE_LIVE_MODE)
-		qdf_dp_trace_disable_live_mode();
-}
 #else
 void dp_trace_init(struct wlan_objmgr_psoc *psoc)
-{
-}
-
-void dp_set_dump_dp_trace(uint16_t cmd_type, uint16_t count)
 {
 }
 #endif
@@ -677,6 +662,142 @@ static void dp_ini_tcp_settings(struct wlan_dp_psoc_cfg *config,
 }
 #endif /*WLAN_FEATURE_DP_BUS_BANDWIDTH*/
 
+#ifdef FEATURE_STATIC_IRQ_AFFINITY
+/**
+ * wlan_dp_static_irq_affinity_set() - Pin TX/RX ring IRQs to fixed CPUs
+ * @psoc: psoc handle
+ *
+ * Called unconditionally at driver open regardless of whether
+ * WLAN_DP_LOAD_BALANCE_SUPPORT is enabled.  Assigns each REO destination
+ * ring and each TX completion ring to a distinct CPU via round-robin
+ * within their respective INI cpumasks:
+ *   dp_rx_intr_cpumask      - allowed CPUs for REO (RX) ring IRQs
+ *   dp_tx_comp_intr_cpumask - allowed CPUs for TX completion ring IRQs
+ *
+ * When load-balance is enabled, the LB flow-balance sub-system migrates
+ * flows between REO rings via FST steering but skips the IRQ-rebalance
+ * step, so the pinning set here is never overwritten by the periodic LB
+ * handler.  The two mechanisms are complementary: static IRQ pinning
+ * ensures IRQ and NAPI thread stay on the same CPU (no cache-line
+ * bouncing); flow balance ensures even load distribution across rings.
+ *
+ * Return: None
+ */
+void wlan_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_dp_psoc_context *dp_ctx = dp_psoc_get_priv(psoc);
+	ol_txrx_soc_handle soc = cds_get_context(QDF_MODULE_ID_SOC);
+	uint32_t rx_cpumask;
+	uint32_t tx_cpumask;
+	uint32_t rx_grp_bitmap;
+	uint32_t tx_grp_bitmap;
+	uint32_t cpu_mask;
+	int grp_idx;
+	int reo_idx;
+	int tx_ring_idx;
+	int bit_idx;
+	int bit, cnt;
+
+	if (!dp_ctx) {
+		dp_err("Unable to get DP context");
+		return;
+	}
+
+	if (!soc) {
+		dp_err("Unable to get dp_soc");
+		return;
+	}
+
+	rx_cpumask = dp_ctx->dp_cfg.dp_rx_intr_cpumask;
+	tx_cpumask = dp_ctx->dp_cfg.dp_tx_comp_intr_cpumask;
+	rx_grp_bitmap = cdp_get_rx_rings_grp_bitmap(soc);
+	tx_grp_bitmap = cdp_get_tx_rings_grp_bitmap(soc);
+
+	if (!rx_cpumask && !tx_cpumask)
+		return;
+
+	dp_info("Static IRQ affinity: rx_mask=0x%x tx_mask=0x%x rx_grp=0x%x tx_grp=0x%x",
+		rx_cpumask, tx_cpumask, rx_grp_bitmap, tx_grp_bitmap);
+
+	/*
+	 * Per-REO-ring CPU assignment via round-robin within rx_cpumask:
+	 *   REO 0 -> CPU0, REO 1 -> CPU1, REO 2 -> CPU2, REO 3 -> CPU3
+	 *   (with dp_rx_intr_cpumask=0xf on a 4-core platform)
+	 *
+	 * Both the IRQ and the NAPI thread are pinned to the same CPU to
+	 * avoid cache-line bouncing between them.
+	 */
+	if (rx_cpumask) {
+		reo_idx = 0;
+
+		for_each_set_bit(grp_idx, (unsigned long *)&rx_grp_bitmap,
+				 BITS_PER_TYPE(uint32_t)) {
+			bit_idx = reo_idx % hweight32(rx_cpumask);
+			cnt = 0;
+
+			cpu_mask = 0;
+			for_each_set_bit(bit, (unsigned long *)&rx_cpumask,
+					 BITS_PER_TYPE(uint32_t)) {
+				if (cnt++ == bit_idx) {
+					cpu_mask = BIT(bit);
+					break;
+				}
+			}
+
+			dp_debug("REO ring %d (grp %d) -> cpu_mask=0x%x",
+				 reo_idx, grp_idx, cpu_mask);
+			hif_set_grp_affinity_cpumaskwise(dp_ctx->hif_handle,
+							 BIT(grp_idx),
+							 cpu_mask, cpu_mask);
+			reo_idx++;
+		}
+	}
+
+	/*
+	 * Per-TX-completion-ring CPU assignment via round-robin within
+	 * tx_cpumask:
+	 *   TX 0 -> CPU0, TX 1 -> CPU1, TX 2 -> CPU2, TX 3 -> CPU3
+	 *   (with dp_tx_comp_intr_cpumask=0xf on a 4-core platform)
+	 *
+	 * tx_ring_idx increments consecutively so gaps in tx_grp_bitmap do not
+	 * skew the distribution.
+	 */
+	if (tx_cpumask) {
+		tx_ring_idx = 0;
+
+		for_each_set_bit(grp_idx, (unsigned long *)&tx_grp_bitmap,
+				 BITS_PER_TYPE(uint32_t)) {
+			bit_idx = tx_ring_idx % hweight32(tx_cpumask);
+			cnt = 0;
+
+			cpu_mask = 0;
+			for_each_set_bit(bit, (unsigned long *)&tx_cpumask,
+					 BITS_PER_TYPE(uint32_t)) {
+				if (cnt++ == bit_idx) {
+					cpu_mask = BIT(bit);
+					break;
+				}
+			}
+
+			dp_debug("TX comp ring %d (grp %d) -> cpu_mask=0x%x",
+				 tx_ring_idx, grp_idx, cpu_mask);
+			hif_set_grp_affinity_cpumaskwise(dp_ctx->hif_handle,
+							 BIT(grp_idx),
+							 cpu_mask, 0);
+			tx_ring_idx++;
+		}
+	}
+}
+
+void dp_static_irq_affinity_cfg_init(struct wlan_dp_psoc_cfg *config,
+				     struct wlan_objmgr_psoc *psoc)
+{
+	config->dp_rx_intr_cpumask = cfg_get(psoc, CFG_DP_RX_INTR_CPUMASK);
+	config->dp_tx_comp_intr_cpumask =
+			cfg_get(psoc, CFG_DP_TX_COMP_INTR_CPUMASK);
+}
+#endif /* FEATURE_STATIC_IRQ_AFFINITY */
+
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
 /**
  * dp_ini_load_balance() - Initialize INIs concerned about load balance
@@ -690,6 +811,8 @@ static void dp_ini_load_balance(struct wlan_dp_psoc_cfg *config,
 {
 	config->is_load_balance_enabled = cfg_get(psoc,
 						  CFG_DP_ENABLE_LOAD_BALANCE);
+	config->lb_cpumask_override = cfg_get(psoc,
+					      CFG_DP_LB_CPUMASK_OVERRIDE);
 }
 #else
 static void dp_ini_load_balance(struct wlan_dp_psoc_cfg *config,
@@ -1735,6 +1858,7 @@ static void dp_cfg_init(struct wlan_dp_psoc_context *ctx)
 	dp_ndp_bw_flow_ctrl_cfg_init(config, psoc);
 
 	config->dp_irq_affinity_mask = cfg_get(psoc, CFG_DP_IRQ_AFFINITY_MASK);
+	dp_static_irq_affinity_cfg_init(config, psoc);
 	config->dp_rx_thread_affinity_mask =
 				cfg_get(psoc, CFG_DP_RX_THREAD_AFFINITY_MASK);
 	dp_haps_cfg_update(config, psoc);
@@ -2162,6 +2286,9 @@ dp_vdev_obj_create_notification(struct wlan_objmgr_vdev *vdev, void *arg)
 	dp_info("DP VDEV OBJ create notification, vdev_id %d",
 		wlan_vdev_get_id(vdev));
 
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_NAN_DISC_MODE)
+		return QDF_STATUS_SUCCESS;
+
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc) {
 		dp_err("Failed to get psoc");
@@ -2304,6 +2431,9 @@ dp_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev, void *arg)
 	dp_info("DP VDEV OBJ destroy notification, vdev_id %d",
 		wlan_vdev_get_id(vdev));
 
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_NAN_DISC_MODE)
+		return QDF_STATUS_SUCCESS;
+
 	dp_link = dp_get_vdev_priv_obj(vdev);
 	if (!dp_link) {
 		dp_err("Failed to get DP link obj");
@@ -2311,6 +2441,25 @@ dp_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev, void *arg)
 	}
 
 	dp_intf = dp_link->dp_intf;
+	if (!dp_intf) {
+		/*
+		 * dp_intf was already freed (e.g. SSR vdev delete timeout):
+		 * dp_link still needs its own cleanup to avoid leaks.
+		 */
+		dp_err("dp_intf is NULL for dp_link %pK vdev_id %d, dp_intf already destroyed",
+		       dp_link, wlan_vdev_get_id(vdev));
+		dp_ctx = dp_get_context();
+		wlan_dp_resource_mgr_notify_vdev_deletion(dp_ctx->rsrc_mgr_ctx,
+							  vdev);
+		qdf_spin_lock_bh(&dp_link->vdev_lock);
+		dp_link->vdev = NULL;
+		qdf_spin_unlock_bh(&dp_link->vdev_lock);
+		qdf_spinlock_destroy(&dp_link->vdev_lock);
+		wlan_objmgr_vdev_component_obj_detach(vdev, WLAN_COMP_DP,
+						      (void *)dp_link);
+		dp_link_handle_cdp_vdev_delete(dp_ctx, dp_link);
+		return QDF_STATUS_E_INVAL;
+	}
 	dp_ctx = dp_intf->dp_ctx;
 
 	wlan_dp_resource_mgr_notify_vdev_deletion(dp_ctx->rsrc_mgr_ctx, vdev);
@@ -2373,6 +2522,15 @@ dp_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev, void *arg)
 
 	qdf_spinlock_destroy(&dp_link->vdev_lock);
 
+	/* Defensive: dp_link_handle_cdp_vdev_delete and the inactive-list
+	 * path (wlan_dp_link_cdp_vdev_delete_notification) do not read
+	 * dp_link->dp_intf, so this has no functional effect today.
+	 * The detach below clears vdev_comp_priv_obj[WLAN_COMP_DP], which
+	 * prevents any future dp_get_vdev_priv_obj call from returning this
+	 * dp_link — making the bail-out path unreachable after this point.
+	 */
+	dp_link->dp_intf = NULL;
+
 	status = wlan_objmgr_vdev_component_obj_detach(vdev,
 						       WLAN_COMP_DP,
 						       (void *)dp_link);
@@ -2425,7 +2583,7 @@ dp_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev, void *arg)
 	 * 2) FISA will not start before pdev create, so its safe to attach
 	 * STC after FISA, though there is a dependency on FISA.
 	 */
-	if (QDF_IS_STATUS_ERROR(wlan_dp_stc_attach(dp_ctx)))
+	if (QDF_IS_STATUS_ERROR(wlan_dp_stc_pdev_create_handler(dp_ctx)))
 		wlan_dp_spm_flow_table_detach(dp_ctx);
 
 	return status;
@@ -3405,7 +3563,7 @@ QDF_STATUS wlan_dp_txrx_pdev_detach(ol_txrx_soc_handle soc, uint8_t pdev_id,
 	 * STC detach must be done before FISA detach, since STC uses the
 	 * FISA table.
 	 */
-	wlan_dp_stc_detach(dp_ctx);
+	wlan_dp_stc_pdev_detach_handler(dp_ctx);
 	wlan_dp_rx_fisa_detach(dp_ctx);
 	return cdp_pdev_detach(soc, pdev_id, force);
 }

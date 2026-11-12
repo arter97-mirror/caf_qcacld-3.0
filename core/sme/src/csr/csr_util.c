@@ -826,7 +826,8 @@ uint16_t csr_check_concurrent_channel_overlap(struct mac_context *mac_ctx,
 					     sap_ch_freq, vdev_id,
 					     cc_switch_mode);
 	} else if ((intf_ch_freq == sap_ch_freq) && (cc_switch_mode ==
-				QDF_MCC_TO_SCC_SWITCH_WITH_FAVORITE_CHANNEL)) {
+				QDF_MCC_TO_SCC_SWITCH_WITH_FAVORITE_CHANNEL) &&
+		    policy_mgr_is_hw_dbs_capable(mac_ctx->psoc)) {
 		status = policy_mgr_handle_go_sap_fav_channel(
 					mac_ctx->psoc, vdev_id,
 					sap_ch_freq, &intf_ch_freq);
@@ -1488,6 +1489,19 @@ enum csr_cfgdot11mode csr_phy_mode_to_dot11mode(enum wlan_phymode phy_mode)
 	case WLAN_PHYMODE_11BEA_EHT160:
 	case WLAN_PHYMODE_11BEA_EHT320:
 		return eCSR_CFG_DOT11_MODE_11BE;
+#endif
+#ifdef WLAN_FEATURE_11BN
+	case WLAN_PHYMODE_11BNA_UHR20:
+	case WLAN_PHYMODE_11BNG_UHR20:
+	case WLAN_PHYMODE_11BNA_UHR40:
+	case WLAN_PHYMODE_11BNG_UHR40PLUS:
+	case WLAN_PHYMODE_11BNG_UHR40MINUS:
+	case WLAN_PHYMODE_11BNG_UHR40:
+	case WLAN_PHYMODE_11BNA_UHR80:
+	case WLAN_PHYMODE_11BNG_UHR80:
+	case WLAN_PHYMODE_11BNA_UHR160:
+	case WLAN_PHYMODE_11BNA_UHR320:
+		return eCSR_CFG_DOT11_MODE_11BN;
 #endif
 	default:
 		sme_err("invalid phy mode %d", phy_mode);

@@ -329,12 +329,22 @@ static struct  dp_consistent_prealloc g_dp_consistent_allocs[] = {
 	{REO_DST, (sizeof(struct reo_destination_ring)) * REO_DST_RING_SIZE, 0,
 	NULL, NULL, 0, 0},
 #endif
+#ifdef CONFIG_BORON
+	{REO_DST, (sizeof(struct reo_destination_ring)) * REO_DST_RING_SIZE, 0,
+	NULL, NULL, 0, 0},
+#endif
 	/* 3 TCL data rings */
 	{TCL_DATA, 0, 0, NULL, NULL, 0, 0},
 	{TCL_DATA, 0, 0, NULL, NULL, 0, 0},
 	{TCL_DATA, 0, 0, NULL, NULL, 0, 0},
+#ifdef CONFIG_BORON
+	{TCL_DATA, 0, 0, NULL, NULL, 0, 0},
+	{TCL_DATA, 0, 0, NULL, NULL, 0, 0},
+#endif
 	/* 4 WBM2SW rings */
 #ifdef CONFIG_BORON
+	{TQM2SW_RELEASE, 0, 0, NULL, NULL, 0, 0},
+	{TQM2SW_RELEASE, 0, 0, NULL, NULL, 0, 0},
 	{TQM2SW_RELEASE, 0, 0, NULL, NULL, 0, 0},
 	{TQM2SW_RELEASE, 0, 0, NULL, NULL, 0, 0},
 	{TQM2SW_RELEASE, 0, 0, NULL, NULL, 0, 0},
@@ -359,6 +369,9 @@ static struct  dp_consistent_prealloc g_dp_consistent_allocs[] = {
 	/* 2 RXDMA buffer rings */
 	{RXDMA_BUF, 0, 0, NULL, NULL, 0, 0},
 	{RXDMA_BUF, 0, 0, NULL, NULL, 0, 0},
+#ifdef DP_FEATURE_DIRECT_REFILL
+	{RXDMA_BUF, 0, 0, NULL, NULL, 0, 0},
+#endif
 	/* REO Exception ring */
 	{REO_EXCEPTION, 0, 0, NULL, NULL, 0, 0},
 #ifndef CONFIG_BORON
@@ -383,7 +396,11 @@ static struct  dp_consistent_prealloc g_dp_consistent_allocs[] = {
 #endif
 
 /* Size in bytes of HW LINK DESC */
+#ifdef CONFIG_BORON
+#define HW_LINK_DESC_SIZE 256
+#else
 #define HW_LINK_DESC_SIZE 128
+#endif
 
 /* Size in bytes of TX Desc (rounded to power of 2) */
 #define TX_DESC_SIZE 128
@@ -1369,11 +1386,25 @@ wlan_dp_sync_prealloc_with_profile_cfg(struct wlan_dp_prealloc_cfg *cfg) {}
 static inline bool
 wlan_cfg_is_stc_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 {
-	return !!cfg_get(ctrl_psoc, CFG_DP_STC_ENABLE);
+	return cfg_get(ctrl_psoc, CFG_DP_STC_ENABLE) & DP_STC_ENABLE_BIT;
+}
+
+static inline bool
+wlan_cfg_is_stc_prealloc_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
+{
+	uint32_t val = cfg_get(ctrl_psoc, CFG_DP_STC_ENABLE);
+
+	return (val & DP_STC_ENABLE_BIT) && !(val & DP_STC_NO_PREALLOC_BIT);
 }
 #else
 static inline bool
 wlan_cfg_is_stc_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
+{
+	return false;
+}
+
+static inline bool
+wlan_cfg_is_stc_prealloc_enabled(struct cdp_ctrl_objmgr_psoc *ctrl_psoc)
 {
 	return false;
 }
@@ -1389,8 +1420,7 @@ dp_is_prealloc_ctx_mem_required(struct cdp_ctrl_objmgr_psoc *ctrl_psoc,
 	case DP_STC_RX_FLOW_TABLE_TYPE:
 	case DP_STC_TX_FLOW_TABLE_TYPE:
 	case DP_STC_CLASSIFIED_FLOW_TABLE_TYPE:
-		/* Change the int value to bool */
-		return wlan_cfg_is_stc_enabled(ctrl_psoc);
+		return wlan_cfg_is_stc_prealloc_enabled(ctrl_psoc);
 	default:
 		break;
 	}

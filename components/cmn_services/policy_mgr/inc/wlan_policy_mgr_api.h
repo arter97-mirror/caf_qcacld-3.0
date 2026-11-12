@@ -79,10 +79,10 @@ typedef const enum policy_mgr_conc_next_action
 /**
  * enum PM_AP_DFS_MASTER_MODE - AP dfs master mode
  * @PM_STA_SAP_ON_DFS_DEFAULT: Disallow STA+SAP SCC on DFS channel
- * @PM_STA_SAP_ON_DFS_MASTER_MODE_DISABLED: Allow STA+SAP SCC
- *        on DFS channel with master mode disabled
+ * @PM_STA_SAP_ON_DFS_MASTER_MODE_ENABLED: Allow STA+SAP SCC
+ *        on DFS channel with master mode enabled.
  * @PM_STA_SAP_ON_DFS_MASTER_MODE_FLEX: enhance
- *        "PM_STA_SAP_ON_DFS_MASTER_MODE_DISABLED" with below requirement:
+ *        "PM_STA_SAP_ON_DFS_MASTER_MODE_ENABLED" with below requirement:
  *	 a. Allow single SAP (GO) start on DFS channel.
  *	 b. Allow CAC process on DFS channel in single SAP (GO) mode
  *	 c. Allow DFS radar event process in single SAP (GO) mode
@@ -93,7 +93,7 @@ typedef const enum policy_mgr_conc_next_action
  */
 enum PM_AP_DFS_MASTER_MODE {
 	PM_STA_SAP_ON_DFS_DEFAULT,
-	PM_STA_SAP_ON_DFS_MASTER_MODE_DISABLED,
+	PM_STA_SAP_ON_DFS_MASTER_MODE_ENABLED,
 	PM_STA_SAP_ON_DFS_MASTER_MODE_FLEX,
 };
 
@@ -453,6 +453,25 @@ policy_mgr_get_dfs_master_dynamic_enabled(struct wlan_objmgr_psoc *psoc,
 					  uint8_t vdev_id);
 
 /**
+ * policy_mgr_is_bonded_chan_dfs() - check whether the given bonded
+ * channel configuration falls under DFS
+ * @psoc: pointer to psoc
+ * @ch_width: channel width of the operating channel
+ * @mhz_freq_seg1: center frequency of segment 1; used for 80+80 MHz
+ * @chan_freq: primary/operating channel frequency in MHz
+ *
+ * This API checks whether the given channel or bonded channel span
+ * includes DFS, based on the channel width and frequency segments.
+ *
+ * Return: true if the given bonded channel is DFS, else false.
+ */
+bool
+policy_mgr_is_bonded_chan_dfs(struct wlan_objmgr_psoc *psoc,
+			      enum phy_ch_width ch_width,
+			      qdf_freq_t mhz_freq_seg1,
+			      uint32_t chan_freq);
+
+/**
  * policy_mgr_update_dfs_master_dynamic_enabled() - update dfs master support
  * or not on AP interface when STA+SAP(GO) concurrency
  * @psoc: pointer to psoc
@@ -529,15 +548,20 @@ QDF_STATUS policy_mgr_get_sap_mandt_chnl(struct wlan_objmgr_psoc *psoc,
  * force 20Mhz is enabled and country code is ID
  * @psoc: pointer to psoc
  * @freq: freq
+ * @vdev: vdev object pointer to check device mode
  *
  * This API is used to find out whether SAP's force 20Mhz support
- * is enabled
+ * is enabled. Returns true only when all three conditions are met:
+ * 1. Device mode is SAP (verified via vdev opmode)
+ * 2. Frequency is in 5GHz UNII-3 band
+ * 3. Country code is Indonesia ("ID") and INI gForceSAP20Mhz_cc_id is enabled
  *
  * Return: bool
  */
 bool
 policy_mgr_get_sap_force_20mhz_for_country_id(
 					struct wlan_objmgr_psoc *psoc,
+					struct wlan_objmgr_vdev *vdev,
 					qdf_freq_t freq);
 /**
  * policy_mgr_get_indoor_chnl_marking() - to get if indoor channel can be
@@ -1264,16 +1288,6 @@ QDF_STATUS policy_mgr_set_pcl(struct wlan_objmgr_psoc *psoc,
 			      struct policy_mgr_pcl_list *msg,
 			      uint8_t vdev_id,
 			      bool clear_vdev_pcl);
-
-/**
- * policy_mgr_check_and_disconnect_gc_on_last_dfs_freq()
- * @psoc: PSOC object information
- *
- * This function is used to issue disconnect for P2P client on STA connected DFS
- * channel when STA moves out of DFS channel.
- */
-void
-policy_mgr_check_and_disconnect_gc_on_last_dfs_freq(struct wlan_objmgr_psoc *psoc);
 
 /**
  * policy_mgr_incr_active_session() - increments the number of active sessions
@@ -2444,6 +2458,7 @@ struct policy_mgr_sme_cbacks {
  * @wlan_get_sap_acs_band: get acs band from sap config
  * @wlan_check_cc_intf_cb: get interference frequency of input SAP/GO interface
  * @wlan_set_tx_rx_nss_cb: set NSS dynamically for STA
+ * @hdd_get_sap_connected_sta_band: Get bands supported by connected STA to SAP
  */
 struct policy_mgr_hdd_cbacks {
 	QDF_STATUS (*sap_restart_chan_switch_cb)(struct wlan_objmgr_psoc *psoc,
@@ -2479,6 +2494,8 @@ struct policy_mgr_hdd_cbacks {
 	QDF_STATUS (*wlan_set_tx_rx_nss_cb)(struct wlan_objmgr_psoc *psoc,
 					    uint8_t vdev_id, uint8_t tx_nss,
 					    uint8_t rx_nss);
+	uint8_t (*hdd_get_sap_connected_sta_band)(struct wlan_objmgr_psoc *psoc,
+						  uint8_t vdev_id);
 };
 
 /**
@@ -2492,11 +2509,14 @@ struct policy_mgr_hdd_cbacks {
  * policy manager either due to addition or removal from connection table to
  * re-evaluate the status of P2P Group which are assisted by concurrent DFS
  * infra connection
+ * @sap_user_nss_update_cb: Callback to handle user NSS update request, only
+ * applies for P2P-GO and SAP modes.
  */
 
 struct policy_mgr_conc_cbacks {
 	void (*connection_info_update)(void);
 	void (*ap_assist_dfs_group_notify)(bool is_incr_session);
+	void (*sap_user_nss_update_cb)(uint8_t vdev_id);
 };
 
 /**
@@ -4278,6 +4298,27 @@ QDF_STATUS policy_mgr_is_chan_ok_for_dnbs(struct wlan_objmgr_psoc *psoc,
 					  uint32_t ch_freq, bool *ok);
 
 /**
+ * policy_mgr_fetch_min_max_nss_across_hw_modes() - Fetch minimum and
+ * maximum NSS across HW modes
+ * @psoc: PSOC object information
+ * @min_tx_nss: Pointer to store minimum TX NSS
+ * @min_rx_nss: Pointer to store minimum RX NSS
+ * @max_tx_nss: Pointer to store maximum TX NSS
+ * @max_rx_nss: Pointer to store maximum RX NSS
+ *
+ * This function fills both minimum and maximum TX/RX NSS values by calling
+ * the existing per-mode NSS fetch APIs.
+ *
+ * Return: QDF_STATUS_SUCCESS if successful, QDF_STATUS_E_NULL_VALUE otherwise
+ */
+QDF_STATUS
+policy_mgr_fetch_min_max_nss_across_hw_modes(struct wlan_objmgr_psoc *psoc,
+					     uint8_t *min_tx_nss,
+					     uint8_t *min_rx_nss,
+					     uint8_t *max_tx_nss,
+					     uint8_t *max_rx_nss);
+
+/**
  * policy_mgr_fetch_min_nss_across_hw_modes() - Fetch minimum NSS across
  * HW modes
  * @psoc: PSOC object information
@@ -4291,6 +4332,22 @@ QDF_STATUS policy_mgr_is_chan_ok_for_dnbs(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS
 policy_mgr_fetch_min_nss_across_hw_modes(struct wlan_objmgr_psoc *psoc,
+					 uint8_t *tx_nss, uint8_t *rx_nss);
+
+/**
+ * policy_mgr_fetch_max_nss_across_hw_modes() - Fetch maximum NSS across
+ * HW modes
+ * @psoc: PSOC object information
+ * @tx_nss: Pointer to store maximum TX NSS
+ * @rx_nss: Pointer to store maximum RX NSS
+ *
+ * This function fetches the maximum TX and RX NSS values across all
+ * supported hardware modes.
+ *
+ * Return: QDF_STATUS_SUCCESS if successful, QDF_STATUS_E_NULL_VALUE otherwise
+ */
+QDF_STATUS
+policy_mgr_fetch_max_nss_across_hw_modes(struct wlan_objmgr_psoc *psoc,
 					 uint8_t *tx_nss, uint8_t *rx_nss);
 
 /**
@@ -5555,6 +5612,24 @@ policy_mgr_handle_link_removal_on_standby(struct wlan_objmgr_vdev *vdev,
 					  struct ml_rv_info *reconfig_info);
 
 /**
+ * policy_mgr_handle_link_removal_on_standby_host() - Handle host-initiated
+ * link removal for MLO STA standby links
+ * @vdev: assoc vdev (mlo_vdev)
+ * @removal_link_bitmap: bitmask of IEEE link IDs to force-inactive
+ *
+ * Handle link removal for ML STA standby links triggered by host
+ * (e.g. regulatory band/country change). Guards against double-removal
+ * via LS_F_AP_REMOVAL_BIT and sends force link command to target.
+ * Caller is responsible for notifying cfg80211 after this call.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+policy_mgr_handle_link_removal_on_standby_host(
+				struct wlan_objmgr_vdev *vdev,
+				uint32_t removal_link_bitmap);
+
+/**
  * policy_mgr_is_mlo_sap_concurrency_allowed() - Check for mlo sap allowed
  *                                               concurrency combination
  * @psoc: PSOC object information
@@ -6421,44 +6496,6 @@ QDF_STATUS policy_mgr_get_pcl_ch_list_for_ll_sap(
 					uint8_t *connection_count);
 #endif
 
-#ifdef WLAN_FEATURE_11BE_MLO
-/**
- * policy_mgr_get_inact_vdev_present_with_freq() - Get inactive VDEV ID present
- * with frequency
- * @psoc: PSOC object information
- * @freq: Frequency to check
- * @vdev_id: VDEV ID to check
- *
- * This function checks if there is an inactive VDEV ID present with the given
- * frequency.
- *
- * Return: VDEV ID if found, WLAN_UMAC_VDEV_ID_MAX otherwise
- */
-uint8_t
-policy_mgr_get_inact_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
-					    qdf_freq_t freq, uint8_t vdev_id);
-#else
-static inline uint8_t
-policy_mgr_get_inact_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
-					    qdf_freq_t freq, uint8_t vdev_id)
-{
-	return WLAN_UMAC_VDEV_ID_MAX;
-}
-#endif
-
-/**
- * policy_mgr_get_vdev_present_with_freq() - Check if any other  vdev present
- * with the given freq.
- * @psoc: pointer to psoc
- * @freq: given freq
- * @vdev_id: current vdev id.
- *
- * Return: vdev id of the scc vdev
- */
-uint8_t
-policy_mgr_get_vdev_present_with_freq(struct wlan_objmgr_psoc *psoc,
-				      qdf_freq_t freq, uint8_t vdev_id);
-
 /**
  * policy_mgr_mon_sbs_mac0_freq() - Check if the given frequency is
  * sbs frequency on mac0 for static and dynamic sbs case.
@@ -6813,4 +6850,54 @@ policy_mgr_is_chan_change_allowed_for_passthru(struct wlan_objmgr_psoc *psoc,
 					       uint8_t vdev_id, uint32_t freq,
 					       enum hw_mode_bandwidth bw);
 #endif
+
+/**
+ * policy_mgr_hwmode_fetch_chains_for_freq() - API to fetch supported chains
+ * for given frequency in a specified HW mode.
+ * @psoc: Pointer to psoc object manager
+ * @hw_mode_idx: HW mode index
+ * @freq: Frequency to find the chains for
+ * @tx_chains: Pointer to save the retrieved Tx chains
+ * @rx_chains: Pointer to save the retrieved Rx chains
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+policy_mgr_hwmode_fetch_chains_for_freq(struct wlan_objmgr_psoc *psoc,
+					uint32_t hw_mode_idx,
+					qdf_freq_t freq,
+					uint8_t *tx_chains,
+					uint8_t *rx_chains);
+
+/**
+ * policy_mgr_are_2_freq_on_same_mac_in_hwmode() - Check if 2 freqs are on
+ * same MAC in given HW mode
+ * @psoc: PSOC object
+ * @hw_mode_idx: HW mode index
+ * @freq_1: Freq 1
+ * @freq_2: Freq 2
+ *
+ * Return: true if on same MAC
+ */
+bool
+policy_mgr_are_2_freq_on_same_mac_in_hwmode(struct wlan_objmgr_psoc *psoc,
+					    uint32_t hw_mode_idx,
+					    qdf_freq_t freq_1,
+					    qdf_freq_t freq_2);
+
+/**
+ * policy_mgr_validate_user_req_tx_rx_nss() - Validate requested chains for vdev
+ * @psoc: PSOC object
+ * @vdev_id: Vdev ID
+ * @req_tx_nss: Requested Tx NSS
+ * @req_rx_nss: Requested Rx NSS
+ *
+ * Return: QDF_STATUS_SUCCESS if supported by any HW mode without concurrency
+ * conflict.
+ */
+QDF_STATUS
+policy_mgr_validate_user_req_tx_rx_nss(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       uint8_t req_tx_nss,
+				       uint8_t req_rx_nss);
 #endif /* __WLAN_POLICY_MGR_API_H */

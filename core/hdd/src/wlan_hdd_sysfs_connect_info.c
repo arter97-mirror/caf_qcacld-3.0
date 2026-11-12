@@ -95,7 +95,8 @@ wlan_hdd_add_nss_info(struct hdd_connection_info *conn_info,
 	if (!(conn_info->conn_flag.ht_present |
 	      conn_info->conn_flag.vht_present |
 	      conn_info->conn_flag.he_present |
-	      conn_info->conn_flag.eht_present))
+	      conn_info->conn_flag.eht_present |
+	      conn_info->conn_flag.uhr_present))
 		return length;
 
 	ret_val = scnprintf(buf, buf_avail_len,
@@ -473,6 +474,54 @@ wlan_hdd_add_eht_cap_info(struct hdd_connection_info *conn_info,
 }
 #endif
 
+#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
+/**
+ * wlan_hdd_add_uhr_cap_info() - Populate UHR MAC and PHY capabilities
+ * @conn_info: station connection information
+ * @buf: output buffer
+ * @buf_avail_len: available buffer length
+ *
+ * Return: No.of bytes populated by this function in buffer
+ */
+static ssize_t
+wlan_hdd_add_uhr_cap_info(struct hdd_connection_info *conn_info,
+			  uint8_t *buf, ssize_t buf_avail_len)
+{
+	struct ieee80211_sta_uhr_cap *uhr;
+	ssize_t length = 0;
+	int ret;
+
+	if (!conn_info->conn_flag.uhr_present)
+		return length;
+
+	uhr = &conn_info->uhr_cap;
+	if (!uhr->has_uhr)
+		return length;
+
+	ret = scnprintf(buf, buf_avail_len,
+			"uhr_mac_cap_info = 0x%02x%02x%02x%02x%02x\n"
+			"uhr_phy_cap_info = 0x%02x\n",
+			uhr->mac.mac_cap[4],
+			uhr->mac.mac_cap[3],
+			uhr->mac.mac_cap[2],
+			uhr->mac.mac_cap[1],
+			uhr->mac.mac_cap[0],
+			uhr->phy.cap);
+	if (ret <= 0)
+		return length;
+
+	length = ret;
+	return length;
+}
+#else
+static ssize_t
+wlan_hdd_add_uhr_cap_info(struct hdd_connection_info *conn_info,
+			  uint8_t *buf, ssize_t buf_avail_len)
+{
+	return 0;
+}
+#endif
+
 /**`
  * hdd_auth_type_str() - Get string for enum csr auth type
  * @auth_type: authentication id
@@ -542,6 +591,8 @@ uint8_t *hdd_auth_type_str(uint32_t auth_type)
 		return "OSEN";
 	case eCSR_AUTH_TYPE_FT_SAE_EXT_KEY:
 		return "FT SAE EXT";
+	case eCSR_AUTH_TYPE_EPPKE:
+		return "EPPKE";
 	case eCSR_AUTH_TYPE_FT_SAE:
 		return "FT SAE";
 	case eCSR_AUTH_TYPE_FT_SUITEB_EAP_SHA384:
@@ -587,9 +638,45 @@ uint8_t *hdd_dot11_mode_str(uint32_t dot11mode)
 	case eCSR_CFG_DOT11_MODE_11BE:
 	case eCSR_CFG_DOT11_MODE_11BE_ONLY:
 		return "DOT11_MODE_11BE";
+#ifdef WLAN_FEATURE_11BN
+	case eCSR_CFG_DOT11_MODE_11BN:
+	case eCSR_CFG_DOT11_MODE_11BN_ONLY:
+		return "DOT11_MODE_11BN";
+#endif
 	}
 
 	return "UNKNOWN";
+}
+
+static enum phy_ch_width
+wlan_hdd_fetch_connect_info_oper_ch_width(struct wlan_hdd_link_info *link_info,
+					  enum phy_ch_width cnx_ch_width)
+{
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	struct wlan_objmgr_vdev *vdev;
+	enum phy_ch_width bss_op_res_ch_width = CH_WIDTH_INVALID;
+	enum phy_ch_width oper_ch_width = cnx_ch_width;
+
+	vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_OSIF_CM_ID);
+	if (!vdev)
+		return oper_ch_width;
+
+	status = ucfg_mlme_vdev_get_bss_oper_ch_width_res(vdev,
+							  &bss_op_res_ch_width);
+	if (QDF_IS_STATUS_ERROR(status) ||
+	    bss_op_res_ch_width == CH_WIDTH_INVALID)
+		goto exit;
+
+	if (wlan_reg_get_bw_value(cnx_ch_width) >
+	    wlan_reg_get_bw_value(bss_op_res_ch_width)) {
+		oper_ch_width = bss_op_res_ch_width;
+		hdd_debug("oper res BW %d for vdev_id %d",
+			  bss_op_res_ch_width, wlan_vdev_get_id(vdev));
+	}
+
+exit:
+	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_CM_ID);
+	return oper_ch_width;
 }
 
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(CFG80211_11BE_BASIC)
@@ -648,7 +735,7 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 	uint8_t curr_hw_mode;
 	struct wlan_objmgr_vdev *vdev;
 	uint32_t chan_freq;
-	enum phy_ch_width ch_width;
+	enum phy_ch_width ch_width, oper_ch_width;
 	struct wlan_channel chan_info;
 	int8_t rssi;
 
@@ -780,16 +867,21 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 
 			chan_freq = chan_info.ch_freq;
 			ch_width = chan_info.ch_width;
+			oper_ch_width = ch_width;
 			rssi = WLAN_INVALID_RSSI_VALUE;
 		} else {
 			chan_freq = conn_info->chan_freq;
 			ch_width = conn_info->ch_width;
+			oper_ch_width =
+				wlan_hdd_fetch_connect_info_oper_ch_width(link_info,
+									  ch_width);
 			rssi = conn_info->signal;
 		}
 
 		len = scnprintf(buf + length, buf_avail_len - length,
-				"freq: %u\nch_width: %s\nsignal: %ddBm\ntx_bit_rate: %u\nrx_bit_rate: %u\n",
-				chan_freq, hdd_ch_width_str(ch_width), rssi,
+				"freq: %u\nch_width: %s\noper_ch_width: %s\nsignal: %ddBm\ntx_bit_rate: %u\nrx_bit_rate: %u\n",
+				chan_freq, hdd_ch_width_str(ch_width),
+				hdd_ch_width_str(oper_ch_width), rssi,
 				tx_bit_rate, rx_bit_rate);
 
 		if (len <= 0)
@@ -824,6 +916,9 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 		length += wlan_hdd_add_eht_cap_info(conn_info, buf + length,
 						    buf_avail_len - length);
 
+		length += wlan_hdd_add_uhr_cap_info(conn_info, buf + length,
+						    buf_avail_len - length);
+
 		if (is_legacy)
 			return length;
 	}
@@ -839,6 +934,7 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 	struct hdd_connection_info *conn_info;
 	uint32_t tx_bit_rate, rx_bit_rate;
 	int ret_val;
+	enum phy_ch_width ch_width, oper_ch_width;
 
 	hdd_sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter->deflink);
 	if (!hdd_cm_is_vdev_associated(adapter->deflink)) {
@@ -876,6 +972,10 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 		hdd_err("No sufficient buf_avail_len");
 		return buf_avail_len;
 	}
+
+	ch_width = conn_info->ch_width;
+	oper_ch_width = wlan_hdd_fetch_connect_info_oper_ch_width(adapter->deflink,
+								  ch_width);
 	ret_val = scnprintf(buf + length, buf_avail_len - length,
 			    "ssid = %s\n"
 			    "bssid = " QDF_MAC_ADDR_FMT "\n"
@@ -883,6 +983,7 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 			    "auth_time = %s\n"
 			    "freq = %u\n"
 			    "ch_width = %s\n"
+			    "oper_ch_width = %s\n"
 			    "signal = %ddBm\n"
 			    "tx_bit_rate = %u\n"
 			    "rx_bit_rate = %u\n"
@@ -893,7 +994,8 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 			    conn_info->connect_time,
 			    conn_info->auth_time,
 			    conn_info->chan_freq,
-			    hdd_ch_width_str(conn_info->ch_width),
+			    hdd_ch_width_str(ch_width),
+			    hdd_ch_width_str(oper_ch_width),
 			    conn_info->signal,
 			    tx_bit_rate,
 			    rx_bit_rate,
@@ -931,6 +1033,9 @@ static ssize_t wlan_hdd_connect_info(struct hdd_adapter *adapter, uint8_t *buf,
 
 	length += wlan_hdd_add_eht_cap_info(conn_info, buf + length,
 					   buf_avail_len - length);
+
+	length += wlan_hdd_add_uhr_cap_info(conn_info, buf + length,
+					    buf_avail_len - length);
 
 	return length;
 }
@@ -1131,4 +1236,3 @@ void hdd_sysfs_connect_info_interface_destroy(struct hdd_adapter *adapter)
 {
 	device_remove_file(&adapter->dev->dev, &dev_attr_connect_info);
 }
-

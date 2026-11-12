@@ -16,6 +16,8 @@ targets = [
 
 target_16k = [
     "art16k",
+    "hamoa_la",
+    "glymur",
 ]
 
 la_variants = [
@@ -33,6 +35,7 @@ lv_variants = [
 le_targets = [
     # keep sorted
     "alor-le",
+    "pebble-le",
     "sun-allyes",
 ]
 
@@ -65,6 +68,8 @@ vm_target_bases = [
     "canoe",
     "hamoa",
     "chora",
+    "hamoa_la",
+    "glymur",
 ]
 
 vm_targets = ["{}-{}".format(t, vt) for t in vm_target_bases for vt in vm_types]

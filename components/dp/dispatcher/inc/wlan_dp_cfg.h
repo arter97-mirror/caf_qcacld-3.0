@@ -1339,9 +1339,32 @@
 	CFG_INI_BOOL("dp_rx_fisa_lru_del_enable", true, \
 		     "Enable/Disable DP Rx FISA LRU deletion")
 
+/*
+ * <ini>
+ * dp_rx_fisa_aggr_enable - Control FISA UDP/TCP aggregation (coalescing)
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * Enable or disable FISA packet aggregation (super-frame coalescing).
+ * Flow steering (FST) remains active regardless of this setting when
+ * dp_rx_fisa_enable=1.  Set to 0 for SFE L2L forwarding where super-frames
+ * cause forced fragmentation in sfe_ipv4_recv_udp().
+ *
+ * Related: dp_rx_fisa_enable
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_DP_RX_FISA_AGGR_ENABLE \
+	CFG_INI_BOOL("dp_rx_fisa_aggr_enable", true, \
+		     "Enable/Disable DP Rx FISA aggregation (coalescing)")
+
 #define CFG_DP_FISA \
 	CFG(CFG_DP_RX_FISA_ENABLE) \
-	CFG(CFG_DP_RX_FISA_LRU_DEL_ENABLE)
+	CFG(CFG_DP_RX_FISA_LRU_DEL_ENABLE) \
+	CFG(CFG_DP_RX_FISA_AGGR_ENABLE)
 #else
 #define CFG_DP_FISA
 #endif
@@ -1480,8 +1503,56 @@
 	CFG_INI_BOOL("dp_enable_load_balance", false, \
 		     "Enable/Disable load balance support")
 
+/*
+ * Bit layout for dp_lb_cpumask_override INI bitmask.
+ */
+#define DP_LB_CPUMASK_OVERRIDE_FORCE_INI       BIT(0)
+#define DP_LB_CPUMASK_OVERRIDE_RX_MASK_SHIFT   1
+#define DP_LB_CPUMASK_OVERRIDE_RX_MASK         (0xFFFF << DP_LB_CPUMASK_OVERRIDE_RX_MASK_SHIFT)
+
+/*
+ * <ini>
+ * dp_lb_cpumask_override - Load balance CPU mask override bitmask
+ *
+ * @Min: 0
+ * @Max: 0xFFFFFFFF
+ * @Default: 0x0
+ *
+ * This ini is a bitmask used to configure the RX CPU mask for load balance
+ * when DTSI-based CPU masks are not defined or need to be overridden.
+ *
+ * Bit layout:
+ *  Bit   0   : Force from INI.
+ *              If set (1), ignore DTSI and always use the RX CPU mask
+ *              from INI bits [16:1]. If the INI mask is 0, fall back to
+ *              little cluster CPUs.
+ *              If not set (0), read DTSI first. If DTSI is not defined,
+ *              use the INI RX CPU mask (bits [16:1]). If the INI mask is
+ *              also 0, fall back to little cluster CPUs.
+ *  Bits 1-16 : RX CPU mask (16 bits) - CPU mask for RX interrupts when
+ *              using INI-based configuration. Supports up to 16 CPUs.
+ *  Bits 17-31: Reserved
+ *
+ * Default value 0x0: Force bit not set, DTSI is used; if DTSI not
+ * defined, INI mask is tried; if INI also 0, little cluster CPUs used.
+ *
+ * Supported Feature: All modes
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_DP_LB_CPUMASK_OVERRIDE \
+	CFG_INI_UINT("dp_lb_cpumask_override", \
+		     0, \
+		     0xFFFFFFFF, \
+		     0x0, \
+		     CFG_VALUE_OR_DEFAULT, \
+		     "Load balance CPU mask override bitmask")
+
 #define CFG_DP_LOAD_BALANCE \
-	CFG(CFG_DP_ENABLE_LOAD_BALANCE)
+	CFG(CFG_DP_ENABLE_LOAD_BALANCE) \
+	CFG(CFG_DP_LB_CPUMASK_OVERRIDE)
 #else
 #define CFG_DP_LOAD_BALANCE
 #endif
@@ -1534,12 +1605,18 @@
 #ifdef WLAN_DP_FEATURE_STC
 /*
  * <ini>
- * dp_stc_enable - Control STC feature enablement
+ * dp_stc_enable - Control STC feature enablement and prealloc behaviour
  * @Min: 0
- * @Max: 1
+ * @Max: 0xFF
  * @Default: 0
  *
- * This ini is used to enable DP STC
+ * Bit 0 (0x01): STC feature enable.  0 = disabled, 1 = enabled.
+ * Bit 7 (0x80): Skip STC prealloc.   0 = prealloc (default), 1 = no prealloc.
+ *
+ * Supported values:
+ *   0x00 - STC disabled, no prealloc
+ *   0x01 - STC enabled,  prealloc ON
+ *   0x81 - STC enabled,  prealloc OFF
  *
  * Supported Feature: STA (pre 802.11BE)
  *
@@ -1547,8 +1624,12 @@
  *
  * </ini>
  */
+#define DP_STC_ENABLE_BIT        BIT(0)
+#define DP_STC_NO_PREALLOC_BIT   BIT(7)
+
 #define CFG_DP_STC_ENABLE \
-	CFG_INI_BOOL("dp_stc_enable", false, \
+	CFG_INI_UINT("dp_stc_enable", 0, 0xFF, 0, \
+		     CFG_VALUE_OR_DEFAULT, \
 		     "Enable/Disable DP Smart Traffic Classifier")
 
 /*
@@ -1571,9 +1652,38 @@
 	CFG_INI_BOOL("dp_stc_rtpm_control", true, \
 		     "Enable/Disable RTPM control by STC module")
 
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+/*
+ * <ini>
+ * wlan_predictive_roaming - Enable or disable the Predictive Roaming feature
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to Enable or disable the Predictive Roaming feature
+ *
+ * Supported Feature: STA mode
+ *
+ * Usage: Internal
+ *
+ * Related: dp_stc_enable (requires WLAN_DP_FEATURE_STC to be enabled)
+ *
+ * </ini>
+ */
+#define CFG_DP_WLAN_PREDICTIVE_ROAMING \
+	CFG_INI_BOOL("wlan_predictive_roaming", false, \
+		     "Enable/Disable Predictive Roaming")
+
+#define CFG_DP_PREDICTIVE_ROAMING \
+	CFG(CFG_DP_WLAN_PREDICTIVE_ROAMING)
+#else
+#define CFG_DP_PREDICTIVE_ROAMING
+#endif
+
 #define CFG_DP_STC \
 	CFG(CFG_DP_STC_ENABLE) \
-	CFG(CFG_DP_STC_RTPM_CONTROL)
+	CFG(CFG_DP_STC_RTPM_CONTROL) \
+	CFG_DP_PREDICTIVE_ROAMING
 #else
 #define CFG_DP_STC
 #endif
@@ -1634,6 +1744,74 @@
 		     WLAN_CFG_DP_IRQ_AFFINITY_MASK, \
 		     CFG_VALUE_OR_DEFAULT, \
 		     "DP interrupt affinity control")
+
+#ifdef FEATURE_STATIC_IRQ_AFFINITY
+#define WLAN_CFG_DP_RX_INTR_CPUMASK 0
+#define WLAN_CFG_DP_RX_INTR_CPUMASK_MIN 0
+#define WLAN_CFG_DP_RX_INTR_CPUMASK_MAX 0xFF
+
+/*
+ * <ini>
+ * dp_rx_intr_cpumask - cpumask for static REO (RX) ring interrupt affinity
+ * @Min: 0
+ * @Max: 0xFF
+ * @Default: 0
+ *
+ * Bitmask of CPUs to statically pin REO (RX) ring interrupts.
+ * When non-zero, skips the periodic affinity manager and load balancer
+ * updates to preserve the fixed per-ring pinning set at driver open.
+ * Set to 0 to disable static IRQ affinity (kernel default affinity applies).
+ *
+ * Supported modes: All modes
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_DP_RX_INTR_CPUMASK \
+	CFG_INI_UINT("dp_rx_intr_cpumask", \
+		     WLAN_CFG_DP_RX_INTR_CPUMASK_MIN, \
+		     WLAN_CFG_DP_RX_INTR_CPUMASK_MAX, \
+		     WLAN_CFG_DP_RX_INTR_CPUMASK, \
+		     CFG_VALUE_OR_DEFAULT, \
+		     "cpumask for static REO (RX) interrupt affinity")
+
+#define WLAN_CFG_DP_TX_COMP_INTR_CPUMASK 0
+#define WLAN_CFG_DP_TX_COMP_INTR_CPUMASK_MIN 0
+#define WLAN_CFG_DP_TX_COMP_INTR_CPUMASK_MAX 0xFF
+
+/*
+ * <ini>
+ * dp_tx_comp_intr_cpumask - cpumask for WLAN TX completion interrupts
+ * @Min: 0
+ * @Max: 0xFF
+ * @Default: 0
+ *
+ * Bitmask of CPUs to statically pin TX completion ring interrupts.
+ * When non-zero, skips the periodic affinity manager and load balancer
+ * updates to preserve the fixed per-ring pinning set at driver open.
+ * Set to 0 to disable static IRQ affinity (kernel default affinity applies).
+ *
+ * Supported modes: All modes
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_DP_TX_COMP_INTR_CPUMASK \
+	CFG_INI_UINT("dp_tx_comp_intr_cpumask", \
+		     WLAN_CFG_DP_TX_COMP_INTR_CPUMASK_MIN, \
+		     WLAN_CFG_DP_TX_COMP_INTR_CPUMASK_MAX, \
+		     WLAN_CFG_DP_TX_COMP_INTR_CPUMASK, \
+		     CFG_VALUE_OR_DEFAULT, \
+		     "cpumask for static TX completion interrupt affinity")
+
+#define CFG_DP_STATIC_IRQ_AFFINITY \
+	CFG(CFG_DP_RX_INTR_CPUMASK) \
+	CFG(CFG_DP_TX_COMP_INTR_CPUMASK)
+#else
+#define CFG_DP_STATIC_IRQ_AFFINITY
+#endif /* FEATURE_STATIC_IRQ_AFFINITY */
 
 #define WLAN_CFG_DP_RX_THREAD_AFFINITY_MASK 0
 #define WLAN_CFG_DP_RX_THREAD_AFFINITY_MASK_MIN 0
@@ -1904,6 +2082,7 @@
 	CFG_DP_DYNAMIC_RESOURCE_MGMT \
 	CFG(CFG_DP_IPA_DEBUG_ENABLE) \
 	CFG(CFG_DP_IRQ_AFFINITY_MASK) \
+	CFG_DP_STATIC_IRQ_AFFINITY \
 	CFG_DP_AFFN_OVERRIDE_MGMT \
 	CFG(CFG_DP_RX_THREAD_AFFINITY_MASK) \
 	CFG_DP_HAPS

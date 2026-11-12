@@ -274,24 +274,6 @@ QDF_STATUS sme_start(mac_handle_t mac_handle);
 QDF_STATUS sme_stop(mac_handle_t mac_handle);
 
 /**
- * sme_populate_nss_chain_params() - fill vdev nss chain params from ini
- * @mac_handle: The handle returned by mac_open.
- * @vdev_ini_cfg: pointer to the structure to be filled
- * @device_mode: device mode (eg STA, SAP etc.)
- * @rf_chains_supported: number of chains supported by fw(updated during
- *                       service ready event)
- *
- * This API will fill the nss chain params for the particular vdev from ini
- * configuration for the respective vdev.
- *
- * Return: none
- */
-void sme_populate_nss_chain_params(mac_handle_t mac_handle,
-			     struct wlan_mlme_nss_chains *vdev_ini_cfg,
-			     enum QDF_OPMODE device_mode,
-			     uint8_t rf_chains_supported);
-
-/**
  * sme_store_nss_chains_cfg_in_vdev() - fill vdev nss chain params from ini
  * @vdev: Pointer to vdev obj
  * @vdev_ini_cfg: pointer to the structure the values are to be filled from
@@ -359,6 +341,24 @@ QDF_STATUS
 sme_nss_chains_update(mac_handle_t mac_handle,
 		      struct wlan_mlme_nss_chains *user_cfg,
 		      uint8_t vdev_id);
+
+/**
+ * sme_nss_chains_update_no_session() - validate against PSOC INI and
+ * update VDEV INI
+ * @mac_handle: The handle returned by mac_open.
+ * @user_cfg: pointer to the structure to be validated and updated
+ * @vdev_id: vdev id
+ *
+ * This API validates the config against PSOC INI limits, and if correct
+ * updates the VDEV INI config and dynamic config (without sending to FW).
+ * Intended for use when the VDEV is not in a connected state.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+sme_nss_chains_update_no_session(mac_handle_t mac_handle,
+				 struct wlan_mlme_nss_chains *user_cfg,
+				 uint8_t vdev_id);
 
 /**
  * sme_update_bfer_caps_as_per_nss_chains() - Update beamformer caps as per nss
@@ -987,6 +987,49 @@ void sme_deregister_oem_data_rsp_callback(mac_handle_t mac_handle)
 
 #endif
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * sme_register_hlp_data_rsp_callback() - Register HLP data response callback
+ * @mac_handle: Opaque handle to the global MAC context
+ * @callback: Callback function pointer for HLP frame indication
+ *
+ * Return: None
+ */
+void sme_register_hlp_data_rsp_callback(
+	mac_handle_t mac_handle,
+	void (*callback)(uint8_t vdev_id,
+			 uint8_t *hlp_data,
+			 uint16_t hlp_data_len,
+			 struct qdf_mac_addr *src_mac,
+			 struct qdf_mac_addr *dst_mac));
+
+/**
+ * sme_deregister_hlp_data_rsp_callback() - De-register HLP datarsp callback
+ * @mac_handle: Opaque handle to the global MAC context
+ *
+ * Return: None
+ */
+void sme_deregister_hlp_data_rsp_callback(mac_handle_t mac_handle);
+
+#else
+static inline
+void sme_register_hlp_data_rsp_callback(
+	mac_handle_t mac_handle,
+	void (*callback)(uint8_t vdev_id,
+			 uint8_t *hlp_data,
+			 uint16_t hlp_data_len,
+			 struct qdf_mac_addr *src_mac,
+			 struct qdf_mac_addr *dst_mac))
+{
+}
+
+static inline
+void sme_deregister_hlp_data_rsp_callback(mac_handle_t mac_handle)
+{
+}
+
+#endif
+
 QDF_STATUS sme_generic_change_country_code(mac_handle_t mac_handle,
 					   uint8_t *pCountry);
 
@@ -1458,6 +1501,19 @@ sme_modify_roam_cand_sel_criteria(mac_handle_t mac_handle,
 				  bool enable_scoring_for_roam);
 
 /**
+ * sme_set_roam_scan_scheme() - Set roam scan scheme
+ * @mac_handle: Opaque handle to the MAC context
+ * @vdev_id: vdev identifier
+ * @roam_scan_scheme: roam scan scheme value received from userspace
+ *
+ * Enable roam scan scheme is rso config
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS sme_set_roam_scan_scheme(mac_handle_t mac_handle, uint8_t vdev_id,
+				    uint32_t roam_scan_scheme);
+
+/**
  * sme_roam_control_restore_default_config - Restore roam config to default
  * @mac_handle: Opaque handle to the global MAC context
  * @vdev_id: vdev Identifier
@@ -1522,6 +1578,24 @@ QDF_STATUS sme_get_roam_scan_channel_list(mac_handle_t mac_handle,
 					  uint8_t *pNumChannels,
 					  uint8_t sessionId);
 
+/**
+ * sme_set_neighbor_lookup_rssi_threshold_band() - Set band-specific neighbor
+ * lookup RSSI threshold
+ * @mac_handle: MAC handle
+ * @vdev_id: vdev ID
+ * @threshold: RSSI threshold value (positive, e.g., 70 for -70dBm)
+ * @band: Band
+ *
+ * This function sets the neighbor lookup RSSI threshold for a specific band.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+sme_set_neighbor_lookup_rssi_threshold_band(mac_handle_t mac_handle,
+					    uint8_t vdev_id,
+					    uint8_t threshold,
+					    uint8_t band);
+
 bool sme_is_feature_supported_by_fw(enum cap_bitmap feature);
 
 QDF_STATUS sme_set_phy_mode(mac_handle_t mac_handle, eCsrPhyMode phyMode);
@@ -1580,6 +1654,18 @@ int sme_update_ht_config(mac_handle_t mac_handle, uint8_t sessionId,
 			 int value);
 int16_t sme_get_ht_config(mac_handle_t mac_handle, uint8_t session_id,
 			  uint16_t ht_capab);
+
+/**
+ * sme_update_vht_rx_stbc_cap() - Sets the VHT Rx STBC capability
+ * @mac_handle: Opaque handle to the global MAC context
+ * @session_id: SME session id
+ * @value: set value
+ *
+ * Return: 0 on success else err code
+ */
+int sme_update_vht_rx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
+			       int value);
+
 #ifdef QCA_HT_2040_COEX
 QDF_STATUS sme_notify_ht2040_mode(mac_handle_t mac_handle,
 				  struct qdf_mac_addr macAddrSTA,
@@ -3124,6 +3210,24 @@ QDF_STATUS sme_process_msg_callback(struct mac_context *mac,
 QDF_STATUS sme_set_bmiss_bcnt(uint32_t vdev_id, uint32_t first_cnt,
 		uint32_t final_cnt);
 
+#ifdef WLAN_FEATURE_STA_BEACON_LOSS_CONFIG
+/**
+ * sme_set_bmiss_timeout_sec() - dynamically set beacon-miss disconnect
+ * timeout, independent of the RSO/roam-update pipeline
+ * @vdev_id: virtual device for the command
+ * @value: beacon-miss timeout in seconds, applied to both WOW and non-WOW
+ *
+ * Always caches @value in the psoc-scoped mlme cfg.lfr fields under the SME
+ * global lock. If the vdev is up (connected, roaming, or suspended), also
+ * sends the value to firmware immediately via a direct WMI vdev-param send.
+ * If the vdev is not yet up, the cache-only write is picked up automatically
+ * by the existing cm_roam_start_req() path at next connect.
+ *
+ * Return: QDF_STATUS_SUCCESS or non-zero on failure
+ */
+QDF_STATUS sme_set_bmiss_timeout_sec(uint8_t vdev_id, uint8_t value);
+#endif
+
 /**
  * sme_send_limit_off_channel_params() - send limit off channel parameters
  * @mac_handle: Opaque handle to the global MAC context
@@ -3371,7 +3475,7 @@ int sme_get_sec20chan_freq_mhz(struct wlan_objmgr_vdev *vdev,
  * Return: QDF_STATUS
  */
 QDF_STATUS sme_send_mgmt_tx(mac_handle_t mac_handle, uint8_t session_id,
-			    const uint8_t *buf, uint32_t len);
+			    const uint8_t *buf, uint32_t len, uint64_t cookie);
 
 #ifdef WLAN_FEATURE_SAE
 /**
@@ -3401,6 +3505,20 @@ QDF_STATUS sme_handle_sae_msg(mac_handle_t mac_handle,
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+/**
+ * sme_process_external_authentication_status() - Process external
+ * authentication status from upper layers
+ * @mac_handle: MAC handle
+ * @vdev_id: vdev_id
+ * @params: External authentication parameters
+ */
+QDF_STATUS
+sme_process_external_authentication_status(mac_handle_t mac_handle,
+					   uint8_t vdev_id,
+					   struct wlan_external_auth_params *params);
+#endif
+
 #ifdef WLAN_FEATURE_FILS_SK_SAP
 /**
  * sme_handle_fils_hlp_msg() - Sends HLP message received from data path
@@ -3412,13 +3530,13 @@ QDF_STATUS sme_handle_sae_msg(mac_handle_t mac_handle,
  * Return: QDF_STATUS
  */
 QDF_STATUS sme_handle_fils_hlp_msg(mac_handle_t mac_handle,
-				   uint8_t session_id,
+				   uint8_t vdev_id,
 				   uint8_t *hlp_rsp,
 				   uint16_t hlp_rsp_len);
 #else
 static inline
 QDF_STATUS sme_handle_fils_hlp_msg(mac_handle_t mac_handle,
-				   uint8_t session_id,
+				   uint8_t vdev_id,
 				   uint8_t *hlp_rsp,
 				   uint16_t hlp_rsp_len)
 {
@@ -3471,6 +3589,16 @@ int sme_set_no_ack_policy(mac_handle_t mac_handle, uint8_t session_id,
  */
 int sme_set_auto_rate_he_sgi(mac_handle_t mac_handle, uint8_t session_id,
 			     uint8_t cfg_val);
+
+/**
+ * sme_reset_auto_rate_he_sgi_ltf() - Resets SGI/LTF for auto rate to default
+ * @mac_handle: Opaque handle to the global MAC context
+ * @session_id: SME session id
+ *
+ * Return: 0 on success else err code
+ */
+int sme_reset_auto_rate_he_sgi_ltf(mac_handle_t mac_handle,
+				    uint8_t session_id);
 
 /**
  * sme_set_auto_rate_ldpc() - Sets LDPC for auto rate
@@ -3616,9 +3744,107 @@ int sme_update_eht_scs_traffic_desc_support(mac_handle_t mac_handle,
  */
 void sme_update_tgt_uhr_cap(mac_handle_t mac_handle,
 			    struct wma_tgt_cfg *cfg);
+
+/**
+ * sme_update_uhr_cap_mcs() - update UHR MCS capability based on user request
+ * @mac_handle: Opaque handle to the global MAC context
+ * @session_id: SME session id
+ * @mcs: MCS value (enum eht_mcs_config: 0=MCS0-7, 1=MCS0-9, 2=MCS0-11,
+ * 3=MCS0-13)
+ *
+ * UHR does not define new MCS rates in management frames; the MCS capability
+ * is inherited from EHT. This function updates the EHT MCS fields which are
+ * then copied to the UHR WMI TLV at peer association time.
+ *
+ * Return: None
+ */
+void sme_update_uhr_cap_mcs(mac_handle_t mac_handle, uint8_t session_id,
+			    uint8_t mcs);
+
+/**
+ * sme_set_uhr_testbed_def() - set uhr testbed default
+ * @mac_handle: Opaque handle to the global MAC context
+ * @vdev_id: VDEV id
+ *
+ * Return: None
+ */
+void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id);
+
+/**
+ * sme_reset_uhr_caps() - reset uhr capabilities
+ * @mac_handle: Opaque handle to the global MAC context
+ * @vdev_id: VDEV id
+ *
+ * Return: None
+ */
+void sme_reset_uhr_caps(mac_handle_t mac_handle, uint8_t vdev_id);
+
+/**
+ * sme_update_uhr_2x_ldpc() - configure 2xLDPC Tx/Rx capability in UHR caps
+ * @mac_handle: Opaque handle to the global MAC context
+ * @vdev_id: VDEV id
+ * @tx_enable: true to enable 2xLDPC Tx, false to disable
+ * @rx_enable: true to enable 2xLDPC Rx, false to disable
+ *
+ * Updates two_x_ldpc_tx_support and two_x_ldpc_rx_support in both the
+ * 2G and 5G UHR capability stores and propagates to the vdev mlme state
+ * so the bits are reflected in subsequent association request frames.
+ *
+ * Return: None
+ */
+void sme_update_uhr_2x_ldpc(mac_handle_t mac_handle, uint8_t vdev_id,
+			    bool tx_enable, bool rx_enable);
+
+/**
+ * sme_update_uhr_2x_ldpc_tx() - set 2xLDPC Tx support in UHR caps
+ * @mac_handle: Opaque handle to the global MAC context
+ * @vdev_id: VDEV id
+ * @enable: 1 to enable, 0 to disable
+ *
+ * Return: None
+ */
+void sme_update_uhr_2x_ldpc_tx(mac_handle_t mac_handle, uint8_t vdev_id,
+			       uint8_t enable);
+
+/**
+ * sme_update_uhr_2x_ldpc_rx() - set 2xLDPC Rx support in UHR caps
+ * @mac_handle: Opaque handle to the global MAC context
+ * @vdev_id: VDEV id
+ * @enable: 1 to enable, 0 to disable
+ *
+ * Return: None
+ */
+void sme_update_uhr_2x_ldpc_rx(mac_handle_t mac_handle, uint8_t vdev_id,
+			       uint8_t enable);
 #else
 static inline void sme_update_tgt_uhr_cap(mac_handle_t mac_handle,
 					  struct wma_tgt_cfg *cfg)
+{}
+
+static inline void sme_update_uhr_cap_mcs(mac_handle_t mac_handle,
+					  uint8_t session_id,
+					  uint8_t mcs)
+{}
+
+static inline void sme_set_uhr_testbed_def(mac_handle_t mac_handle,
+					   uint8_t vdev_id)
+{}
+
+static inline void sme_reset_uhr_caps(mac_handle_t mac_handle,
+				      uint8_t vdev_id)
+{}
+
+static inline void sme_update_uhr_2x_ldpc(mac_handle_t mac_handle,
+					  uint8_t vdev_id,
+					  bool tx_enable, bool rx_enable)
+{}
+
+static inline void sme_update_uhr_2x_ldpc_tx(mac_handle_t mac_handle,
+					     uint8_t vdev_id, uint8_t enable)
+{}
+
+static inline void sme_update_uhr_2x_ldpc_rx(mac_handle_t mac_handle,
+					     uint8_t vdev_id, uint8_t enable)
 {}
 #endif
 
@@ -3638,6 +3864,23 @@ struct omi_ctrl_tx {
 	uint32_t eht_tx_nss_ext:1;
 	uint32_t reserved:11;
 };
+
+/**
+ * sme_set_gvp_oper_params() - Process GVP operation parameters from userspace
+ * and set new tx power and update set_tpc command to FW
+ * @mac_handle: Pointer to mac handle
+ * @vdev_id: vdev id
+ * @gvp_data: GVP control data
+ * @gvp_oper_control: GVP operation control
+ *
+ * This is a thin wrapper that forwards to lim_set_gvp_oper_params(), since
+ * pe_session is owned by LIM and must not be accessed from SME.
+ *
+ * Return: 0 on success else err code
+ */
+int sme_set_gvp_oper_params(mac_handle_t mac_handle, uint8_t vdev_id,
+			    struct gvp_ctrl_params *gvp_data,
+			    uint8_t gvp_oper_control);
 
 /**
  * sme_notify_hw_mode_change() - Notify hardware mode change
@@ -3834,12 +4077,13 @@ int sme_update_he_tx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
  * sme_update_he_rx_stbc_cap() - Sets the HE Rx STBC capability
  * @mac_handle: Opaque handle to the global MAC context
  * @session_id: SME session id
- * @value: set value
+ * @lt_80mhz_value: set value for rx_stbc_lt_80mhz
+ * @gt_80mhz_value: set value for rx_stbc_gt_80mhz
  *
  * Return: 0 on success else err code
  */
 int sme_update_he_rx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
-			      int value);
+			      int lt_80mhz_value, int gt_80mhz_value);
 
 /**
  * sme_update_he_frag_supp() - sets the HE fragmentation support
@@ -3980,7 +4224,8 @@ static inline int sme_update_he_tx_stbc_cap(mac_handle_t mac_handle,
 
 static inline int sme_update_he_rx_stbc_cap(mac_handle_t mac_handle,
 					    uint8_t session_id,
-					    int value)
+					    int lt_80mhz_value,
+					    int gt_80mhz_value)
 {
 	return 0;
 }
@@ -5411,4 +5656,45 @@ void sme_pmkid_get_mld_addr(mac_handle_t mac_handle,
  */
 QDF_STATUS sme_probe_peer_req(mac_handle_t mac_handle, uint8_t vdev_id,
 			      uint8_t *peer_addr);
+
+
+#ifdef DRIVER_PASSTHRU_MODE
+/**
+ * sme_passthru_peer_setup() - request passthru peer setup or update
+ * @mac_handle: mac handle
+ * @peer_setup: setup request; create_only=1 for NEW, 0 for UPDATE
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+sme_passthru_peer_setup(mac_handle_t mac_handle,
+			struct sir_passthru_peer_setup_msg *peer_setup);
+
+/**
+ * sme_passthru_peer_del() - request passthru peer deletion
+ * @mac_handle: mac handle
+ * @peer_del: deletion request carrying peer MAC address
+ *
+ * Posts WNI_SME_PASSTHRU_PEER_DEL to LIM to trigger WMI_PEER_DELETE_CMDID.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+sme_passthru_peer_del(mac_handle_t mac_handle,
+		      struct sir_passthru_peer_del_msg *peer_del);
+#else
+static inline QDF_STATUS
+sme_passthru_peer_setup(mac_handle_t mac_handle,
+			struct sir_passthru_peer_setup_msg *peer_setup)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+sme_passthru_peer_del(mac_handle_t mac_handle,
+		      struct sir_passthru_peer_del_msg *peer_del)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 #endif /* #if !defined( __SME_API_H ) */

@@ -191,6 +191,9 @@
 
 #define WMA_DELETE_NDP_PEER_RSP 0x0e
 
+/* NDP peer create response */
+#define WMA_NDP_PEER_CREATE_RESPONSE 0x14
+
 #define WMA_TDLS_PEER_CREATE_RESPONSE 0x0f
 #define WMA_TDLS_PEER_DELETE_RESPONSE 0x10
 /* Delete peer response for existing ranging peer */
@@ -198,6 +201,9 @@
 
 #define WMA_QOS_NULL_TX_REQ 0x12
 #define WMA_QOS_NULL_TX_TIMEOUT 2000
+
+/* Peer create response for passthru (Wondertap) NEW peer */
+#define WMA_PASSTHRU_PEER_CREATE_RESPONSE 0x13
 
 /* FW response timeout values in milli seconds */
 #define WMA_VDEV_PLCY_MGR_TIMEOUT        SIR_VDEV_PLCY_MGR_TIMEOUT
@@ -589,6 +595,7 @@ typedef struct {
  * struct vdev_cli_config_t - store vdev parameters
  * @nss: nss width
  * @ldpc: is ldpc is enable/disable
+ * @two_x_ldpc: is 2xLDPC enabled (UHR only)
  * @tx_stbc: TX STBC is enable/disable
  * @rx_stbc: RX STBC is enable/disable
  * @shortgi: short gi is enable/disable
@@ -621,6 +628,7 @@ typedef struct {
 typedef struct {
 	uint32_t nss;
 	uint32_t ldpc;
+	uint32_t two_x_ldpc;
 	uint32_t tx_stbc;
 	uint32_t rx_stbc;
 	uint32_t shortgi;
@@ -1105,6 +1113,10 @@ typedef struct {
 					enum QDF_OPMODE device_mode);
 	qdf_wake_lock_t wmi_cmd_rsp_wake_lock;
 	qdf_runtime_lock_t wmi_cmd_rsp_runtime_lock;
+	/* shared lock for peer key-setup and BSS color-change operations */
+	qdf_wake_lock_t wlan_key_op_wake_lock;
+	qdf_runtime_lock_t wlan_key_op_runtime_lock;
+	qdf_atomic_t wlan_key_op_counter;
 	qdf_runtime_lock_t sap_prevent_runtime_pm_lock;
 	qdf_runtime_lock_t ndp_prevent_runtime_pm_lock;
 	enum active_apf_mode active_uc_apf_mode;
@@ -1149,6 +1161,15 @@ typedef struct {
 #ifdef DRIVER_PASSTHRU_MODE
 	wma_get_tsf_timer_cb get_tsf_cb;
 	void *get_tsf_cb_ctx;
+	/* Channel hop status callback and context */
+	wma_chan_hop_status_cb chan_hop_status_cb;
+	void *chan_hop_status_cb_ctx;
+#endif
+	A_INT32 wow_wakeup_reason;
+	uint8_t wow_wakeup_vdev_id;
+	bool wow_wakeup_reason_valid;
+#ifdef CONFIG_NO_QMI
+	struct wma_athdiag_wmi_sync athdiag_sync;
 #endif
 } t_wma_handle, *tp_wma_handle;
 
@@ -2430,6 +2451,19 @@ QDF_STATUS wma_get_chain_rssi(tp_wma_handle wma_handle,
 QDF_STATUS wma_config_bmiss_bcnt_params(uint32_t vdev_id, uint32_t first_cnt,
 		uint32_t final_cnt);
 
+#ifdef WLAN_FEATURE_STA_BEACON_LOSS_CONFIG
+/**
+ * wma_config_bmiss_timeout_params() - set bmiss timeout parameters
+ * @vdev_id: virtual device for the command
+ * @timeout_sec: bmiss timeout value in seconds, applied to both WOW
+ * (sleep) and non-WOW (active) modes
+ *
+ * Return: QDF_STATUS_SUCCESS or non-zero on failure
+ */
+QDF_STATUS wma_config_bmiss_timeout_params(uint32_t vdev_id,
+					   uint32_t timeout_sec);
+#endif
+
 #ifdef WLAN_POWER_MANAGEMENT_OFFLOAD
 /**
  * wma_check_and_set_wake_timer(): checks all interfaces and if any interface
@@ -2924,6 +2958,22 @@ QDF_STATUS wma_send_vdev_ch_hop_sched(struct vdev_ch_hop_sched_params *params);
 QDF_STATUS
 wma_passthru_get_tsf_timer(struct ocb_get_tsf_timer_param *req,
 			   wma_get_tsf_timer_cb cb, void *ctx);
+
+/*
+ * wma_vdev_get_chan_hop_status() - Send channel hop status request to firmware
+ * @req: Channel hop status request parameters
+ * @cb: Callback function to be invoked on receiving response
+ * @ctx: Context to be passed to callback
+ *
+ * This function sends a channel hop status request command to firmware
+ * and stores the callback information for later invocation when the
+ * response event is received.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+QDF_STATUS
+wma_vdev_get_chan_hop_status(struct vdev_chan_hop_status_req *req,
+			     wma_chan_hop_status_cb cb, void *ctx);
 #else
 static inline
 QDF_STATUS wma_send_vdev_ch_hop_sched(struct vdev_ch_hop_sched_params *params)

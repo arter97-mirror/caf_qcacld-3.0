@@ -23,6 +23,7 @@
  * Implementation for the FW based roaming sync api interfaces.
  */
 #include "qdf_types.h"
+#include "qdf_time.h"
 #include "wlan_objmgr_psoc_obj.h"
 #include "wlan_objmgr_pdev_obj.h"
 #include "wlan_objmgr_vdev_obj.h"
@@ -46,6 +47,7 @@
 #include "connection_mgr/core/src/wlan_cm_sm.h"
 #include <wlan_mlo_mgr_sta.h>
 #include "wlan_mlo_mgr_roam.h"
+#include "wlan_smd_roam.h"
 #include "wlan_vdev_mgr_utils_api.h"
 #include "wlan_mlo_link_force.h"
 #include <wlan_psoc_mlme_api.h>
@@ -101,6 +103,8 @@ QDF_STATUS cm_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 {
 	QDF_STATUS status;
 	struct wlan_objmgr_vdev *vdev;
+	uint32_t is_host_4way_hs_supported;
+	bool disallow_mld_connecting_state_roam_sync;
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
 						    WLAN_MLME_SB_ID);
@@ -109,6 +113,10 @@ QDF_STATUS cm_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		mlme_err("vdev object is NULL");
 		return QDF_STATUS_E_NULL_VALUE;
 	}
+
+	is_host_4way_hs_supported =
+		wlan_psoc_nif_fw_ext2_cap_get(psoc,
+					      WLAN_ROAM_4WAY_HS_OFFLOAD_DISABLE);
 
 	if (cm_is_vdev_disconnecting(vdev) ||
 	    mlo_is_any_link_disconnecting(vdev)) {
@@ -128,7 +136,24 @@ QDF_STATUS cm_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	if (mlo_is_mld_connecting(vdev) || cm_is_vdev_connecting(vdev) ||
+	/*
+	 * When emergency roaming is enabled, a Roam Sync event may be received
+	 * before the Connect Request while the MLD is still in the connecting
+	 * state (specifically in the JOIN_PENDING substate). In such cases,
+	 * the subsequent roam request activation causes the host to send
+	 * RSO_STOP, since the MLD is considered to be connecting.
+	 *
+	 * To avoid this race condition, permit Roam Sync processing when
+	 * emergency roaming is enabled. This allows the roaming flow to
+	 * proceed even if the MLD is in the connecting state. The existing
+	 * connection is first disconnected, after which the MLD completes
+	 * association with the new AP.
+	 */
+
+	disallow_mld_connecting_state_roam_sync = (!is_host_4way_hs_supported &&
+						   mlo_is_mld_connecting(vdev));
+	if (disallow_mld_connecting_state_roam_sync ||
+	    cm_is_vdev_connecting(vdev) ||
 	    cm_is_peer_preset_on_other_sta(psoc, vdev, vdev_id, event)) {
 		mlme_err("vdev %d Roam sync not handled in connecting state",
 			 vdev_id);
@@ -145,6 +170,9 @@ QDF_STATUS cm_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	status = cm_sm_deliver_event(vdev, WLAN_CM_SM_EV_ROAM_SYNC,
 				     event_data_len, event);
 
+	if (smd_handle_cm_roam_sync_pending(vdev))
+		goto done;
+
 	if (QDF_IS_STATUS_ERROR(status)) {
 		mlme_err("Roam sync was not handled");
 		wlan_cm_roam_state_change(wlan_vdev_get_pdev(vdev),
@@ -152,6 +180,7 @@ QDF_STATUS cm_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 					  REASON_ROAM_SYNCH_FAILED);
 	}
 
+done:
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_SB_ID);
 
 	return status;
@@ -299,7 +328,7 @@ void cm_update_scan_mlme_for_mlo_roam(struct wlan_objmgr_vdev *vdev)
 
 	mlme.assoc_state = SCAN_ENTRY_CON_STATE_NONE;
 
-	link_info = &ml_dev->link_ctx->links_info[0];
+	link_info = &ml_dev->sta_ctx->links_info[0];
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++, link_info++) {
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
@@ -498,11 +527,6 @@ cm_populate_connect_ies(struct roam_offload_synch_ind *roam_synch_data,
 					  roam_synch_data->reassoc_resp_offset;
 			reassoc_rsp_len = roam_synch_data->reassoc_resp_length;
 		}
-
-		mlme_debug("vdevid: %d Assoc Rsp",
-			   rsp->connect_rsp.vdev_id);
-		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_MLME, QDF_TRACE_LEVEL_DEBUG,
-				   reassoc_rsp_ptr, reassoc_rsp_len);
 
 		/* Skip header and cache the IEs */
 		connect_ies->assoc_rsp.len = reassoc_rsp_len -
@@ -779,6 +803,58 @@ cm_fill_num_roam_links_info(struct wlan_roam_sync_info *roam_info,
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static inline void
+cm_fill_roam_smd_kdk(struct wlan_roam_sync_info *roaming_info,
+		     struct roam_offload_synch_ind *roam_synch_data)
+{
+	roaming_info->smd_kdk_len = roam_synch_data->smd_kdk_len;
+	if (roaming_info->smd_kdk_len)
+		qdf_mem_copy(roaming_info->smd_kdk, roam_synch_data->smd_kdk,
+			     roaming_info->smd_kdk_len);
+}
+#else
+static inline void
+cm_fill_roam_smd_kdk(struct wlan_roam_sync_info *roaming_info,
+		     struct roam_offload_synch_ind *roam_synch_data)
+{
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static void
+cm_set_roam_assoc_encrypted(struct wlan_objmgr_vdev *vdev,
+			    struct roam_offload_synch_ind *roam_synch_data,
+			    struct cm_vdev_join_rsp *rsp)
+{
+	const struct wlan_frame_hdr *hdr;
+	int32_t auth_mode;
+
+	if (roam_synch_data->reassoc_resp_length <=
+	    sizeof(struct wlan_frame_hdr))
+		return;
+
+	hdr = (const struct wlan_frame_hdr *)
+		((uint8_t *)roam_synch_data +
+		 roam_synch_data->reassoc_resp_offset);
+	if (!(hdr->i_fc[1] & WLAN_FC1_ISWEP))
+		return;
+
+	auth_mode = wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_AUTH_MODE);
+	if (auth_mode >= 0 &&
+	    (QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_EPPKE) ||
+	     QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH)))
+		rsp->connect_rsp.is_assoc_encrypted = true;
+}
+#else
+static inline void
+cm_set_roam_assoc_encrypted(struct wlan_objmgr_vdev *vdev,
+			    struct roam_offload_synch_ind *roam_synch_data,
+			    struct cm_vdev_join_rsp *rsp)
+{
+}
+#endif
+
 static QDF_STATUS
 cm_fill_roam_info(struct wlan_objmgr_vdev *vdev,
 		  struct roam_offload_synch_ind *roam_synch_data,
@@ -835,6 +911,8 @@ cm_fill_roam_info(struct wlan_objmgr_vdev *vdev,
 	if (QDF_IS_STATUS_ERROR(status))
 		return status;
 
+	cm_set_roam_assoc_encrypted(vdev, roam_synch_data, rsp);
+
 	roaming_info = rsp->connect_rsp.roaming_info;
 	roaming_info->auth_status = roam_synch_data->auth_status;
 	cm_fill_num_roam_links_info(roaming_info, roam_synch_data);
@@ -862,6 +940,7 @@ cm_fill_roam_info(struct wlan_objmgr_vdev *vdev,
 	roaming_info->update_erp_next_seq_num =
 			roam_synch_data->update_erp_next_seq_num;
 	roaming_info->next_erp_seq_num = roam_synch_data->next_erp_seq_num;
+	cm_fill_roam_smd_kdk(roaming_info, roam_synch_data);
 
 	cm_fils_update_erp_seq_num(vdev, roaming_info->next_erp_seq_num, cm_id);
 	cm_update_assoc_btm_cap(vdev, rsp);
@@ -876,12 +955,13 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_objmgr_pdev *pdev;
 	struct wlan_roam_sync_info *roaming_info;
-	uint8_t vdev_id = wlan_vdev_get_id(vdev);
 	struct cm_roam_values_copy config;
-	uint8_t mdie_present;
 	struct wlan_mlme_psoc_ext_obj *mlme_obj;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	int32_t akm;
+	uint8_t mdie_present;
+	uint8_t vdev_id = wlan_vdev_get_id(vdev);
+	bool is_host_4way_hs_supported = false;
 
 	pdev = wlan_vdev_get_pdev(vdev);
 	if (!pdev) {
@@ -906,6 +986,8 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 	}
 
 	roaming_info = rsp->connect_rsp.roaming_info;
+	is_host_4way_hs_supported = wlan_psoc_nif_fw_ext2_cap_get(
+				      psoc, WLAN_ROAM_4WAY_HS_OFFLOAD_DISABLE);
 	akm = wlan_crypto_get_param(vdev,
 				    WLAN_CRYPTO_PARAM_KEY_MGMT);
 
@@ -931,8 +1013,9 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 	 * eapol. So the session->psk_pmk will be stale in PMKSA cached
 	 * SAE/OWE roaming case.
 	 */
-
 	if (roaming_info->auth_status == ROAM_AUTH_STATUS_AUTHENTICATED ||
+	    (roaming_info->auth_status == ROAM_AUTH_STATUS_CONNECTED &&
+	     is_host_4way_hs_supported) ||
 	    QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_SAE) ||
 	    QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_SAE) ||
 	    QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_OWE) ||
@@ -970,9 +1053,7 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 					   MOBILITY_DOMAIN, &config);
 		mdie_present = config.bool_value;
 
-		if (cm_lookup_pmkid_using_bssid(psoc,
-						vdev_id,
-						pmkid_cache)) {
+		if (cm_lookup_pmkid_using_bssid(psoc, vdev_id, pmkid_cache)) {
 			/*
 			 * Consider two APs: AP1, AP2
 			 * Both APs configured with EAP 802.1x security mode
@@ -1039,6 +1120,8 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 				qdf_mem_copy(pmksa->pmk, roaming_info->pmk,
 					     roaming_info->pmk_len);
 				pmksa->pmk_len = roaming_info->pmk_len;
+				pmksa->pmk_entry_ts =
+						qdf_get_system_timestamp();
 				status = wlan_crypto_set_del_pmksa(vdev,
 								   pmksa, true);
 				if (QDF_IS_STATUS_ERROR(status)) {
@@ -1106,6 +1189,8 @@ static QDF_STATUS cm_process_roam_keys(struct wlan_objmgr_vdev *vdev,
 					     roaming_info->pmk,
 					     roaming_info->pmk_len);
 				pmksa->pmk_len = roaming_info->pmk_len;
+				pmksa->pmk_entry_ts =
+						qdf_get_system_timestamp();
 
 				status = wlan_crypto_set_del_pmksa(vdev,
 								   pmksa,
@@ -1189,10 +1274,10 @@ void cm_delete_crypto_keys_for_all_links(struct wlan_objmgr_vdev *vdev)
 	uint8_t i;
 
 	ml_dev = vdev->mlo_dev_ctx;
-	if (!ml_dev || !ml_dev->link_ctx)
+	if (!ml_dev || !ml_dev->sta_ctx)
 		return;
 
-	link_info = &ml_dev->link_ctx->links_info[0];
+	link_info = &ml_dev->sta_ctx->links_info[0];
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
@@ -1223,6 +1308,7 @@ cm_fw_roam_sync_propagation(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	bool eht_capab = false;
 	struct pe_session *session;
 	struct mac_context *mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	struct wlan_roam_synch_complete_params sync_params = {};
 
 	if (!mac_ctx)
 		return QDF_STATUS_E_FAILURE;
@@ -1315,7 +1401,10 @@ cm_fw_roam_sync_propagation(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 				   QDF_MAC_ADDR_REF(connect_rsp->bssid.bytes));
 			cm_roam_start_init_on_connect(pdev, vdev_id);
 		}
-		wlan_cm_tgt_send_roam_sync_complete_cmd(psoc, vdev_id);
+		sync_params.vdev_id = vdev_id;
+		wlan_cm_tgt_send_roam_sync_complete_cmd(psoc,
+							&sync_params);
+
 		mlo_roam_update_connected_links(vdev, connect_rsp);
 		mlo_set_single_link_ml_roaming(psoc, vdev_id,
 					       false);
@@ -1355,7 +1444,7 @@ cm_fw_roam_sync_propagation(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 		mlo_roam_update_connected_links(vdev, connect_rsp);
 	mlme_cm_osif_connect_complete(vdev, connect_rsp);
 	mlme_cm_osif_roam_complete(vdev);
-	lim_set_tpc_power(mac_ctx, session, NULL, false);
+	lim_set_tpc_power(mac_ctx, session, NULL, false, 0);
 	if (!wlan_vdev_mlme_is_mlo_link_vdev(vdev))
 		wlan_cm_tgt_allow_pm_after_roam_sync(psoc, vdev_id);
 
@@ -1426,6 +1515,7 @@ cm_get_and_disable_link_from_roam_ind(struct wlan_objmgr_psoc *psoc,
 				      struct roam_offload_synch_ind *synch_data)
 {}
 #endif
+
 QDF_STATUS cm_fw_roam_complete(struct cnx_mgr *cm_ctx, void *data)
 {
 	struct roam_offload_synch_ind *roam_synch_data;
@@ -1551,12 +1641,16 @@ QDF_STATUS cm_fw_roam_complete(struct cnx_mgr *cm_ctx, void *data)
 		wlan_psoc_nif_fw_ext2_cap_get(psoc,
 					      WLAN_ROAM_4WAY_HS_OFFLOAD_DISABLE);
 	if (roam_synch_data->auth_status == ROAM_AUTH_STATUS_AUTHENTICATED) {
+		uint8_t rso_reason = REASON_CONNECT;
+
 		if (policy_mgr_is_chan_switch_in_progress(psoc) ||
-		    policy_mgr_is_conc_sap_ready_for_mcc_to_scc_trans(psoc))
+		    policy_mgr_is_conc_sap_ready_for_mcc_to_scc_trans(psoc)) {
 			rso_cmd = WLAN_ROAM_RSO_STOPPED;
+			rso_reason = REASON_ROAM_MCC_SCC_TRANSITION;
+		}
 
 		wlan_cm_roam_state_change(pdev, vdev_id,
-					  rso_cmd, REASON_CONNECT);
+					  rso_cmd, rso_reason);
 	} else if (!is_host_4way_hs_supported) {
 		/*
 		 * STA is just in associated state here, RSO
@@ -1587,7 +1681,13 @@ QDF_STATUS cm_fw_roam_complete(struct cnx_mgr *cm_ctx, void *data)
 				    REASON_DRIVER_DISABLED);
 	}
 
+	if (status == QDF_STATUS_SUCCESS)
+		wlan_cm_roam_set_ipa_sw_routing(psoc, cm_ctx->vdev,
+						roam_synch_data->bssid.bytes,
+						vdev_id, false);
+
 end:
+
 	return status;
 }
 
@@ -1731,7 +1831,7 @@ cm_ho_fail_is_avoid_list_candidate(struct wlan_objmgr_vdev *vdev,
 			return true;
 	}
 
-	mlo_link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	mlo_link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++, mlo_link_info++) {
 		if (qdf_is_macaddr_equal(&mlo_link_info->ap_link_addr,
@@ -1922,12 +2022,15 @@ QDF_STATUS wlan_cm_free_roam_synch_frame_ind(struct rso_config *rso_cfg)
 }
 
 void cm_update_ext_cap_ie_at_source(struct wlan_objmgr_psoc *psoc,
+				    uint8_t vdev_id,
 				    struct element_info *assoc_ie)
 {
 	struct wmi_unified *wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
 	const uint8_t *ext_cap_ie;
 	struct s_ext_cap *extcap;
-	bool twt_requestor = false, twt_req_support = false;
+	bool twt_requestor = false;
+	bool vdev_support = false;
+	bool twt_req_support = false;
 
 	if (!wmi_handle)
 		return;
@@ -1943,9 +2046,17 @@ void cm_update_ext_cap_ie_at_source(struct wlan_objmgr_psoc *psoc,
 	extcap = (struct s_ext_cap *)&ext_cap_ie[2];
 	/* MBSSID */
 	extcap->multi_bssid = 1;
-	/* TWT requestor */
+	/* TWT requestor: check vdev-level or pdev-level flag based on
+	 * FW service cap to avoid ambiguity between the two paths.
+	 */
 	wlan_twt_get_requestor_cfg(psoc, &twt_requestor);
-	wlan_twt_cfg_get_req_flag(psoc, &twt_req_support);
+	wlan_twt_cfg_get_req_en_dis_vdev_support(psoc, &vdev_support);
+	if (vdev_support)
+		wlan_twt_cfg_get_vdev_requestor_flag(psoc, vdev_id,
+						     &twt_req_support);
+	else
+		wlan_twt_cfg_get_req_flag(psoc, &twt_req_support);
+
 	extcap->twt_requestor_support = twt_requestor && twt_req_support;
 
 }

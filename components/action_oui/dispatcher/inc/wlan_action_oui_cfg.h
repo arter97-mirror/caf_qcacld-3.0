@@ -752,6 +752,32 @@
 
 /*
  * <ini>
+ * gActionOUIAuthAssoc6Mbps2GHz_V2 - Used to send auth/assoc req with 6 Mbps
+ * rate on 2.4 GHz for specified AP using Action OUI V2 expressions.
+ *
+ * Action OUI V2 supports "&&" and "||" operators, with "&&" having higher
+ * priority than "||".  The V2 configuration is used only when both the host
+ * and firmware support Action OUI V2.
+ *
+ * Refer to gEnableActionOUI for more detail about the format.
+ *
+ * Related: gEnableActionOUI
+ *
+ * Supported Feature: Action OUIs
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ_V2 CFG_INI_STRING( \
+	"gActionOUIAuthAssoc6Mbps2GHz_V2", \
+	0, \
+	ACTION_OUI_MAX_STR_LEN, \
+	"", \
+	"send auth/assoc req with 6 Mbps rate on 2.4 GHz for specified APs")
+
+/*
+ * <ini>
  * CFG_ACTION_OUI_DISABLE_BFORMEE - Used to disable SU/MU beamformee
  * capability for specified AP with some conditions
  *
@@ -999,6 +1025,65 @@
 	"Used to specify action OUIs to control Aux listen configuration")
 
 /*
+ * Macros for default NSS list type
+ */
+#define ACTION_OUI_NSS_LIST_DENYLIST 0
+#define ACTION_OUI_NSS_LIST_ALLOWLIST 1
+
+/*
+ * <cfg>
+ * gActionOUIDefaultNSSListType - Used to specify default NSS list type
+ * (0 for Blacklist or 1 for Whitelist)
+ *
+ * This CFG is used to specify whether the default NSS list should be treated
+ * as a denylist (ACTION_OUI_NSS_LIST_DENYLIST = 0) or
+ * allowlist (ACTION_OUI_NSS_LIST_ALLOWLIST = 1).
+ * If host does not receive any vendor command or if host receives command to
+ * clear the NSS list then this default
+ * list type will be used along with gActionOUIDefaultNSSList.
+ *
+ * Supported Feature: Action OUIs
+ *
+ * Usage: Internal
+ *
+ * </cfg>
+ */
+#define CFG_ACTION_OUI_DEFAULT_NSS_LIST_TYPE CFG_UINT( \
+	"gActionOUIDefaultNSSListType", \
+	ACTION_OUI_NSS_LIST_DENYLIST, \
+	ACTION_OUI_NSS_LIST_ALLOWLIST, \
+	ACTION_OUI_NSS_LIST_ALLOWLIST, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Used to specify default NSS list type (0=BL/1=WL)")
+
+/*
+ * <cfg>
+ * gActionOUIDefaultNSSList - Used to specify default NSS list OUIs
+ *
+ * This CFG is used to specify default AP OUIs that will be used along with
+ * gActionOUIDefaultNSSListType (which specifies whether this list is a
+ * denylist or allowlist using ACTION_OUI_NSS_LIST_DENYLIST
+ * or ACTION_OUI_NSS_LIST_ALLOWLIST).
+ * If host does not receive any vendor command or if host receives command to
+ * clear the NSS list then this default list will be used.
+ * Note: User should strictly add new action OUIs at the end of this
+ * default value.
+ * If no OUI set (empty string), then no default list is applied.
+ *
+ * Supported Feature: Action OUIs
+ *
+ * Usage: Internal
+ *
+ * </cfg>
+ */
+#define CFG_ACTION_OUI_DEFAULT_NSS_LIST CFG_STRING( \
+	"gActionOUIDefaultNSSList", \
+	0, \
+	ACTION_OUI_MAX_STR_LEN, \
+	"", \
+	"Used to specify default NSS list OUIs")
+
+	/*
  * <ini>
  * CFG_ACTION_OUI_DISABLE_DYNAMIC_SMPS - Used to disable Dynamic SMPS
  * capability for specified AP.
@@ -1199,6 +1284,37 @@
 	"000CE7 00 03 3ED2E5000000 E0", \
 	"Used to enable early RX feature for specified APs")
 
+/*
+ * <ini>
+ * CFG_ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE - Used to disable FW's OUI
+ * BPCC-triggered WOW wakeup for specified IoT APs that change BPCC
+ * very frequently
+ *
+ * Example OUIs: (All values in Hex)
+ * gActionOUIDisableBPCCWowWake=00E04C 03 020160 E0 01
+ *       OUI: 00E04C
+ *       OUI data Len: 03
+ *       OUI Data : 020160
+ *       OUI data Mask: E0 - 11100000
+ *       Info Mask : 01 - only OUI present in Info mask
+ *
+ * Refer to gEnableActionOUI for more detail about the format.
+ *
+ * Related: gEnableActionOUI
+ *
+ * Supported Feature: Action OUIs
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE CFG_INI_STRING( \
+	"gActionOUIDisableBPCCWowWake", \
+	0, \
+	ACTION_OUI_MAX_STR_LEN, \
+	"", \
+	"disable OUI BPCC-triggered WOW wakeup for specified AP")
+
 #define CFG_ACTION_OUI \
 	CFG(CFG_ACTION_OUI_CCKM_1X1) \
 	CFG(CFG_ACTION_OUI_CONNECT_1X1) \
@@ -1223,12 +1339,15 @@
 	CFG(CFG_ACTION_OUI_DISABLE_BFORMEE) \
 	CFG(CFG_ACTION_OUI_LIMIT_BW) \
 	CFG(CFG_ACTION_OUI_DISABLE_AUX_LISTEN) \
+	CFG(CFG_ACTION_OUI_DEFAULT_NSS_LIST_TYPE) \
+	CFG(CFG_ACTION_OUI_DEFAULT_NSS_LIST) \
 	CFG(CFG_ACTION_OUI_DISABLE_DYNAMIC_SMPS) \
 	CFG(CFG_ACTION_OUI_EXT_MLD_CAP_OP) \
 	CFG(CFG_ACTION_OUI_ENABLE_AMSDU_2G) \
 	CFG(CFG_ACTION_OUI_SKIP_BCN_CH_MISMATCH_CHK) \
 	CFG(CFG_ACTION_OUI_FORCE_TX_NULL_FRAME_ON_P2P) \
 	CFG(CFG_ACTION_OUI_EARLY_RX) \
+	CFG(CFG_ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE) \
 	CFG(CFG_ENABLE_ACTION_OUI)
 
 /* Action OUI V2 ini use different name format XXX_V2, support operator
@@ -1242,5 +1361,6 @@
  * operator "&&", use space instead of "||".
  */
 #define CFG_ACTION_OUI_V2 \
-	CFG(CFG_ACTION_OUI_DISABLE_DYNAMIC_SMPS_V2)
+	CFG(CFG_ACTION_OUI_DISABLE_DYNAMIC_SMPS_V2) \
+	CFG(CFG_ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ_V2)
 #endif

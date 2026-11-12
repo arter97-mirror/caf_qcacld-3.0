@@ -27,6 +27,7 @@
 #include "dp_internal.h"
 #include "wlan_dp_prealloc.h"
 #include <cdp_txrx_ctrl.h>
+#include <cdp_txrx_peer_ops.h>
 
 #ifdef WLAN_DP_FEATURE_STC
 
@@ -51,6 +52,13 @@
 #define DP_STC_QUOTA_HIGH_USAGE 4
 #define DP_STC_QUOTA_MEDIUM_USAGE 8
 #define DP_STC_QUOTA_LOW_USAGE 24
+
+/* stc_allowed bit flags */
+#define DP_STC_VOTE_KNOWN BIT(0)
+#define DP_STC_VOTE_OTHER BIT(1)
+#define DP_STC_VOTE_ALL   (DP_STC_VOTE_KNOWN | DP_STC_VOTE_OTHER)
+
+#define DP_STC_KNOWN_CALLER_NAME "wifi_qos_daemon"
 
 /*
  * Value of WLAN_DP_STC_BK_PKT_THRESH is dependent on the value of
@@ -320,7 +328,7 @@ wlan_dp_move_candidate_to_sample_table(struct wlan_dp_stc *dp_stc,
 				       struct wlan_dp_stc_sampling_candidate *candidate,
 				       struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_sampling_table *s_table =
 					dp_stc->sampling_flow_table;
 	bool rx_flow_valid = false, tx_flow_valid = false;
@@ -497,7 +505,7 @@ wlan_dp_stc_find_ul_flow(struct wlan_dp_stc *dp_stc, uint16_t rx_flow_id,
 			 uint64_t rx_flow_tuple_hash, uint16_t *tx_flow_id,
 			 uint64_t *tx_flow_metadata)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	uint16_t flow_id;
 
 	if (!dp_ctx->gl_flow_recs)
@@ -526,7 +534,7 @@ static inline QDF_STATUS
 wlan_dp_send_txrx_sample(struct wlan_dp_stc *dp_stc,
 			 struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_objmgr_psoc *psoc = dp_ctx->psoc;
 	uint32_t flags = WLAN_DP_TXRX_SAMPLES_READY;
 
@@ -544,7 +552,7 @@ static inline QDF_STATUS
 wlan_dp_send_flow_report(struct wlan_dp_stc *dp_stc,
 			 struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_objmgr_psoc *psoc = dp_ctx->psoc;
 	uint32_t flags = 0;
 
@@ -570,7 +578,7 @@ static inline QDF_STATUS
 wlan_dp_send_burst_sample(struct wlan_dp_stc *dp_stc,
 			  struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_objmgr_psoc *psoc = dp_ctx->psoc;
 	uint32_t flags = WLAN_DP_BURST_SAMPLES_READY;
 
@@ -589,7 +597,7 @@ wlan_dp_stc_send_flow_status(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_classified_flow_entry *c_entry,
 			     enum qca_flow_status_update_type status)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_objmgr_psoc *psoc = dp_ctx->psoc;
 	struct wlan_dp_stc_flow_status flow_status;
 
@@ -608,7 +616,7 @@ static inline QDF_STATUS
 wlan_dp_stc_remove_sampling_table_entry(struct wlan_dp_stc *dp_stc,
 					struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_sampling_table *s_table =
 					dp_stc->sampling_flow_table;
 	struct dp_fisa_rx_sw_ft *rx_flow;
@@ -667,7 +675,7 @@ static inline uint64_t
 wlan_dp_stc_get_tx_flow_pkts(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_classified_flow_entry *c_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_spm_flow_info *tx_flow;
 
 	/* Check if TX flow is valid */
@@ -689,7 +697,7 @@ static inline uint64_t
 wlan_dp_stc_get_rx_flow_pkts(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_classified_flow_entry *c_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct dp_fisa_rx_sw_ft *rx_flow;
 
 	/* Check if RX flow is valid */
@@ -787,7 +795,7 @@ static inline uint64_t
 wlan_dp_stc_get_peer_tx_pkts(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_peer_traffic_context *peer_tc)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	cdp_config_param_type val = {0};
 	QDF_STATUS status;
 	uint64_t delta;
@@ -809,7 +817,7 @@ static inline uint64_t
 wlan_dp_stc_get_peer_rx_pkts(struct wlan_dp_stc *dp_stc,
 			     struct wlan_dp_stc_peer_traffic_context *peer_tc)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	cdp_config_param_type val = {0};
 	QDF_STATUS status;
 	uint64_t delta;
@@ -981,7 +989,7 @@ wlan_dp_stc_purge_classified_flow_tx(struct wlan_dp_stc *dp_stc,
 
 	if (qdf_atomic_test_bit(WLAN_DP_CLASSIFIED_FLAGS_TX_FLOW_VALID,
 				&c_entry->flags)) {
-		tx_flow = wlan_dp_get_tx_flow_hdl(dp_stc->dp_ctx,
+		tx_flow = wlan_dp_get_tx_flow_hdl(wlan_dp_stc_get_dp_ctx(dp_stc),
 						  c_entry->tx_flow_id);
 		tx_flow->classified = DP_STC_CLASSIFIED_INIT;
 		tx_flow->c_flow_id = 0;
@@ -997,7 +1005,7 @@ wlan_dp_stc_purge_classified_flow_rx(struct wlan_dp_stc *dp_stc,
 
 	if (qdf_atomic_test_bit(WLAN_DP_CLASSIFIED_FLAGS_RX_FLOW_VALID,
 				&c_entry->flags)) {
-		rx_flow = wlan_dp_get_rx_flow_hdl(dp_stc->dp_ctx,
+		rx_flow = wlan_dp_get_rx_flow_hdl(wlan_dp_stc_get_dp_ctx(dp_stc),
 						  c_entry->rx_flow_id);
 		rx_flow->classified = DP_STC_CLASSIFIED_INIT;
 		rx_flow->c_flow_id = 0;
@@ -1075,7 +1083,7 @@ static inline void
 wlan_dp_stc_check_flow_inactivity(struct wlan_dp_stc *dp_stc,
 				  struct wlan_dp_stc_classified_flow_entry *c_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_peer_traffic_context *peer_tc;
 	struct wlan_dp_spm_flow_info *tx_flow;
 	struct dp_fisa_rx_sw_ft *rx_flow;
@@ -1145,7 +1153,7 @@ static inline void
 wlan_dp_stc_check_flow_resumption(struct wlan_dp_stc *dp_stc,
 				  struct wlan_dp_stc_classified_flow_entry *c_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_peer_traffic_context *peer_tc;
 	struct wlan_dp_spm_flow_info *tx_flow;
 	struct dp_fisa_rx_sw_ft *rx_flow;
@@ -1221,7 +1229,7 @@ static inline QDF_STATUS
 wlan_dp_stc_send_active_traffic_map_ind(struct wlan_dp_stc *dp_stc,
 					uint16_t peer_id)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_psoc_sb_ops *sb_ops = &dp_ctx->sb_ops;
 	struct wlan_dp_stc_peer_traffic_context *peer_tc;
 	struct dp_active_traffic_map_params req_buf;
@@ -1334,7 +1342,7 @@ wlan_dp_stc_update_flow_pkt_rate(struct wlan_dp_psoc_context *dp_ctx,
 				 uint16_t rx_flow_id,
 				 uint64_t curr_pkt_ts)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct dp_fisa_rx_sw_ft *rx_flow;
 	struct wlan_dp_stc_flow_table_entry *flow_entry;
 	uint64_t time_delta;
@@ -1579,7 +1587,7 @@ wlan_dp_stc_check_reclass_eligibility(struct wlan_dp_stc *dp_stc,
 {
 	struct wlan_dp_stc_flow_table_entry *flow_entry;
 	struct wlan_dp_stc_classify_insights *classify_results;
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct dp_fisa_rx_sw_ft *rx_flow;
 	bool quota_available, rate_sufficient;
 	uint32_t avg_pkt_rate, sampling_stages;
@@ -1651,7 +1659,7 @@ static inline bool
 wlan_dp_stc_check_and_trigger_reclassification(struct wlan_dp_stc *dp_stc,
 					       struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_flow_table_entry *flow_entry;
 	uint8_t flow_tuple_str[BUF_LEN_MAX];
 
@@ -1740,7 +1748,7 @@ static void
 wlan_dp_stc_move_to_classified_table(struct wlan_dp_stc *dp_stc,
 				     struct wlan_dp_stc_sampling_table_entry *s_entry)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct wlan_dp_stc_classified_flow_table *c_table =
 						dp_stc->classified_flow_table;
 	struct wlan_dp_stc_classified_flow_entry *c_entry;
@@ -1876,7 +1884,7 @@ wlan_dp_stc_update_burst_status(struct wlan_dp_stc_sampling_table_entry
 static void wlan_dp_stc_flow_monitor_work_handler(void *arg)
 {
 	struct wlan_dp_stc *dp_stc = (struct wlan_dp_stc *)arg;
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct dp_rx_fst *fst = dp_ctx->rx_fst;
 	uint32_t candidate_idx = 0;
 	uint8_t bidi, tx, rx;
@@ -2144,7 +2152,7 @@ static inline QDF_STATUS
 wlan_dp_stc_trigger_sampling(struct wlan_dp_stc *dp_stc, uint16_t flow_id,
 			     uint8_t track, enum qdf_proto_dir dir)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 
 	switch (dir) {
 	case QDF_TX:
@@ -2470,7 +2478,7 @@ wlan_dp_stc_check_provisional_transition(struct wlan_dp_stc *dp_stc,
 					 struct wlan_dp_stc_sampling_table_entry *s_entry,
 					 uint64_t cur_ts)
 {
-	struct wlan_dp_psoc_context *dp_ctx = dp_stc->dp_ctx;
+	struct wlan_dp_psoc_context *dp_ctx = wlan_dp_stc_get_dp_ctx(dp_stc);
 	struct dp_fisa_rx_sw_ft *rx_flow;
 	uint64_t flow_age;
 	uint32_t pkt_rate;
@@ -2876,21 +2884,13 @@ wlan_dp_stc_handle_flow_stats_policy(enum qca_async_stats_type type,
 				     enum qca_async_stats_action action)
 {
 	struct wlan_dp_psoc_context *dp_ctx = dp_get_context();
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 
 	if (!dp_stc)
 		return QDF_STATUS_E_NOSUPPORT;
 
 	dp_info("STC: type %d action %d", type, action);
 	switch (type) {
-	case QCA_ASYNC_STATS_TYPE_FLOW_STATS:
-		if (action == QCA_ASYNC_STATS_ACTION_START)
-			dp_stc->send_flow_stats = 1;
-		else if (action == QCA_ASYNC_STATS_ACTION_STOP)
-			dp_stc->send_flow_stats = 0;
-		else
-			return QDF_STATUS_E_INVAL;
-		break;
 	case QCA_ASYNC_STATS_TYPE_CLASSIFIED_FLOW_STATS:
 		if (action == QCA_ASYNC_STATS_ACTION_START)
 			dp_stc->send_classified_flow_stats = 1;
@@ -3039,7 +3039,7 @@ void
 wlan_dp_stc_handle_flow_classify_result(struct wlan_dp_stc_flow_classify_result *flow_classify_result)
 {
 	struct wlan_dp_psoc_context *dp_ctx = dp_get_context();
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_sampling_table *s_table;
 	struct flow_info *flow_tuple = &flow_classify_result->flow_tuple;
 	struct wlan_dp_stc_sampling_table_entry *s_entry;
@@ -3172,7 +3172,7 @@ QDF_STATUS wlan_dp_stc_peer_event_notify(ol_txrx_soc_handle soc,
 					 uint8_t *peer_mac_addr)
 {
 	struct wlan_dp_psoc_context *dp_ctx = dp_get_context();
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_peer_traffic_context *peer_tc;
 	uint8_t is_mld = 0;
 
@@ -3251,7 +3251,7 @@ wlan_dp_stc_print_c_entry(struct wlan_dp_stc *dp_stc,
 static uint32_t
 wlan_dp_stc_print_classified_table_compact(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_classified_flow_table *c_table;
 	struct wlan_dp_stc_classified_flow_entry *c_entry;
 	uint16_t c_id, i, len = 0;
@@ -3298,7 +3298,7 @@ wlan_dp_stc_print_classified_table_compact(struct wlan_dp_psoc_context *dp_ctx)
 
 void wlan_dp_stc_print_classified_table(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_classified_flow_table *c_table;
 	struct wlan_dp_stc_classified_flow_entry *c_entry;
 	uint16_t c_id;
@@ -3356,7 +3356,7 @@ wlan_dp_stc_print_s_entry(struct wlan_dp_stc *dp_stc,
 
 void wlan_dp_stc_print_sampling_table(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_sampling_table *s_table;
 	struct wlan_dp_stc_sampling_table_entry *s_entry;
 	int i;
@@ -3397,7 +3397,7 @@ wlan_dp_stc_print_peer_active_traffic_map(struct wlan_dp_stc *dp_stc,
 
 void wlan_dp_stc_print_active_traffic_map(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct wlan_dp_stc_peer_traffic_context *peer_tc;
 	uint16_t peer_id;
 
@@ -3415,7 +3415,7 @@ void wlan_dp_stc_print_active_traffic_map(struct wlan_dp_psoc_context *dp_ctx)
 
 uint32_t wlan_dp_stc_get_logmask(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 
 	if (!dp_stc)
 		return 0;
@@ -3426,7 +3426,7 @@ uint32_t wlan_dp_stc_get_logmask(struct wlan_dp_psoc_context *dp_ctx)
 void wlan_dp_stc_update_logmask(struct wlan_dp_psoc_context *dp_ctx,
 				uint32_t mask)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 
 	if (!dp_stc)
 		return;
@@ -3436,7 +3436,7 @@ void wlan_dp_stc_update_logmask(struct wlan_dp_psoc_context *dp_ctx,
 
 static void wlan_dp_stc_print_cfg(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 
 	if (!dp_stc)
 		return;
@@ -3455,6 +3455,35 @@ void wlan_dp_stc_dump_periodic_stats(struct wlan_dp_psoc_context *dp_ctx)
 	wlan_dp_stc_print_sampling_table(dp_ctx);
 	wlan_dp_stc_print_classified_table_compact(dp_ctx);
 }
+
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+static bool
+wlan_dp_stc_is_predictive_roaming_supported(struct wlan_objmgr_psoc *psoc)
+{
+	struct wmi_unified *wmi_handle;
+	bool fw_support, host_support;
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		dp_err("Invalid WMI handle");
+		return false;
+	}
+
+	fw_support = wmi_service_enabled(wmi_handle,
+				   wmi_service_predictive_roaming);
+	host_support = cfg_get(psoc, CFG_DP_WLAN_PREDICTIVE_ROAMING);
+	dp_info("STC: Predictive roaming support host: %d fw: %d",
+						host_support, fw_support);
+
+	return host_support && fw_support;
+}
+#else
+static bool
+wlan_dp_stc_is_predictive_roaming_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif
 
 static bool
 wlan_dp_stc_is_traffic_context_supported(struct wlan_objmgr_psoc *psoc)
@@ -3479,7 +3508,7 @@ void wlan_dp_stc_cfg_init(struct wlan_dp_psoc_cfg *config,
 	/* Ensure FISA is enabled when STC is enabled
 	 * to prevent crash due to missing FISA context
 	 */
-	if (config->stc_enable)
+	if (config->stc_enable & DP_STC_ENABLE_BIT)
 		config->is_rx_fisa_enabled = true;
 
 	config->stc_rtpm_control = cfg_get(psoc, CFG_DP_STC_RTPM_CONTROL);
@@ -3500,7 +3529,7 @@ QDF_STATUS wlan_dp_stc_attach(struct wlan_dp_psoc_context *dp_ctx)
 
 	if (!wlan_dp_cfg_is_stc_enabled(&dp_ctx->dp_cfg)) {
 		dp_info("STC: feature not enabled via cfg");
-		dp_ctx->dp_stc = NULL;
+		WLAN_DP_STC_PTR(dp_ctx) = NULL;
 		return QDF_STATUS_E_NOSUPPORT;
 	}
 
@@ -3561,7 +3590,7 @@ QDF_STATUS wlan_dp_stc_attach(struct wlan_dp_psoc_context *dp_ctx)
 			       WLAN_DP_STC_CLASSIFIED_FLOW_STATE_INIT);
 	}
 
-	dp_ctx->dp_stc = dp_stc;
+	WLAN_DP_STC_PTR(dp_ctx) = dp_stc;
 	dp_stc->dp_ctx = dp_ctx;
 
 	/* Init timer */
@@ -3587,6 +3616,12 @@ QDF_STATUS wlan_dp_stc_attach(struct wlan_dp_psoc_context *dp_ctx)
 			wlan_dp_stc_is_traffic_context_supported(dp_ctx->psoc);
 	dp_info("STC: TCAM client support: %u", dp_stc->tcam_client_available);
 
+	dp_stc->predictive_roaming_enabled =
+			wlan_dp_stc_is_predictive_roaming_supported(
+							dp_ctx->psoc);
+	dp_info("STC: predictive_roaming_enabled: %u",
+				dp_stc->predictive_roaming_enabled);
+
 	dp_stc->rtpm_control =
 		wlan_dp_cfg_is_stc_rtpm_control_enabled(&dp_ctx->dp_cfg);
 
@@ -3609,14 +3644,14 @@ rx_flow_table_alloc_fail:
 	dp_context_free_mem(soc, DP_STC_SAMPLING_TABLE_TYPE, s_table);
 sampling_table_alloc_fail:
 	dp_context_free_mem(soc, DP_STC_CONTEXT_TYPE, dp_stc);
-	dp_ctx->dp_stc = NULL;
+	WLAN_DP_STC_PTR(dp_ctx) = NULL;
 
 	return status;
 }
 
 QDF_STATUS wlan_dp_stc_detach(struct wlan_dp_psoc_context *dp_ctx)
 {
-	struct wlan_dp_stc *dp_stc = dp_ctx->dp_stc;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
 	struct dp_soc *soc = (struct dp_soc *)dp_ctx->cdp_soc;
 
 	if (!dp_stc) {
@@ -3645,8 +3680,466 @@ QDF_STATUS wlan_dp_stc_detach(struct wlan_dp_psoc_context *dp_ctx)
 			    dp_stc->sampling_flow_table);
 	dp_context_free_mem(soc, DP_STC_CONTEXT_TYPE, dp_stc);
 
-	dp_ctx->dp_stc = NULL;
+	WLAN_DP_STC_PTR(dp_ctx) = NULL;
 
 	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * wlan_dp_stc_cleanup_tx_flows() - Clear STC state from TX flows
+ * @dp_ctx: DP context
+ *
+ * Iterates through all TX flows and clears STC-related flags to ensure
+ * clean state after STC disable. This prevents stale STC state from
+ * affecting flows after STC is disabled.
+ *
+ * Return: None
+ */
+static void wlan_dp_stc_cleanup_tx_flows(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_spm_flow_info *tx_flow;
+	uint16_t flow_id;
+	uint32_t count = 0;
+
+	if (!dp_ctx->gl_flow_recs) {
+		dp_info("STC: TX flow records not available");
+		return;
+	}
+
+	for (flow_id = 0; flow_id < WLAN_DP_SPM_FLOW_REC_TBL_MAX; flow_id++) {
+		tx_flow = &dp_ctx->gl_flow_recs[flow_id];
+
+		if (!tx_flow->is_populated)
+			continue;
+
+		/* Clear STC-related flags */
+		tx_flow->selected_to_sample = 0;
+		tx_flow->classified = DP_STC_CLASSIFIED_INIT;
+		tx_flow->track_flow_stats = 0;
+		tx_flow->c_flow_id = 0;
+		tx_flow->ul_tid = 0;
+		tx_flow->inactivity_timeout = 0;
+		count++;
+	}
+
+	dp_info("STC: Cleaned up %u TX flows", count);
+}
+
+/**
+ * wlan_dp_stc_cleanup_rx_flows() - Clear STC state from RX flows
+ * @dp_ctx: DP context
+ *
+ * Iterates through all RX flows and clears STC-related flags to ensure
+ * clean state after STC disable. This prevents stale STC state from
+ * affecting flows after STC is disabled.
+ *
+ * Return: None
+ */
+static void wlan_dp_stc_cleanup_rx_flows(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct dp_rx_fst *fst = dp_ctx->rx_fst;
+	struct dp_fisa_rx_sw_ft *rx_flow;
+	uint16_t flow_id;
+	uint32_t count = 0;
+
+	if (!fst) {
+		dp_info("STC: RX FST not available");
+		return;
+	}
+
+	for (flow_id = 0; flow_id < fst->max_entries; flow_id++) {
+		rx_flow = wlan_dp_get_rx_flow_hdl(dp_ctx, flow_id);
+
+		if (!rx_flow->is_populated)
+			continue;
+
+		/* Clear STC-related flags */
+		rx_flow->selected_to_sample = 0;
+		rx_flow->classified = DP_STC_CLASSIFIED_INIT;
+		rx_flow->track_flow_stats = 0;
+		rx_flow->c_flow_id = 0;
+		rx_flow->inactivity_timeout = 0;
+		count++;
+	}
+
+	dp_info("STC: Cleaned up %u RX flows", count);
+}
+
+/**
+ * wlan_dp_stc_notify_classified_flows_cleanup() - Send FW DELETE notifications
+ * @dp_ctx: DP context
+ *
+ * Iterates through classified flow table and sends DELETE notification to
+ * firmware for each active classified flow. This ensures firmware is aware
+ * that STC is being disabled and can clean up its own state.
+ *
+ * Return: None
+ */
+static void wlan_dp_stc_notify_classified_flows_cleanup(
+					struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
+	struct wlan_dp_stc_classified_flow_table *c_table;
+	struct wlan_dp_stc_classified_flow_entry *c_entry;
+	uint16_t c_id;
+	uint32_t count = 0;
+
+	if (!dp_stc) {
+		dp_info("STC: Context not available for FW notification");
+		return;
+	}
+
+	c_table = dp_stc->classified_flow_table;
+	if (!c_table) {
+		dp_info("STC: Classified flow table not available");
+		return;
+	}
+
+	for (c_id = 0; c_id < DP_STC_CLASSIFIED_TABLE_FLOW_MAX; c_id++) {
+		c_entry = &c_table->entries[c_id];
+
+		if (qdf_atomic_read(&c_entry->state) !=
+		    WLAN_DP_STC_CLASSIFIED_FLOW_STATE_ADDED)
+			continue;
+
+		/* Send DELETE notification to firmware */
+		wlan_dp_stc_send_flow_status(dp_stc, c_entry,
+					     QCA_FLOW_STATUS_UPDATE_DELETE);
+		count++;
+	}
+
+	dp_info("STC: Sent DELETE notifications for %u classified flows",
+		count);
+}
+
+/**
+ * wlan_dp_stc_runtime_disable() - Clean up flows, detach STC, update state
+ * @dp_ctx: DP context
+ *
+ * Called from wlan_dp_stc_runtime_work_handler() when state is STOPPING.
+ * Cleans up TX/RX flow state, sends firmware DELETE notifications for
+ * classified flows, and calls detach to stop timers and free all resources.
+ * Sets state to STOPPED on success, STARTED on failure.
+ */
+static void wlan_dp_stc_runtime_disable(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
+	QDF_STATUS status;
+
+	if (!dp_stc) {
+		dp_err("STC: dp_stc is NULL");
+		qdf_atomic_set(&stc_ctx->state,
+			       DP_STC_STATE_STOPPED);
+		return;
+	}
+
+	dp_info("STC: Stop initiated");
+
+	/* Stop periodic work and sampling timer before touching flow state
+	 * to avoid concurrent access during cleanup.
+	 */
+	qdf_hrtimer_cancel(&dp_stc->flow_sampling_timer);
+	qdf_periodic_work_stop_sync(&dp_stc->flow_monitor_work);
+
+	wlan_dp_stc_cleanup_tx_flows(dp_ctx);
+	wlan_dp_stc_cleanup_rx_flows(dp_ctx);
+	wlan_dp_stc_notify_classified_flows_cleanup(dp_ctx);
+	status = wlan_dp_stc_detach(dp_ctx);
+
+	if (QDF_IS_STATUS_SUCCESS(status)) {
+		dp_info("STC: Stop completed");
+		qdf_atomic_set(&stc_ctx->state,
+			       DP_STC_STATE_STOPPED);
+	} else {
+		dp_err("STC: failed, status %d", status);
+		qdf_atomic_set(&stc_ctx->state,
+			       DP_STC_STATE_STARTED);
+	}
+}
+
+/**
+ * wlan_dp_stc_sync_active_peers() - Sync peer_tc state for already-connected
+ *                                    peers after STC runtime re-enable
+ * @dp_ctx: DP context
+ *
+ * After runtime disable + re-enable, dp_stc->peer_tc[] is freshly zeroed.
+ * Walk all possible peer_ids; for those that are active in the DP layer,
+ * restore peer_tc[peer_id].valid = 1 so that subsequent unmap events are
+ * handled correctly.
+ */
+static void wlan_dp_stc_sync_active_peers(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc *dp_stc = wlan_dp_get_stc(dp_ctx);
+	ol_txrx_soc_handle soc = dp_ctx->cdp_soc;
+	struct wlan_dp_stc_peer_traffic_context *peer_tc;
+	uint8_t peer_mac[QDF_MAC_ADDR_SIZE];
+	QDF_STATUS status;
+	uint8_t vdev_id;
+	uint16_t peer_id;
+	uint8_t count = 0;
+
+	if (!dp_stc)
+		return;
+
+	for (peer_id = 0; peer_id < DP_STC_MAX_PEERS; peer_id++) {
+		status = cdp_get_peer_mac_from_peer_id(soc, peer_id, peer_mac);
+		if (QDF_IS_STATUS_ERROR(status))
+			continue;
+
+		status = cdp_peer_get_vdevid(soc, peer_mac, &vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			vdev_id = 0;
+
+		peer_tc = &dp_stc->peer_tc[peer_id];
+		peer_tc->peer_id = peer_id;
+		peer_tc->vdev_id = vdev_id;
+		qdf_mem_copy(peer_tc->mac_addr.bytes, peer_mac,
+			     QDF_MAC_ADDR_SIZE);
+		peer_tc->valid = 1;
+		count++;
+	}
+
+	dp_info("STC: synced %u active peers", count);
+}
+
+static void wlan_dp_stc_runtime_enable(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+	QDF_STATUS status;
+
+	dp_info("STC: Start initiated");
+
+	status = wlan_dp_stc_attach(dp_ctx);
+
+	if (QDF_IS_STATUS_SUCCESS(status)) {
+		dp_info("STC: Start completed");
+		wlan_dp_stc_sync_active_peers(dp_ctx);
+		qdf_atomic_set(&stc_ctx->state,
+			       DP_STC_STATE_STARTED);
+	} else {
+		dp_err("STC: failed, status %d", status);
+		qdf_atomic_set(&stc_ctx->state,
+			       DP_STC_STATE_STOPPED);
+	}
+}
+
+/**
+ * wlan_dp_stc_runtime_work_handler() - Deferred worker for STC enable/disable
+ * @arg: pointer to wlan_dp_stc_ctx embedded in dp_ctx
+ *
+ * Reads state and delegates to wlan_dp_stc_runtime_enable() or
+ * wlan_dp_stc_runtime_disable() accordingly.
+ */
+static void wlan_dp_stc_runtime_work_handler(void *arg)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = (struct wlan_dp_stc_ctx *)arg;
+	struct wlan_dp_psoc_context *dp_ctx =
+		qdf_container_of(stc_ctx, struct wlan_dp_psoc_context, stc_ctx);
+	uint8_t state = qdf_atomic_read(&stc_ctx->state);
+
+	dp_info("STC: state %d", state);
+
+	if (state == DP_STC_STATE_STARTING)
+		wlan_dp_stc_runtime_enable(dp_ctx);
+	else if (state == DP_STC_STATE_STOPPING)
+		wlan_dp_stc_runtime_disable(dp_ctx);
+}
+
+QDF_STATUS wlan_dp_stc_ctx_init(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+
+	qdf_atomic_init(&stc_ctx->state);
+	stc_ctx->stc_allowed = DP_STC_VOTE_OTHER;
+	return qdf_create_work(0, &stc_ctx->stc_state_work,
+			       wlan_dp_stc_runtime_work_handler, stc_ctx);
+}
+
+void wlan_dp_stc_ctx_deinit(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+
+	dp_info("STC: deinit");
+
+	qdf_cancel_work(&stc_ctx->stc_state_work);
+	qdf_destroy_work(0, &stc_ctx->stc_state_work);
+}
+
+QDF_STATUS wlan_dp_stc_pdev_create_handler(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+
+	if (!wlan_dp_cfg_is_stc_enabled(&dp_ctx->dp_cfg)) {
+		dp_info("STC: Feature not enabled in config");
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	dp_info("STC: state %d stc_allowed=0x%x",
+		qdf_atomic_read(&stc_ctx->state),
+		stc_ctx->stc_allowed);
+
+	if ((stc_ctx->stc_allowed & DP_STC_VOTE_ALL) == DP_STC_VOTE_ALL) {
+		qdf_atomic_set(&stc_ctx->state, DP_STC_STATE_STARTING);
+		wlan_dp_stc_runtime_enable(dp_ctx);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void wlan_dp_stc_pdev_detach_handler(struct wlan_dp_psoc_context *dp_ctx)
+{
+	struct wlan_dp_stc_ctx *stc_ctx = &dp_ctx->stc_ctx;
+
+	if (!wlan_dp_cfg_is_stc_enabled(&dp_ctx->dp_cfg))
+		return;
+
+	dp_info("STC: state %d", qdf_atomic_read(&stc_ctx->state));
+
+	/* Cancel any in-flight work. stc_state_work is not destroyed here —
+	 * it lives for the psoc lifetime and remains re-schedulable for the
+	 * next pdev create. It is destroyed only in wlan_dp_stc_ctx_deinit().
+	 */
+	qdf_cancel_work(&stc_ctx->stc_state_work);
+
+	/* Ideally only STARTING/STOPPING need normalisation, but there is no
+	 * vendor command to send STOP before idle shutdown. Reset to STOPPED
+	 * unconditionally so the next pdev create starts from a clean state.
+	 * stc_allowed is preserved intentionally — votes survive pdev recycle
+	 * and SSR so the state machine resumes correctly on next pdev create.
+	 */
+	qdf_atomic_set(&stc_ctx->state, DP_STC_STATE_STOPPED);
+
+	wlan_dp_stc_detach(dp_ctx);
+}
+
+static inline bool
+wlan_dp_stc_is_known_caller(void)
+{
+	return !qdf_str_ncmp(qdf_get_current_comm(), DP_STC_KNOWN_CALLER_NAME,
+			     qdf_str_len(DP_STC_KNOWN_CALLER_NAME));
+}
+
+/**
+ * wlan_dp_stc_apply_runtime_action() - Apply START/STOP action to STC state
+ * @stc_ctx: STC runtime context
+ * @action: requested action (START or STOP)
+ *
+ * Vote transition table (known=bit0, other=bit1):
+ * +------------------+--------+--------+------------------+---------+
+ * | Previous         | Next   | Action | Result           | Return  |
+ * | known|other|STC  | Caller |        | known|other|STC  |         |
+ * +------------------+--------+--------+------------------+---------+
+ * | 0 | 1 | STOPPED  | known  | START  | 1 | 1 | STARTING | SUCCESS |
+ * | 0 | 1 | STOPPED  | known  | STOP   | 0 | 1 | STOPPED  | SUCCESS |
+ * | 0 | 1 | STOPPED  | other  | START  | 0 | 1 | STOPPED  | SUCCESS |
+ * | 0 | 1 | STOPPED  | other  | STOP   | 0 | 0 | STOPPED  | SUCCESS |
+ * | 1 | 0 | STOPPED  | known  | START  | 1 | 0 | STOPPED  | SUCCESS |
+ * | 1 | 0 | STOPPED  | known  | STOP   | 0 | 0 | STOPPED  | SUCCESS |
+ * | 1 | 0 | STOPPED  | other  | START  | 1 | 1 | STARTING | SUCCESS |
+ * | 1 | 0 | STOPPED  | other  | STOP   | 1 | 0 | STOPPED  | SUCCESS |
+ * | 0 | 0 | STOPPED  | known  | START  | 1 | 0 | STOPPED  | SUCCESS |
+ * | 0 | 0 | STOPPED  | known  | STOP   | 0 | 0 | STOPPED  | SUCCESS |
+ * | 0 | 0 | STOPPED  | other  | START  | 0 | 1 | STOPPED  | SUCCESS |
+ * | 0 | 0 | STOPPED  | other  | STOP   | 0 | 0 | STOPPED  | SUCCESS |
+ * | 1 | 1 | STARTED  | known  | START  | 1 | 1 | STARTED  | SUCCESS |
+ * | 1 | 1 | STARTED  | known  | STOP   | 0 | 1 | STOPPING | SUCCESS |
+ * | 1 | 1 | STARTED  | other  | START  | 1 | 1 | STARTED  | SUCCESS |
+ * | 1 | 1 | STARTED  | other  | STOP   | 1 | 0 | STOPPING | SUCCESS |
+ * | x | x | STARTING | known  | START  | x | x | STARTING | SUCCESS |
+ * | x | x | STARTING | known  | STOP   | x | x | STARTING | E_AGAIN |
+ * | x | x | STARTING | other  | START  | x | x | STARTING | SUCCESS |
+ * | x | x | STARTING | other  | STOP   | x | x | STARTING | E_AGAIN |
+ * | x | x | STOPPING | known  | START  | x | x | STOPPING | E_AGAIN |
+ * | x | x | STOPPING | known  | STOP   | x | x | STOPPING | SUCCESS |
+ * | x | x | STOPPING | other  | START  | x | x | STOPPING | E_AGAIN |
+ * | x | x | STOPPING | other  | STOP   | x | x | STOPPING | SUCCESS |
+ * +------------------+--------+--------+------------------+---------+
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+wlan_dp_stc_apply_runtime_action(struct wlan_dp_stc_ctx *stc_ctx,
+				 enum qca_async_stats_action action)
+{
+	bool is_known = wlan_dp_stc_is_known_caller();
+	uint8_t cur_state = qdf_atomic_read(&stc_ctx->state);
+
+	dp_info("STC: caller=%s cur_state=%d action=%d stc_allowed=0x%x",
+		qdf_get_current_comm(), cur_state, action,
+		stc_ctx->stc_allowed);
+
+	switch (cur_state) {
+	case DP_STC_STATE_STOPPED:
+		if (!is_known && !(stc_ctx->stc_allowed & DP_STC_VOTE_KNOWN) &&
+		    !(stc_ctx->stc_allowed & DP_STC_VOTE_OTHER)) {
+			if (action == QCA_ASYNC_STATS_ACTION_START)
+				stc_ctx->stc_allowed |= DP_STC_VOTE_OTHER;
+			dp_err("STC: action %d rejected, stc_allowed not set",
+			       action);
+			return QDF_STATUS_E_PERM;
+		}
+		if (action == QCA_ASYNC_STATS_ACTION_START) {
+			if (is_known)
+				stc_ctx->stc_allowed |= DP_STC_VOTE_KNOWN;
+			else
+				stc_ctx->stc_allowed |= DP_STC_VOTE_OTHER;
+
+			if ((stc_ctx->stc_allowed & DP_STC_VOTE_ALL) !=
+			    DP_STC_VOTE_ALL)
+				break;
+
+			qdf_atomic_set(&stc_ctx->state,
+				       DP_STC_STATE_STARTING);
+			dp_info("STC: state STOPPED -> STARTING, start work scheduled");
+			qdf_sched_work(0, &stc_ctx->stc_state_work);
+		} else if (action == QCA_ASYNC_STATS_ACTION_STOP) {
+			if (is_known) {
+				stc_ctx->stc_allowed &= ~DP_STC_VOTE_KNOWN;
+				dp_info("STC: allowed cleared");
+			} else {
+				stc_ctx->stc_allowed &= ~DP_STC_VOTE_OTHER;
+			}
+		}
+		break;
+	case DP_STC_STATE_STARTED:
+		if (action == QCA_ASYNC_STATS_ACTION_STOP) {
+			if (is_known)
+				stc_ctx->stc_allowed &= ~DP_STC_VOTE_KNOWN;
+			else
+				stc_ctx->stc_allowed &= ~DP_STC_VOTE_OTHER;
+			qdf_atomic_set(&stc_ctx->state,
+				       DP_STC_STATE_STOPPING);
+			dp_info("STC: state STARTED -> STOPPING, stop work scheduled");
+			qdf_sched_work(0, &stc_ctx->stc_state_work);
+		}
+		break;
+	case DP_STC_STATE_STARTING:
+		return action == QCA_ASYNC_STATS_ACTION_START ?
+			QDF_STATUS_SUCCESS : QDF_STATUS_E_AGAIN;
+	case DP_STC_STATE_STOPPING:
+		return action == QCA_ASYNC_STATS_ACTION_STOP ?
+			QDF_STATUS_SUCCESS : QDF_STATUS_E_AGAIN;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS wlan_dp_flow_stats_policy(enum qca_async_stats_type type,
+				     enum qca_async_stats_action action)
+{
+	struct wlan_dp_psoc_context *dp_ctx = dp_get_context();
+
+	switch (type) {
+	case QCA_ASYNC_STATS_TYPE_FLOW_STATS:
+		if (!wlan_dp_cfg_is_stc_enabled(&dp_ctx->dp_cfg)) {
+			dp_err("STC: Feature not enabled in config");
+			return QDF_STATUS_E_NOSUPPORT;
+		}
+		return wlan_dp_stc_apply_runtime_action(&dp_ctx->stc_ctx,
+							action);
+	default:
+		return wlan_dp_stc_handle_flow_stats_policy(type, action);
+	}
 }
 #endif

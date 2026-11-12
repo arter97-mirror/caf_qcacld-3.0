@@ -112,9 +112,9 @@ static QDF_STATUS csr_sae_callback(struct mac_context *mac_ctx,
 {
 	struct csr_roam_info *roam_info;
 	uint32_t session_id;
-	struct sir_sae_info *sae_info;
+	struct external_auth_info *sae_info;
 
-	sae_info = (struct sir_sae_info *) msg_ptr;
+	sae_info = (struct external_auth_info *)msg_ptr;
 	if (!sae_info) {
 		sme_err("SAE info is NULL");
 		return QDF_STATUS_E_FAILURE;
@@ -1178,6 +1178,14 @@ QDF_STATUS csr_update_channel_list(struct mac_context *mac)
 		mac->roam.configParam.uCfgDot11Mode))
 		pChanList->eht_en = true;
 #endif
+#ifdef WLAN_FEATURE_11BN
+	if ((mac->roam.configParam.uCfgDot11Mode == eCSR_CFG_DOT11_MODE_AUTO) ||
+	    CSR_IS_CFG_DOT11_PHY_MODE_11BN(
+		mac->roam.configParam.uCfgDot11Mode) ||
+	    CSR_IS_CFG_DOT11_PHY_MODE_11BN_ONLY(
+		mac->roam.configParam.uCfgDot11Mode))
+		pChanList->uhr_en = true;
+#endif
 
 	pChanList->numChan = num_channel;
 	mlme_store_fw_scan_channels(mac->psoc, pChanList);
@@ -1866,15 +1874,22 @@ void csr_update_session_uhr_cap(struct mac_context *mac_ctx,
 				struct csr_roam_session *session,
 				struct wlan_objmgr_vdev *vdev)
 {
+	struct wlan_mlme_uhr_caps *src_caps;
 	struct wlan_mlme_uhr_caps *uhr_cap;
 	struct mlme_legacy_priv *mlme_priv;
+	qdf_freq_t op_freq;
 
 	mlme_priv = wlan_vdev_mlme_get_ext_hdl(vdev);
 	if (!mlme_priv)
 		return;
 
-	qdf_mem_copy(&mlme_priv->uhr_config,
-		     &mac_ctx->mlme_cfg->mlme_uhr_caps,
+	op_freq = wlan_get_operation_chan_freq(vdev);
+	if (wlan_reg_is_24ghz_ch_freq(op_freq))
+		src_caps = &mac_ctx->mlme_cfg->mlme_uhr_caps_2g;
+	else
+		src_caps = &mac_ctx->mlme_cfg->mlme_uhr_caps_5g;
+
+	qdf_mem_copy(&mlme_priv->uhr_config, src_caps,
 		     sizeof(mlme_priv->uhr_config));
 	uhr_cap = &mlme_priv->uhr_config;
 	uhr_cap->present = true;
@@ -3257,6 +3272,75 @@ csr_roam_send_disconnect_done_indication(struct mac_context *mac_ctx,
 	qdf_mem_free(roam_info);
 }
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+/**
+ * csr_external_auth_callback() - Initiate external authentication via CSR
+ * @mac_ctx: MAC context
+ * @msg_ptr: pointer to external authentication message
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS csr_external_auth_callback(struct mac_context *mac_ctx,
+					     tSirSmeRsp *msg_ptr)
+{
+	struct wlan_external_auth_params *params;
+	uint32_t session_id;
+	struct external_auth_info *auth_info;
+	struct csr_roam_info *roam_info;
+
+	auth_info = (struct external_auth_info *)msg_ptr;
+	if (!auth_info) {
+		sme_err("EPPKE external auth info is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	sme_debug("vdev_id %d " QDF_MAC_ADDR_FMT,
+		  auth_info->vdev_id,
+		  QDF_MAC_ADDR_REF(auth_info->peer_mac_addr.bytes));
+
+	session_id = auth_info->vdev_id;
+	if (session_id == WLAN_UMAC_VDEV_ID_MAX ||
+	    session_id >= WLAN_MAX_VDEVS)
+		return QDF_STATUS_E_INVAL;
+
+	roam_info = qdf_mem_malloc(sizeof(*roam_info));
+	if (!roam_info)
+		return QDF_STATUS_E_FAILURE;
+
+	params = &roam_info->ext_auth_info;
+
+	qdf_mem_copy(params->ssid.ssid, auth_info->ssid.ssId,
+		     auth_info->ssid.length);
+	params->ssid.length = auth_info->ssid.length;
+
+	params->bssid = auth_info->peer_mac_addr;
+	params->mld_addr = auth_info->peer_mld_addr;
+	params->auth_algo = auth_info->auth_algo;
+	params->akm = auth_info->akm;
+	params->pairwise_cipher = auth_info->pairwise_cipher;
+	params->group_cipher = auth_info->group_cipher;
+	params->group_mgmt_cipher = auth_info->group_mgmt_cipher;
+	params->rsn_capab = auth_info->rsn_capab;
+
+	params->rsnxe_len = auth_info->rsnxe_len;
+	qdf_mem_copy(params->rsnxe_data, auth_info->rsnxe_data,
+		     params->rsnxe_len);
+
+	csr_roam_call_callback(mac_ctx, session_id, roam_info,
+			       eCSR_ROAM_EXTERNAL_AUTH_REQUEST,
+			       eCSR_ROAM_RESULT_NONE);
+	qdf_mem_free(roam_info);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+csr_external_auth_callback(struct mac_context *mac_ctx, tSirSmeRsp *msg_ptr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 /**
  * csr_roaming_state_msg_processor() - process roaming messages
  * @mac:       mac global context
@@ -3300,7 +3384,11 @@ void csr_roaming_state_msg_processor(struct mac_context *mac, void *msg_buf)
 		sme_debug("Invoke SAE callback");
 		csr_sae_callback(mac, pSmeRsp);
 		break;
-
+	case WNI_SME_TRIGGER_EXTERNAL_AUTH:
+		sme_debug("vdev:%d Trigger external authentication",
+			  pSmeRsp->vdev_id);
+		csr_external_auth_callback(mac, pSmeRsp);
+		break;
 	case eWNI_SME_SETCONTEXT_RSP:
 		csr_roam_check_for_link_status_change(mac, pSmeRsp);
 		break;
@@ -3744,6 +3832,7 @@ static QDF_STATUS csr_roam_issue_set_context_req(struct mac_context *mac_ctx,
 	uint8_t wep_key_idx = 0;
 	struct wlan_objmgr_vdev *vdev;
 	const uint8_t *peer_mac = (const uint8_t *)mac_addr->bytes;
+	QDF_STATUS status;
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, session_id,
 						    WLAN_LEGACY_MAC_ID);
@@ -3761,16 +3850,19 @@ static QDF_STATUS csr_roam_issue_set_context_req(struct mac_context *mac_ctx,
 		crypto_key = wlan_crypto_get_key(vdev, peer_mac, key_idx);
 	}
 
-	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
-
 	sme_debug("session:%d, cipher:%d, ucast:%d, idx:%d, wep:%d, add:%d",
 		  session_id, cipher, unicast, key_idx, wep_key_idx, add_key);
-	if (!IS_WEP_CIPHER(cipher) && !add_key)
+	if (!IS_WEP_CIPHER(cipher) && !add_key) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 		return QDF_STATUS_E_INVAL;
+	}
 
-	return ucfg_crypto_set_key_req(vdev, crypto_key, (unicast ?
+	status = ucfg_crypto_set_key_req(vdev, crypto_key, (unicast ?
 				       WLAN_CRYPTO_KEY_TYPE_UNICAST :
 				       WLAN_CRYPTO_KEY_TYPE_GROUP));
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+
+	return status;
 }
 
 QDF_STATUS
@@ -3838,6 +3930,22 @@ static void csr_update_snr(struct mac_context *mac, void *pMsg)
 	} else
 		sme_err("pGetSnrReq is NULL");
 }
+
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static enum csr_akm_type
+csr_translate_eppke_akm_type(enum ani_akm_type akm_type)
+{
+	if (akm_type == ANI_AKM_TYPE_EPPKE)
+		return eCSR_AUTH_TYPE_EPPKE;
+	return eCSR_AUTH_TYPE_UNKNOWN;
+}
+#else
+static inline enum csr_akm_type
+csr_translate_eppke_akm_type(enum ani_akm_type akm_type)
+{
+	return eCSR_AUTH_TYPE_UNKNOWN;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
 
 /**
  * csr_translate_akm_type() - Convert ani_akm_type value to equivalent
@@ -3920,7 +4028,7 @@ static enum csr_akm_type csr_translate_akm_type(enum ani_akm_type akm_type)
 		csr_akm_type = eCSR_AUTH_TYPE_SAE_EXT_KEY;
 		break;
 	default:
-		csr_akm_type = eCSR_AUTH_TYPE_UNKNOWN;
+		csr_akm_type = csr_translate_eppke_akm_type(akm_type);
 	}
 
 	return csr_akm_type;
@@ -5322,7 +5430,9 @@ static QDF_STATUS csr_cm_update_fils_info(struct wlan_objmgr_vdev *vdev,
 {
 	uint8_t cache_id[CACHE_ID_LEN] = {0};
 	struct scan_cache_entry *entry;
-	struct wlan_crypto_pmksa *fils_ssid_pmksa, *bssid_lookup_pmksa;
+	struct wlan_crypto_pmksa fils_ssid_pmksa, bssid_lookup_pmksa;
+	bool fils_ssid_found, bssid_lookup_found;
+	QDF_STATUS status;
 
 	if (!req->fils_info || !req->fils_info->is_fils_connection) {
 		wlan_cm_update_mlme_fils_info(vdev, NULL);
@@ -5336,16 +5446,20 @@ static QDF_STATUS csr_cm_update_fils_info(struct wlan_objmgr_vdev *vdev,
 			  cache_id[0], cache_id[1]);
 	}
 	entry = req->bss->entry;
-	bssid_lookup_pmksa = wlan_crypto_get_pmksa(vdev, &entry->bssid);
-	fils_ssid_pmksa =
-			wlan_crypto_get_fils_pmksa(vdev, cache_id,
-						   entry->ssid.ssid,
-						   entry->ssid.length);
+	status = wlan_crypto_get_pmksa_copy(vdev, &entry->bssid,
+					    &bssid_lookup_pmksa);
+	bssid_lookup_found = QDF_IS_STATUS_SUCCESS(status);
+	status = wlan_crypto_get_fils_pmksa_copy(vdev,
+						 cache_id,
+						 entry->ssid.ssid,
+						 entry->ssid.length,
+						 &fils_ssid_pmksa);
+	fils_ssid_found = QDF_IS_STATUS_SUCCESS(status);
 
 	if ((!req->fils_info->rrk_len ||
 	     !req->fils_info->username_len) &&
 	     !bss_desc->fils_info_element.is_cache_id_present &&
-	     !bssid_lookup_pmksa && !fils_ssid_pmksa)
+	     !bssid_lookup_found && !fils_ssid_found)
 		return QDF_STATUS_E_FAILURE;
 
 	return wlan_cm_update_mlme_fils_info(vdev, req->fils_info);
@@ -6046,6 +6160,7 @@ cm_csr_disconnect_done_ind(struct wlan_objmgr_vdev *vdev,
 	struct mac_context *mac_ctx;
 	uint8_t vdev_id = wlan_vdev_get_id(vdev);
 	struct wlan_mlme_psoc_ext_obj *mlme_obj;
+	enum QDF_OPMODE vdev_opmode = wlan_vdev_mlme_get_opmode(vdev);
 
 	/*
 	 * This API is to update legacy struct and should be removed once
@@ -6074,9 +6189,13 @@ cm_csr_disconnect_done_ind(struct wlan_objmgr_vdev *vdev,
 	 */
 	if (mlme_obj->cfg.obss_ht40.is_override_ht20_40_24g) {
 		wlan_cm_set_force_20mhz_in_24ghz(vdev, true);
-		sme_set_vdev_ies_per_band(mac_handle, vdev_id,
-					  wlan_vdev_mlme_get_opmode(vdev));
+		sme_set_vdev_ies_per_band(mac_handle, vdev_id, vdev_opmode);
 	}
+
+	if (rsp->req.req.source != CM_MLO_LINK_SWITCH_DISCONNECT)
+		qdf_mem_copy(mlme_get_dynamic_vdev_config(vdev),
+			     mlme_get_ini_vdev_config(vdev),
+			     sizeof(struct wlan_mlme_nss_chains));
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -8019,7 +8138,7 @@ csr_process_roam_auth_sae_callback(struct mac_context *mac_ctx,
 				   uint32_t akm)
 {
 	struct csr_roam_info *roam_info;
-	struct sir_sae_info sae_info;
+	struct external_auth_info sae_info;
 	struct csr_roam_session *session = CSR_GET_SESSION(mac_ctx, vdev_id);
 
 	if (!session) {
@@ -8262,6 +8381,19 @@ QDF_STATUS csr_roam_issue_stop_bss_cmd(struct mac_context *mac,
 	case WLAN_SER_CMD_PENDING:
 	case WLAN_SER_CMD_ACTIVE:
 		break;
+	case WLAN_SER_CMD_ALREADY_EXISTS:
+		/*
+		 * A STOP_BSS command for this vdev is already queued (e.g. from
+		 * a concurrent NDI teardown path). Treat this as success so the
+		 * caller waits on disconnect_comp_var for the already-queued
+		 * command to complete, rather than bailing out and leaving the
+		 * vdev stuck in a partially-torn-down state.
+		 */
+		sme_debug("STOP_BSS already queued for vdev %d, skipping duplicate",
+			  vdev_id);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		qdf_mem_free(stop_bss_req);
+		return QDF_STATUS_SUCCESS;
 	default:
 		sme_err("ser cmd status %d", status);
 		goto error;
@@ -8310,15 +8442,26 @@ static bool csr_process_sap_results(struct mac_context *mac_ctx,
 	eRoamCmdStatus roam_status = eCSR_ROAM_INFRA_IND;
 	eCsrRoamResult roam_result = eCSR_ROAM_RESULT_INFRA_START_FAILED;
 	enum QDF_OPMODE opmode;
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_mlme_nss_chains vdev_ini_cfg;
 
 	if (!session) {
 		sme_err("session %d not found ", vdev_id);
 		return false;
 	}
 
-	roam_info = qdf_mem_malloc(sizeof(*roam_info));
-	if (!roam_info)
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		sme_debug("Failed to get vdev %d", vdev_id);
 		return false;
+	}
+
+	roam_info = qdf_mem_malloc(sizeof(*roam_info));
+	if (!roam_info) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+		return false;
+	}
 
 	opmode = wlan_get_opmode_from_vdev_id(mac_ctx->pdev, vdev_id);
 	sme_debug("SAP result : %d", result);
@@ -8336,6 +8479,16 @@ static bool csr_process_sap_results(struct mac_context *mac_ctx,
 							  &roam_result,
 							  roam_info);
 		}
+
+		wlan_mlme_fetch_psoc_nss_chain_params_for_mode(mac_ctx->psoc,
+							       &vdev_ini_cfg,
+							       opmode,
+							       WLAN_MAX_VDEV_CHAINS,
+							       WLAN_MLME_CFG_SRC_STARTUP);
+
+		/* Store the nss chain config into the vdev */
+		sme_store_nss_chains_cfg_in_vdev(vdev, &vdev_ini_cfg);
+
 		csr_roam_call_callback(mac_ctx, vdev_id, roam_info,
 				       roam_status, roam_result);
 		csr_set_default_dot11_mode(mac_ctx);
@@ -8358,6 +8511,8 @@ static bool csr_process_sap_results(struct mac_context *mac_ctx,
 		sme_err("Invalid response");
 		break;
 	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 	qdf_mem_free(roam_info);
 	return true;
 }

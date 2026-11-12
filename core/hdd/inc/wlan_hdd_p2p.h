@@ -44,10 +44,18 @@ struct p2p_app_set_ps {
 	uint8_t ps_selection;
 };
 
+#ifdef CFG80211_REMAIN_ON_CHANNEL_WITH_SRC_MAC
+int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
+					struct wireless_dev *wdev,
+					struct ieee80211_channel *chan,
+					unsigned int duration, u64 *cookie,
+					const u8 *rx_addr);
+#else
 int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 					struct wireless_dev *wdev,
 					struct ieee80211_channel *chan,
 					unsigned int duration, u64 *cookie);
+#endif
 
 int wlan_hdd_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
 					       struct wireless_dev *wdev,
@@ -60,6 +68,20 @@ int wlan_hdd_cfg80211_mgmt_tx_cancel_wait(struct wiphy *wiphy,
 int hdd_set_p2p_ps(struct net_device *dev, void *msgData);
 int hdd_set_p2p_opps(struct net_device *dev, uint8_t *command);
 int hdd_set_p2p_noa(struct net_device *dev, uint8_t *command);
+
+/**
+ * wlan_hdd_p2p_register_legacy_cb() - Register HDD legacy callbacks with OSIF
+ *
+ * Return: None
+ */
+void wlan_hdd_p2p_register_legacy_cb(void);
+
+/**
+ * wlan_hdd_p2p_unregister_legacy_cb() - Unregister HDD legacy callbacks
+ *
+ * Return: None
+ */
+void wlan_hdd_p2p_unregister_legacy_cb(void);
 
 /**
  * hdd_set_p2p_noa_fill_params() - Convert P2P NOA params to usecs and assign to

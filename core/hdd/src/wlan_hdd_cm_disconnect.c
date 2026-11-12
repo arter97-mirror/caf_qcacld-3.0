@@ -23,6 +23,7 @@
  */
 
 #include "wlan_hdd_main.h"
+#include "wlan_hdd_n79_coex.h"
 #include "wlan_hdd_object_manager.h"
 #include "wlan_hdd_trace.h"
 #include <osif_cm_req.h>
@@ -56,6 +57,9 @@
 #include "hif_main.h"
 #endif
 #include "wlan_mlo_mgr_public_api.h"
+#ifdef WLAN_FEATURE_11BN_SMD
+#include "wlan_smd_roam.h"
+#endif
 
 void hdd_handle_disassociation_event(struct wlan_hdd_link_info *link_info,
 				     struct qdf_mac_addr *peer_macaddr)
@@ -134,7 +138,8 @@ static void hdd_cm_print_bss_info(struct hdd_station_ctx *hdd_sta_ctx)
  * @link_info: Link info pointer in HDD adapter
  * @sta_ctx: pointer to struct hdd_station_ctx
  * @mac_addr: pointer to AP mld addr if MLO deflink. Otherwise pointer to
- *	      AP BSSID.
+ *	      AP BSSID. Also fires for link switch to update IPA WAN rules
+ *	      for the old assoc link even after deflink has been updated.
  *
  * This function handles STA MLO connection and only deflink information
  * is registered to IPA component for STA_DISCONNECT event.
@@ -146,10 +151,12 @@ static bool hdd_handle_ipa_sta_mlo_disconn(struct wlan_hdd_link_info *link_info,
 					   struct hdd_station_ctx *sta_ctx,
 					   uint8_t **mac_addr)
 {
+	struct wlan_objmgr_vdev *vdev = link_info->vdev;
 	struct qdf_mac_addr mac = {0};
 
-	if (wlan_vdev_mlme_is_mlo_vdev(link_info->vdev)) {
-		if (WLAN_HDD_IS_DEFLINK(link_info)) {
+	if (wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+		if (WLAN_HDD_IS_DEFLINK(link_info) ||
+		    wlan_vdev_mlme_is_mlo_link_switch_in_progress(vdev)) {
 			qdf_mem_copy(&mac, &sta_ctx->conn_info.mld_addr,
 				     QDF_MAC_ADDR_SIZE);
 			*mac_addr = sta_ctx->conn_info.mld_addr.bytes;
@@ -220,6 +227,11 @@ __hdd_cm_disconnect_handler_pre_user_update(struct wlan_hdd_link_info *link_info
 
 	hdd_wmm_dscp_initial_state(adapter);
 	wlan_deregister_txrx_packetdump(OL_TXRX_PDEV_ID);
+
+	if (adapter->user_nss_ctx) {
+		qdf_mem_free(adapter->user_nss_ctx);
+		adapter->user_nss_ctx = NULL;
+	}
 
 	hdd_place_marker(adapter, "DISCONNECTED", NULL);
 }
@@ -294,17 +306,18 @@ __hdd_cm_disconnect_handler_post_user_update(struct wlan_hdd_link_info *link_inf
 	mac_handle = hdd_ctx->mac_handle;
 	sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(link_info);
 
-	if (mlo_mgr_optimized_link_switch_in_progress(hdd_ctx->psoc,
-						      link_info->vdev))
+	if (mlo_mgr_optimized_link_switch_in_progress(hdd_ctx->psoc, vdev))
 		return;
 
 	/* update P2P connection status */
 	ucfg_p2p_status_disconnect(vdev);
 	hdd_cfr_disconnect(vdev);
 
-	ucfg_cm_ft_reset(vdev);
-	ucfg_cm_reset_key(hdd_ctx->pdev, link_info->vdev_id);
-	hdd_clear_roam_profile_ie(adapter);
+	if (!is_link_switch) {
+		ucfg_cm_ft_reset(vdev);
+		ucfg_cm_reset_key(hdd_ctx->pdev, link_info->vdev_id);
+		hdd_clear_roam_profile_ie(adapter);
+	}
 	wlan_hdd_reset_bcn_rssi_history_stats(link_info);
 
 	if (adapter->device_mode == QDF_STA_MODE)
@@ -378,6 +391,7 @@ __hdd_cm_disconnect_handler_post_user_update(struct wlan_hdd_link_info *link_inf
 	wlan_mlme_set_ext_mld_cap_supp(hdd_ctx->psoc, false);
 	/* Clear psoc MLO config that includes partner link info */
 	wlan_cm_clear_mlo_allowed_bss_links(hdd_ctx->psoc);
+	hdd_n79_coex_sta_disconnect(hdd_ctx, vdev);
 }
 
 #ifdef WLAN_FEATURE_MSCS
@@ -741,6 +755,7 @@ hdd_cm_disconnect_complete_post_user_update(struct wlan_objmgr_vdev *vdev,
 	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
 	struct hdd_adapter *adapter;
 	struct wlan_hdd_link_info *link_info;
+	struct wlan_channel *des_chan = vdev->vdev_mlme.des_chan;
 
 	if (!hdd_ctx) {
 		hdd_err("hdd_ctx is NULL");
@@ -783,6 +798,11 @@ hdd_cm_disconnect_complete_post_user_update(struct wlan_objmgr_vdev *vdev,
 		ucfg_mlme_set_ml_link_control_mode(
 				hdd_ctx->psoc,
 				vdev->vdev_objmgr.vdev_id, 0);
+
+	if (des_chan)
+		hdd_send_gvp_oper_ctrl_event(hdd_ctx,
+					     vdev->vdev_mlme.des_chan->ch_freq,
+					     adapter->device_mode, false);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -851,6 +871,30 @@ QDF_STATUS hdd_cm_disconnect_complete(struct wlan_objmgr_vdev *vdev,
 	}
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static bool hdd_cm_smd_roam_skip_netif_stop(struct wlan_objmgr_vdev *vdev,
+					    enum netif_action_type action)
+{
+	if (action != WLAN_STOP_ALL_NETIF_QUEUE)
+		return false;
+
+	if (smd_is_roaming_in_progress(vdev)) {
+		hdd_debug("vdev %d: skip netif queue stop for SMD roam",
+			  wlan_vdev_get_id(vdev));
+		return true;
+	}
+
+	return false;
+}
+#else
+static inline bool
+hdd_cm_smd_roam_skip_netif_stop(struct wlan_objmgr_vdev *vdev,
+				enum netif_action_type action)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 QDF_STATUS hdd_cm_netif_queue_control(struct wlan_objmgr_vdev *vdev,
 				      enum netif_action_type action,
 				      enum netif_reason_type reason)
@@ -868,6 +912,9 @@ QDF_STATUS hdd_cm_netif_queue_control(struct wlan_objmgr_vdev *vdev,
 		hdd_err("adapter is NULL for vdev %d", wlan_vdev_get_id(vdev));
 		return QDF_STATUS_E_INVAL;
 	}
+
+	if (hdd_cm_smd_roam_skip_netif_stop(vdev, action))
+		return QDF_STATUS_SUCCESS;
 
 	wlan_hdd_netif_queue_control(link_info->adapter, action, reason);
 

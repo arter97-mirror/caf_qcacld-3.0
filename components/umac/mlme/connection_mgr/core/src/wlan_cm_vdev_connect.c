@@ -638,6 +638,27 @@ static void cm_diag_fill_wapi_auth_type(uint8_t *auth_type, uint32_t akm)
 		*auth_type = AUTH_WAPI_PSK;
 }
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static bool cm_diag_fill_11bi_auth_type(uint8_t *auth_type,
+					uint32_t authmodeset)
+{
+	if (QDF_HAS_PARAM(authmodeset, WLAN_CRYPTO_AUTH_EPPKE)) {
+		*auth_type = AUTH_EPPKE;
+		return true;
+	}
+	if (QDF_HAS_PARAM(authmodeset, WLAN_CRYPTO_AUTH_8021X_IN_AUTH)) {
+		*auth_type = AUTH_1X_OVER_AUTH;
+		return true;
+	}
+	return false;
+}
+#else
+static inline bool cm_diag_fill_11bi_auth_type(uint8_t *auth_type,
+					       uint32_t authmodeset)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
 static void cm_diag_get_auth_type(uint8_t *auth_type,
 				  uint32_t authmodeset, uint32_t akm,
 				  uint32_t ucastcipherset)
@@ -668,6 +689,9 @@ static void cm_diag_get_auth_type(uint8_t *auth_type,
 		*auth_type = AUTH_SHARED;
 		return;
 	}
+
+	if (cm_diag_fill_11bi_auth_type(auth_type, authmodeset))
+		return;
 
 	if (QDF_HAS_PARAM(authmodeset, WLAN_CRYPTO_AUTH_8021X) ||
 	    QDF_HAS_PARAM(authmodeset, WLAN_CRYPTO_AUTH_RSNA) ||
@@ -714,6 +738,32 @@ cm_connect_success_diag(struct wlan_mlme_psoc_ext_obj *mlme_obj,
 		     sizeof(host_event_wlan_status_payload_type));
 	WLAN_HOST_DIAG_EVENT_REPORT(&connect_status, EVENT_WLAN_STATUS_V2);
 }
+
+#ifdef WLAN_FEATURE_11BN_SMD
+static void cm_print_smd_info(struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct smd_context *smd_ctx;
+
+	if (!wlan_vdev_mlme_is_mlo_vdev(vdev))
+		return;
+
+	mlo_dev_ctx = wlan_vdev_get_mlo_dev_ctx(vdev);
+	if (!mlo_dev_ctx || !mlo_dev_ctx->smd_ctx)
+		return;
+
+	smd_ctx = mlo_dev_ctx->smd_ctx;
+	if (qdf_is_macaddr_zero(&smd_ctx->smd_identifier))
+		return;
+
+	mlme_nofl_debug("smd_mac_addr:" QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(smd_ctx->smd_identifier.bytes));
+}
+#else
+static void cm_print_smd_info(struct wlan_objmgr_vdev *vdev)
+{
+}
+#endif
 
 #ifdef WLAN_FEATURE_11BE_MLO
 static void cm_print_mlo_info(struct wlan_objmgr_vdev *vdev)
@@ -863,6 +913,7 @@ void cm_connect_info(struct wlan_objmgr_vdev *vdev, bool connect_success,
 			conn_stats.qos_capability,
 			(conn_stats.result_code ? "yes" : "no"));
 	cm_print_mlo_info(vdev);
+	cm_print_smd_info(vdev);
 	mlme_nofl_debug("+---------CONNECTION INFO END------------+");
 
 	WLAN_HOST_DIAG_EVENT_REPORT(&conn_stats, EVENT_WLAN_CONN_STATS_V2);
@@ -1433,6 +1484,7 @@ cm_handle_connect_req(struct wlan_objmgr_vdev *vdev,
 	QDF_STATUS status;
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_mlme_psoc_ext_obj *mlme_obj;
+	struct rso_config *rso_cfg;
 
 	if (!vdev || !req)
 		return QDF_STATUS_E_FAILURE;
@@ -1447,6 +1499,23 @@ cm_handle_connect_req(struct wlan_objmgr_vdev *vdev,
 	mlme_obj = mlme_get_psoc_ext_obj(psoc);
 	if (!mlme_obj)
 		return QDF_STATUS_E_INVAL;
+
+	/*
+	 * Re-apply the psoc-level BTM disable cache into rso_cfg on every
+	 * connect request. This handles the case where the vdev was
+	 * destroyed and recreated (e.g. MAC address randomization) after
+	 * the vendor command set the flag, causing wlan_cm_rso_config_init
+	 * to have already restored it; but also covers any edge case where
+	 * the flag may not yet be reflected in rso_cfg.
+	 */
+	if (mlme_obj->cfg.lfr.disable_btm_cfg) {
+		rso_cfg = wlan_cm_get_rso_config(vdev);
+		if (rso_cfg) {
+			mlme_debug(CM_PREFIX_FMT "restore disable_btm_cfg into rso_cfg",
+				   CM_PREFIX_REF(req->vdev_id, req->cm_id));
+			rso_cfg->is_disable_btm = true;
+		}
+	}
 
 	join_req = qdf_mem_malloc(sizeof(*join_req));
 	if (!join_req)
@@ -1570,6 +1639,7 @@ static void cm_process_connect_complete(struct wlan_objmgr_psoc *psoc,
 	int32_t ucast_cipher, akm;
 	uint32_t key_interval;
 	struct element_info *bcn_probe_rsp = &rsp->connect_ies.bcn_probe_rsp;
+	bool is_link_switch = rsp->cm_id & CM_ID_LSWITCH_BIT;
 
 	if (bcn_probe_rsp->ptr &&
 	    bcn_probe_rsp->len > sizeof(struct wlan_frame_hdr)) {
@@ -1579,9 +1649,11 @@ static void cm_process_connect_complete(struct wlan_objmgr_psoc *psoc,
 				     bcn_probe_rsp->ptr +
 				     sizeof(struct wlan_frame_hdr));
 	}
+
 	akm = wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_KEY_MGMT);
-	if (QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_SAE) ||
-	    QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_SAE_EXT_KEY)) {
+	if (!is_link_switch &&
+	    (QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_SAE) ||
+	     QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_SAE_EXT_KEY))) {
 		mlme_debug("Update the MDID in PMK cache for FT-SAE case");
 		cm_update_pmk_cache_ft(psoc, vdev_id, NULL);
 	}
@@ -1940,6 +2012,29 @@ bool cm_is_vdevid_connected(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id)
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
 
 	return connected;
+}
+
+bool cm_is_vdevid_roaming(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id)
+{
+	struct wlan_objmgr_vdev *vdev;
+	bool roaming;
+	enum QDF_OPMODE opmode;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(pdev, vdev_id,
+						    WLAN_MLME_CM_ID);
+	if (!vdev) {
+		mlme_err("vdev %d: vdev not found", vdev_id);
+		return false;
+	}
+	opmode = wlan_vdev_mlme_get_opmode(vdev);
+	if (opmode != QDF_STA_MODE && opmode != QDF_P2P_CLIENT_MODE) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+		return false;
+	}
+	roaming = cm_is_vdev_roaming(vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+
+	return roaming;
 }
 
 bool cm_is_vdevid_active(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id)

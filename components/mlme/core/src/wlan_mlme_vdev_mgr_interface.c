@@ -28,6 +28,7 @@
 #include "lim_types.h"
 #include <include/wlan_mlme_cmn.h>
 #include <../../core/src/vdev_mgr_ops.h>
+#include "wlan_vdev_mgr_utils_api.h"
 #include "wlan_psoc_mlme_api.h"
 #include "target_if_cm_roam_offload.h"
 #include "wlan_crypto_global_api.h"
@@ -195,8 +196,19 @@ static QDF_STATUS sta_mlme_vdev_start_send(struct vdev_mlme_obj *vdev_mlme,
 					   uint16_t event_data_len,
 					   void *event_data)
 {
+	mac_handle_t mac_handle;
+
 	mlme_legacy_debug("vdev id = %d ",
 			  vdev_mlme->vdev->vdev_objmgr.vdev_id);
+
+	wlan_util_vdev_mlme_reset_ratemask_params(vdev_mlme);
+
+	mac_handle = cds_get_context(QDF_MODULE_ID_SME);
+	if (mac_handle)
+		sme_reset_auto_rate_he_sgi_ltf(
+				mac_handle,
+				vdev_mlme->vdev->vdev_objmgr.vdev_id);
+
 	return lim_sta_mlme_vdev_start_send(vdev_mlme, event_data_len,
 					    event_data);
 }
@@ -895,9 +907,11 @@ static QDF_STATUS ap_mlme_vdev_disconnect_peers(struct vdev_mlme_obj *vdev_mlme,
 						uint16_t data_len, void *data,
 						bool is_disconnect_legacy_only)
 {
-	mlme_legacy_debug("vdev id = %d ",
-			  vdev_mlme->vdev->vdev_objmgr.vdev_id);
-	return lim_ap_mlme_vdev_disconnect_peers(vdev_mlme, data_len, data);
+	mlme_legacy_debug("vdev id = %d is_disconnect_legacy_only %d",
+			  vdev_mlme->vdev->vdev_objmgr.vdev_id,
+			  is_disconnect_legacy_only);
+	return lim_ap_mlme_vdev_disconnect_peers(vdev_mlme, data_len, data,
+						 is_disconnect_legacy_only);
 }
 
 /**
@@ -1830,21 +1844,14 @@ static void mlme_ext_handler_destroy(struct vdev_mlme_obj *vdev_mlme)
 
 	qdf_mem_common_free(vdev_mlme->ext_vdev_ptr->mlme_roam);
 	qdf_runtime_lock_deinit(
-		&vdev_mlme->ext_vdev_ptr->bss_color_change_runtime_lock);
-	qdf_wake_lock_destroy(
-		&vdev_mlme->ext_vdev_ptr->bss_color_change_wakelock);
-	qdf_runtime_lock_deinit(
 		&vdev_mlme->ext_vdev_ptr->disconnect_runtime_lock);
-	qdf_runtime_lock_deinit(
-			&vdev_mlme->ext_vdev_ptr->peer_set_key_rt_wakelock);
-	qdf_wake_lock_destroy(
-		&vdev_mlme->ext_vdev_ptr->peer_set_key_wakelock);
-	qdf_atomic_set(&vdev_mlme->ext_vdev_ptr->set_key_wakelock_counter, 0);
 	mlme_free_peer_disconnect_ies(vdev_mlme->vdev);
 	mlme_free_sae_auth_retry(vdev_mlme->vdev);
 	mlme_deinit_wait_for_key_timer(&vdev_mlme->ext_vdev_ptr->wait_key_timer);
 	mlme_free_fils_info(&vdev_mlme->ext_vdev_ptr->connect_info);
 	mlme_cm_free_roam_stats_info(vdev_mlme->ext_vdev_ptr);
+	/* Scrub KCK key material before the backing memory is freed */
+	wlan_mlme_clear_kck(vdev_mlme->vdev);
 	qdf_mem_common_free(vdev_mlme->ext_vdev_ptr);
 	vdev_mlme->ext_vdev_ptr = NULL;
 }
@@ -1893,6 +1900,7 @@ QDF_STATUS vdevmgr_mlme_ext_hdl_destroy(struct vdev_mlme_obj *vdev_mlme)
 {
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	uint8_t vdev_id;
+	struct wlan_objmgr_psoc *psoc;
 
 	vdev_id = vdev_mlme->vdev->vdev_objmgr.vdev_id;
 	mlme_legacy_debug("Sending vdev delete to firmware for vdev id = %d ",
@@ -1901,9 +1909,13 @@ QDF_STATUS vdevmgr_mlme_ext_hdl_destroy(struct vdev_mlme_obj *vdev_mlme)
 	if (!vdev_mlme->ext_vdev_ptr)
 		return status;
 
+	psoc = wlan_vdev_get_psoc(vdev_mlme->vdev);
+	wlan_objmgr_psoc_vdev_id_set_defer_clear(psoc, vdev_id, true);
+
 	status = vdev_mgr_delete_send(vdev_mlme);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		mlme_err("Failed to send vdev delete to firmware");
+		wlan_objmgr_psoc_vdev_id_set_defer_clear(psoc, vdev_id, false);
 		mlme_wma_vdev_detach_handler(vdev_id);
 	}
 
@@ -1939,7 +1951,7 @@ QDF_STATUS vdevmgr_mlme_ext_hdl_create(struct vdev_mlme_obj *vdev_mlme)
 		vdev_mlme->ext_vdev_ptr->mlme_roam =
 			qdf_mem_common_alloc(sizeof(struct wlan_mlme_roam));
 		if (!vdev_mlme->ext_vdev_ptr->mlme_roam) {
-			qdf_mem_free(vdev_mlme->ext_vdev_ptr);
+			qdf_mem_common_free(vdev_mlme->ext_vdev_ptr);
 			vdev_mlme->ext_vdev_ptr = NULL;
 			return QDF_STATUS_E_NOMEM;
 		}
@@ -1954,11 +1966,6 @@ QDF_STATUS vdevmgr_mlme_ext_hdl_create(struct vdev_mlme_obj *vdev_mlme)
 	mlme_init_wait_for_key_timer(vdev_mlme->vdev,
 				     &vdev_mlme->ext_vdev_ptr->wait_key_timer);
 
-	qdf_wake_lock_create(
-			&vdev_mlme->ext_vdev_ptr->bss_color_change_wakelock,
-			"bss_color_change_wakelock");
-	qdf_runtime_lock_init(
-		&vdev_mlme->ext_vdev_ptr->bss_color_change_runtime_lock);
 	qdf_runtime_lock_init(
 		&vdev_mlme->ext_vdev_ptr->disconnect_runtime_lock);
 
@@ -1974,12 +1981,6 @@ QDF_STATUS vdevmgr_mlme_ext_hdl_create(struct vdev_mlme_obj *vdev_mlme)
 		mlme_ext_handler_destroy(vdev_mlme);
 		return status;
 	}
-
-	qdf_atomic_init(&vdev_mlme->ext_vdev_ptr->set_key_wakelock_counter);
-	qdf_wake_lock_create(&vdev_mlme->ext_vdev_ptr->peer_set_key_wakelock,
-			     "peer_set_key");
-	qdf_runtime_lock_init(
-			&vdev_mlme->ext_vdev_ptr->peer_set_key_rt_wakelock);
 
 	status = vdev_mgr_create_send(vdev_mlme);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -2119,6 +2120,9 @@ static QDF_STATUS mon_mlme_vdev_disconnect_peers(
 
 	mlme_legacy_debug("vdev id = %d",
 			  vdev_mlme->vdev->vdev_objmgr.vdev_id);
+#ifdef DRIVER_PASSTHRU_MODE
+	lim_passthru_mlme_vdev_disconnect_peers(vdev_mlme, data_len, data);
+#endif
 	return wlan_vdev_mlme_sm_deliver_evt(
 				vdev_mlme->vdev,
 				WLAN_VDEV_SM_EV_DISCONNECT_COMPLETE,
@@ -2200,6 +2204,8 @@ vdevmgr_vdev_delete_rsp_handle(struct wlan_objmgr_psoc *psoc,
 			       struct vdev_delete_response *rsp)
 {
 	mlme_legacy_debug("vdev id = %d ", rsp->vdev_id);
+	wlan_objmgr_psoc_vdev_id_clear_map(psoc, rsp->vdev_id);
+
 	return wma_vdev_detach_callback(rsp);
 }
 
@@ -2907,5 +2913,6 @@ static struct mlo_mlme_ext_ops mlo_ext_ops = {
 	.mlo_mlme_ext_teardown_tdls = wlan_tdls_teardown_links_for_non_dbs,
 	.mlo_mlme_ext_link_add_join_continue = lim_mlo_link_add_join_continue,
 	.mlo_mlme_ext_link_add_fetch_nss = lim_mlo_link_add_fetch_nss,
+	.mlo_mlme_ext_get_cb_mode_for_freq = lim_mlo_get_cb_mode_for_freq,
 };
 #endif

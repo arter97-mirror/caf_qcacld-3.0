@@ -63,6 +63,10 @@
 #include "wlan_mlme_public_struct.h"
 #include <wlan_mlo_mgr_link_switch.h>
 #include "wlan_policy_mgr_i.h"
+#include "wlan_mlo_mgr_peer.h"
+#ifdef WLAN_FEATURE_11BI_SECURITY
+#include "wlan_crypto_global_api.h"
+#endif
 
 void lim_send_sme_rsp(struct mac_context *mac_ctx, uint16_t msg_type,
 		      tSirResultCodes result_code, uint8_t vdev_id)
@@ -365,6 +369,34 @@ static inline void lim_free_tspec_ie(struct pe_session *pe_session)
 {}
 #endif
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static void
+lim_set_assoc_encrypted(struct pe_session *pe_session,
+			struct wlan_cm_connect_resp *connect_rsp,
+			QDF_STATUS connect_status)
+{
+	int32_t auth_mode;
+
+	if (!pe_session->assoc_rsp_protected ||
+	    !QDF_IS_STATUS_SUCCESS(connect_status))
+		return;
+
+	auth_mode = wlan_crypto_get_param(pe_session->vdev,
+					  WLAN_CRYPTO_PARAM_AUTH_MODE);
+	if (auth_mode >= 0 &&
+	    (QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_EPPKE) ||
+	     QDF_HAS_PARAM(auth_mode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH)))
+		connect_rsp->is_assoc_encrypted = true;
+}
+#else
+static inline void
+lim_set_assoc_encrypted(struct pe_session *pe_session,
+			struct wlan_cm_connect_resp *connect_rsp,
+			QDF_STATUS connect_status)
+{
+}
+#endif
+
 static QDF_STATUS
 lim_cm_prepare_join_rsp_from_pe_session(struct mac_context *mac_ctx,
 					struct pe_session *pe_session,
@@ -428,6 +460,7 @@ lim_cm_prepare_join_rsp_from_pe_session(struct mac_context *mac_ctx,
 		qdf_mem_copy(connect_ie->assoc_rsp.ptr, pe_session->assocRsp,
 			     connect_ie->assoc_rsp.len);
 	}
+	lim_set_assoc_encrypted(pe_session, connect_rsp, connect_status);
 	connect_rsp->is_wps_connection = pe_session->wps_registration;
 	connect_rsp->is_osen_connection = pe_session->isOSENConnection;
 
@@ -453,9 +486,15 @@ lim_cm_prepare_join_rsp_from_pe_session(struct mac_context *mac_ctx,
 		lim_send_smps_intolerent(mac_ctx, pe_session, bcn_len, bcn_ptr);
 		rsp->uapsd_mask = pe_session->gUapsdPerAcBitmask;
 
-		mlo_mgr_update_link_status_code(pe_session->vdev,
-						wlan_vdev_get_link_id(pe_session->vdev),
-						STATUS_SUCCESS);
+		/* Link ID is valid only for MLO connections; skip for
+		 * single link connections where no link ID is assigned.
+		 */
+		if (wlan_vdev_get_link_id(pe_session->vdev) !=
+		    WLAN_LINK_ID_INVALID)
+			mlo_mgr_update_link_status_code(
+					pe_session->vdev,
+					wlan_vdev_get_link_id(pe_session->vdev),
+					STATUS_SUCCESS);
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -2082,6 +2121,7 @@ static bool lim_sta_follow_csa(struct pe_session *session_entry,
 {
 	enum phy_ch_width max_ch_width, assoc_ch_width;
 	struct mlme_legacy_priv *mlme_priv;
+	struct wlan_objmgr_pdev *pdev;
 
 	if (session_entry->curr_op_freq == csa_params->csa_chan_freq &&
 	    session_entry->ch_width == ch_params.ch_width &&
@@ -2094,12 +2134,20 @@ static bool lim_sta_follow_csa(struct pe_session *session_entry,
 		}
 		assoc_ch_width =
 			mlme_priv->connect_info.assoc_chan_info.assoc_ch_width;
-		max_ch_width = wlan_mlme_get_max_bw();
-		if (assoc_ch_width == CH_WIDTH_80MHZ &&
-		    ch_params.ch_width == CH_WIDTH_160MHZ &&
-		    max_ch_width >= CH_WIDTH_160MHZ) {
-			pe_debug("BW upgrade %d->%d",
-				 assoc_ch_width,
+
+		pdev = wlan_vdev_get_pdev(session_entry->vdev);
+		if (!pdev) {
+			pe_err("null pdev");
+			return false;
+		}
+		max_ch_width = wlan_get_bw_for_mcs_set(assoc_ch_width,
+						session_entry->dot11mode, pdev,
+						lim_ch_switch->sw_target_freq, 0);
+
+		/* Allow CSA if it represents a bandwidth upgrade */
+		if (assoc_ch_width < ch_params.ch_width &&
+		    max_ch_width >= ch_params.ch_width) {
+			pe_debug("BW upgrade %d->%d", assoc_ch_width,
 				 ch_params.ch_width);
 		} else {
 			pe_debug("Ignore CSA, no change in ch, bw and puncture");
@@ -2272,7 +2320,7 @@ void lim_handle_sta_csa_param(struct mac_context *mac_ctx,
 
 	lim_update_tdls_set_state_for_fw(session_entry, false);
 	lim_delete_tdls_peers(mac_ctx, session_entry,
-			      TDLS_PEER_DEL_REASON_NONE);
+			      TDLS_PEER_DEL_REASON_CSA);
 
 	lim_ch_switch->switchMode = csa_params->switch_mode;
 	/* timer already started by firmware, switch immediately */

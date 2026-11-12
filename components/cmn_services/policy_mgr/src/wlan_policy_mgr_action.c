@@ -48,6 +48,7 @@
 #include "wlan_cm_roam_api.h"
 #include "wlan_ll_sap_api.h"
 #include "target_if_cm_roam_offload.h"
+#include "wlan_p2p_ucfg_api.h"
 
 enum policy_mgr_conc_next_action (*policy_mgr_get_current_pref_hw_mode_ptr)
 	(struct wlan_objmgr_psoc *psoc);
@@ -255,37 +256,58 @@ QDF_STATUS policy_mgr_pdev_set_hw_mode(struct wlan_objmgr_psoc *psoc,
 /**
  * policy_mgr_get_sap_bw() - get current SAP bandwidth
  * @psoc: Pointer to psoc
+ * @get_max_bw: if true, return the maximum BW among all 6 GHz SAPs
+ * (downgrade check); if false, return the minimum BW (upgrade check).
  * @bw: Buffer to update the bandwidth
+ * @sel_vdev_id: Optional buffer to store the vdev_id of the selected SAP
+ * (max-BW SAP for downgrade, min-BW SAP for upgrade). May be NULL.
  *
- * Get the current SAP bandwidth. This API supports only single SAP
- * concurrencies and doesn't cover multi SAP(e.g. SAP+SAP).
+ * Get the operating bandwidth across all active 6 GHz SAP connections.
+ * Supports multi-SAP concurrencies including ML AP scenarios where each
+ * link vdev is a separate PM_SAP_MODE entry.
  *
  * return : QDF_STATUS
  */
 static QDF_STATUS
-policy_mgr_get_sap_bw(struct wlan_objmgr_psoc *psoc, enum phy_ch_width *bw)
+policy_mgr_get_sap_bw(struct wlan_objmgr_psoc *psoc, bool get_max_bw,
+		      enum phy_ch_width *bw, uint8_t *sel_vdev_id)
 {
 	uint32_t freq_list[MAX_NUMBER_OF_CONC_CONNECTIONS + 1];
 	uint8_t vdev_id_list[MAX_NUMBER_OF_CONC_CONNECTIONS + 1];
+	uint32_t count, i;
 	struct wlan_objmgr_vdev *vdev;
+	enum phy_ch_width sap_bw;
+	bool found = false;
 
-	if (policy_mgr_get_mode_specific_conn_info(psoc, &freq_list[0],
-						   &vdev_id_list[0],
-						   PM_SAP_MODE) != 1 ||
-	    !WLAN_REG_IS_6GHZ_CHAN_FREQ(freq_list[0]))
-		return QDF_STATUS_E_NOSUPPORT;
+	count = policy_mgr_get_mode_specific_conn_info(psoc, &freq_list[0],
+						       &vdev_id_list[0],
+						       PM_SAP_MODE);
+	for (i = 0; i < count; i++) {
+		if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(freq_list[i]))
+			continue;
 
-	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id_list[0],
-						    WLAN_POLICY_MGR_ID);
-	if (!vdev) {
-		policy_mgr_err("vdev %d is NULL", vdev_id_list[0]);
-		return QDF_STATUS_E_INVAL;
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc,
+							    vdev_id_list[i],
+							    WLAN_POLICY_MGR_ID);
+		if (!vdev) {
+			policy_mgr_err("vdev %d is NULL", vdev_id_list[i]);
+			return QDF_STATUS_E_INVAL;
+		}
+
+		sap_bw = wlan_mlme_get_ap_oper_ch_width(vdev);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
+
+		if (!found ||
+		    (get_max_bw && sap_bw > *bw) ||
+		    (!get_max_bw && sap_bw < *bw)) {
+			*bw = sap_bw;
+			if (sel_vdev_id)
+				*sel_vdev_id = vdev_id_list[i];
+			found = true;
+		}
 	}
 
-	*bw = wlan_mlme_get_ap_oper_ch_width(vdev);
-	wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
-
-	return QDF_STATUS_SUCCESS;
+	return found ? QDF_STATUS_SUCCESS : QDF_STATUS_E_NOSUPPORT;
 }
 
 /**
@@ -310,6 +332,8 @@ policy_mgr_get_sap_ch_width_update_action(struct wlan_objmgr_psoc *psoc,
 	enum phy_ch_width cur_bw, original_bw;
 	qdf_freq_t freq_list[MAX_NUMBER_OF_CONC_CONNECTIONS + 1];
 	uint8_t vdev_id_list[MAX_NUMBER_OF_CONC_CONNECTIONS + 1];
+	uint8_t sel_vdev_id = WLAN_INVALID_VDEV_ID;
+	uint32_t sap_cnt, sap_idx, i;
 	bool eht_capab = false;
 
 	/*
@@ -320,14 +344,28 @@ policy_mgr_get_sap_ch_width_update_action(struct wlan_objmgr_psoc *psoc,
 	if (QDF_IS_STATUS_ERROR(wlan_psoc_mlme_get_11be_capab(psoc,
 							      &eht_capab)) ||
 	    !eht_capab ||
-	    QDF_IS_STATUS_ERROR(policy_mgr_get_sap_bw(psoc, &cur_bw)) ||
+	    QDF_IS_STATUS_ERROR(policy_mgr_get_sap_bw(psoc, !!ch_freq, &cur_bw,
+						      &sel_vdev_id)) ||
 	    cur_bw < CH_WIDTH_160MHZ)
 		return;
 
-	policy_mgr_get_mode_specific_conn_info(psoc, &freq_list[0],
-					       &vdev_id_list[0], PM_SAP_MODE);
+	sap_cnt = policy_mgr_get_mode_specific_conn_info(psoc, &freq_list[0],
+							 &vdev_id_list[0],
+							 PM_SAP_MODE);
 
-	original_bw = policy_mgr_get_bw_by_session_id(psoc, vdev_id_list[0]);
+	/* Find the index matching the selected SAP (max-BW for downgrade,
+	 * min-BW for upgrade). Default to first entry if not found.
+	 */
+	sap_idx = 0;
+	for (i = 0; i < sap_cnt; i++) {
+		if (vdev_id_list[i] == sel_vdev_id) {
+			sap_idx = i;
+			break;
+		}
+	}
+
+	original_bw = policy_mgr_get_bw_by_session_id(psoc,
+						      vdev_id_list[sap_idx]);
 
 	if (cur_bw == CH_WIDTH_320MHZ && ch_freq &&
 	    policy_mgr_is_conn_lead_to_bw_downgrade(psoc, vdev_id, ch_freq,
@@ -336,8 +374,8 @@ policy_mgr_get_sap_ch_width_update_action(struct wlan_objmgr_psoc *psoc,
 	else if (cur_bw == CH_WIDTH_160MHZ &&
 		 !ch_freq &&
 		 !policy_mgr_is_conn_lead_to_bw_downgrade(psoc,
-							  vdev_id_list[0],
-							  freq_list[0],
+							  vdev_id_list[sap_idx],
+							  freq_list[sap_idx],
 							  cur_bw) &&
 		 (reason &&
 		  (*reason == POLICY_MGR_UPDATE_REASON_TIMER_START ||
@@ -345,7 +383,8 @@ policy_mgr_get_sap_ch_width_update_action(struct wlan_objmgr_psoc *psoc,
 		 original_bw == CH_WIDTH_320MHZ)
 		*next_action = PM_UPGRADE_BW;
 
-	policy_mgr_debug("cur_bw %d original bw %d next action %d reason %d",
+	policy_mgr_debug("vdev %d cur_bw %d original bw %d next action %d reason %d",
+			 vdev_id_list[sap_idx],
 			 cur_bw, original_bw, *next_action,
 			 reason ? (*reason) : 255);
 }
@@ -605,9 +644,6 @@ QDF_STATUS policy_mgr_update_connection_info(struct wlan_objmgr_psoc *psoc,
 
 	ml_nlink_conn_change_notify(
 		psoc, vdev_id, ml_nlink_connection_updated_evt, NULL);
-
-	if (op_mode == QDF_STA_MODE)
-		policy_mgr_check_and_disconnect_gc_on_last_dfs_freq(psoc);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -1300,8 +1336,9 @@ policy_mgr_check_for_hw_mode_change(struct wlan_objmgr_psoc *psoc,
 		policy_mgr_stop_opportunistic_timer(psoc);
 		wlan_psoc_mlme_get_11be_capab(psoc, &eht_capab);
 		if (eht_capab &&
-		    QDF_IS_STATUS_SUCCESS(policy_mgr_get_sap_bw(psoc,
-								&cur_bw)) &&
+		    QDF_IS_STATUS_SUCCESS(policy_mgr_get_sap_bw(psoc, true,
+								&cur_bw,
+								NULL)) &&
 						cur_bw == CH_WIDTH_320MHZ &&
 		    !mlo_mgr_is_link_switch_in_progress(vdev))
 			check_sap_bw_downgrade = true;
@@ -2056,8 +2093,8 @@ bool policy_mgr_is_sap_safe_with_bw(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
-/* policy_mgr_check_go_restart_for_non_dbs() - is go restart required in
- * in non-DBS case after sta disconnection.
+/* policy_mgr_check_go_restart_on_dfs_or_indoor() - check if GO restart is
+ * required after STA disconnection when GO is on DFS or indoor channel.
  * @pm_ctx: pointer to policy_mgr_psoc_priv_obj.
  * @sta_count: STA count
  * @op_ch_freq_list: operating channel frequency list
@@ -2068,13 +2105,13 @@ bool policy_mgr_is_sap_safe_with_bw(struct wlan_objmgr_psoc *psoc,
  * Return: bool
  */
 static bool
-policy_mgr_check_go_restart_for_non_dbs(struct policy_mgr_psoc_priv_obj *pm_ctx,
-					uint32_t *intf_ch_freq,
-					uint32_t sta_count,
-					uint32_t *op_ch_freq_list,
-					uint8_t *vdev_id,
-					uint32_t cc_count,
-					uint32_t go_index_start)
+policy_mgr_check_go_restart_on_dfs_or_indoor(struct policy_mgr_psoc_priv_obj *pm_ctx,
+					     uint32_t *intf_ch_freq,
+					     uint32_t sta_count,
+					     uint32_t *op_ch_freq_list,
+					     uint8_t *vdev_id,
+					     uint32_t cc_count,
+					     uint32_t go_index_start)
 {
 	uint32_t i;
 	uint8_t cur_sap_vdev_id = INVALID_VDEV_ID;
@@ -2151,6 +2188,8 @@ bool policy_mgr_is_sap_restart_required_after_sta_disconnect(
 	uint32_t sta_count = 0;
 	enum policy_mgr_con_mode con_mode;
 	qdf_freq_t conc_ml_sap_user_freq = 0, conc_ml_sap_freq = 0;
+	bool is_6ghz_cap = false;
+	uint32_t pcl_24g_len = 0;
 
 	if (intf_ch_freq)
 		*intf_ch_freq = 0;
@@ -2190,26 +2229,25 @@ bool policy_mgr_is_sap_restart_required_after_sta_disconnect(
 							  PM_NDI_MODE,
 							  NULL);
 
-	if (!policy_mgr_is_hw_dbs_capable(psoc)) {
-		con_mode = policy_mgr_con_mode_by_vdev_id(psoc, sap_vdev_id);
-		if (con_mode == PM_P2P_GO_MODE &&
-		    sap_vdev_id != INVALID_VDEV_ID) {
-			if (sta_count && policy_mgr_go_scc_enforced(psoc))
-				return false;
-
-			if (policy_mgr_check_go_restart_for_non_dbs(pm_ctx,
-							     intf_ch_freq,
-							     sta_count,
-							     op_ch_freq_list,
-							     vdev_id,
-							     cc_count,
-							     go_index_start))
-				return true;
-		}
-
-		if (policy_mgr_get_connection_count(psoc) > 1)
+	con_mode = policy_mgr_con_mode_by_vdev_id(psoc, sap_vdev_id);
+	if (con_mode == PM_P2P_GO_MODE &&
+	    sap_vdev_id != INVALID_VDEV_ID) {
+		if (sta_count && policy_mgr_go_scc_enforced(psoc))
 			return false;
+
+		if (policy_mgr_check_go_restart_on_dfs_or_indoor(pm_ctx,
+								 intf_ch_freq,
+								 sta_count,
+								 op_ch_freq_list,
+								 vdev_id,
+								 cc_count,
+								 go_index_start))
+			return true;
 	}
+
+	if (!policy_mgr_is_hw_dbs_capable(psoc) &&
+	    policy_mgr_get_connection_count(psoc) > 1)
+		return false;
 
 	for (i = 0 ; i < cc_count; i++) {
 		if (sap_vdev_id != INVALID_VDEV_ID &&
@@ -2343,6 +2381,8 @@ user_freq_check:
 	pdev = wlan_vdev_get_pdev(vdev);
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
 
+	is_6ghz_cap = policy_mgr_get_ap_6ghz_capable(psoc, cur_sap_vdev_id,
+						     NULL);
 	for (i = 0; i < pcl_len; i++) {
 		if (pcl_channels[i] == curr_sap_freq)
 			continue;
@@ -2358,6 +2398,10 @@ user_freq_check:
 					      REG_CURRENT_PWR_MODE) ||
 		    !policy_mgr_is_safe_channel(psoc, pcl_channels[i]) ||
 		    wlan_reg_is_dfs_for_freq(pm_ctx->pdev, pcl_channels[i]))
+			continue;
+
+		if (!is_6ghz_cap &&
+		    WLAN_REG_IS_6GHZ_CHAN_FREQ(pcl_channels[i]))
 			continue;
 
 		/* SAP moved to 2.4 GHz, due to STA on DFS or Indoor where
@@ -2378,6 +2422,42 @@ user_freq_check:
 
 		new_sap_freq = pcl_channels[i];
 		break;
+	}
+
+	/*
+	 * No 5/6 GHz candidate survived (all DFS, unsafe, or 6 GHz-incapable
+	 * for this vdev). Fall back to a 2.4 GHz channel so the SAP/GO is
+	 * not left stranded on the DFS channel it was supposed to vacate.
+	 * Do not consider 2.4 GHz for an LL SAP vdev. PM_SCC_ON_24_CH_24G
+	 * orders an existing SCC 2.4 GHz channel first, so the first
+	 * surviving candidate is already SCC-preferred.
+	 */
+	if (!new_sap_freq &&
+	    !policy_mgr_is_vdev_ll_lt_sap(psoc, cur_sap_vdev_id)) {
+		status = policy_mgr_get_channel_list(
+					psoc, PM_SCC_ON_24_CH_24G,
+					mode, pcl_channels, pcl_weight,
+					QDF_ARRAY_SIZE(pcl_weight),
+					&pcl_24g_len);
+		if (QDF_IS_STATUS_SUCCESS(status)) {
+			for (i = 0; i < pcl_24g_len; i++) {
+				if (pcl_channels[i] == curr_sap_freq)
+					continue;
+
+				if (!wlan_reg_is_freq_enabled(
+							pdev, pcl_channels[i],
+							REG_CURRENT_PWR_MODE) ||
+				    !policy_mgr_is_safe_channel(
+							psoc, pcl_channels[i]))
+					continue;
+
+				new_sap_freq = pcl_channels[i];
+				break;
+			}
+		}
+		if (new_sap_freq)
+			policy_mgr_debug("No 5/6 GHz candidate for vdev %d, falling back to 2.4 GHz freq %u",
+					 cur_sap_vdev_id, new_sap_freq);
 	}
 out:
 	/* Restore the connection entry */
@@ -3756,6 +3836,17 @@ static void __policy_mgr_check_sta_ap_concurrent_ch_intf(
 	if (!cc_count) {
 		policy_mgr_err("Could not retrieve SAP/GO operating channel&vdevid");
 		goto end;
+	}
+
+	for (i = 0; i < cc_count; i++) {
+		if (ucfg_p2p_is_p2p_go_noa_in_progress(pm_ctx->pdev,
+						       vdev_id[i])) {
+			policy_mgr_debug("defer sap conc check, P2P GO vdev %d NOA in progress",
+					 vdev_id[i]);
+			qdf_delayed_work_start(&pm_ctx->sta_ap_intf_check_work,
+					       SAP_CONC_CHECK_DEFER_TIMEOUT_MS);
+			goto end;
+		}
 	}
 
 	/* When any STA/CLI is transition state, such as roaming or

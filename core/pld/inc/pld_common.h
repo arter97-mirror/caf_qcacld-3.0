@@ -1337,6 +1337,16 @@ int pld_force_wake_request_sync(struct device *dev, int timeout_us);
 int pld_exit_power_save(struct device *dev);
 
 /**
+ * pld_set_bmps() - Send BMPS_CTRL QMI to FW
+ * @dev: device
+ * @disable: true to disable BMPS, false to enable
+ *
+ * Return: 0 for success
+ *         Non zero failure code for errors
+ */
+int pld_set_bmps(struct device *dev, bool disable);
+
+/**
  * pld_is_device_awake() - Check if it's ready to access MMIO registers
  * @dev: device
  *
@@ -2312,7 +2322,7 @@ int pld_oem_event_smem_write(struct device *dev, int flags, const __u8 *data,
 
 #endif
 
-#ifdef CONFIG_DT_CPU_MASK_DP_INTR
+#ifdef FEATURE_DT_CPU_MASK_DP_INTR
 void pld_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
 					    unsigned int *cpumask);
 void pld_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
@@ -2328,6 +2338,16 @@ static inline void
 pld_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
 					    unsigned int *cpumask)
 {
+}
+#endif
+
+#ifdef WLAN_DP_NAPI_IPI_REDIRECT
+bool pld_get_napi_ipi_redirect_enabled(struct device *dev);
+#else
+static inline bool
+pld_get_napi_ipi_redirect_enabled(struct device *dev)
+{
+	return false;
 }
 #endif
 

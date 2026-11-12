@@ -299,6 +299,8 @@ extern enum policy_mgr_conc_next_action
  *                                  on same band
  * @min_tx_chains: Min number of Tx chains supported across all the HW modes
  * @min_rx_chains: Min number of Rx chains supported across all the HW modes
+ * @max_tx_chains: Max number of Tx chains supported across all the HW modes
+ * @max_rx_chains: Max number of Rx chains supported across all the HW modes
  * @sr_in_same_mac_conc: Enable/Disable SR in same MAC concurrency
  * @use_sap_original_bw: Enable/Disable sap original BW as default
  *                       BW when do restart
@@ -336,6 +338,8 @@ struct policy_mgr_cfg {
 	bool multi_sap_allowed_on_same_band;
 	uint8_t min_tx_chains;
 	uint8_t min_rx_chains;
+	uint8_t max_tx_chains;
+	uint8_t max_rx_chains;
 #ifdef WLAN_FEATURE_SR
 	bool sr_in_same_mac_conc;
 #endif
@@ -471,6 +475,16 @@ struct policy_mgr_psoc_priv_obj {
 #ifdef FEATURE_WLAN_CH_AVOID_EXT
 	uint32_t restriction_mask;
 #endif
+};
+
+/**
+ * enum chain_calc_type_t - Chain calculation type
+ * @CHAIN_CALC_MIN: Calculate minimum chains
+ * @CHAIN_CALC_MAX: Calculate maximum chains
+ */
+enum chain_calc_type_t {
+	CHAIN_CALC_MIN,
+	CHAIN_CALC_MAX
 };
 
 /**
@@ -1297,4 +1311,41 @@ void policy_mgr_dump_sap_mandatory(struct wlan_objmgr_vdev *vdev);
 enum hw_mode_bandwidth
 policy_mgr_get_connection_max_channel_width(struct wlan_objmgr_psoc *psoc);
 
+/**
+ * policy_mgr_get_vdev_present_with_freq() - Check if any other  vdev present
+ * with the given freq.
+ * @pm_ctx: pointer to pm_ctx
+ * @freq: given freq
+ * @vdev_id: current vdev id.
+ *
+ * Return: vdev id of the scc vdev
+ */
+uint8_t
+policy_mgr_get_vdev_present_with_freq(struct policy_mgr_psoc_priv_obj *pm_ctx,
+				      qdf_freq_t freq, uint8_t vdev_id);
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * policy_mgr_get_inact_vdev_present_with_freq() - Get inactive VDEV ID present
+ * with frequency
+ * @pm_ctx: pm_ctx object information
+ * @freq: Frequency to check
+ * @vdev_id: VDEV ID to check
+ *
+ * This function checks if there is an inactive VDEV ID present with the given
+ * frequency.
+ *
+ * Return: VDEV ID if found, WLAN_UMAC_VDEV_ID_MAX otherwise
+ */
+uint8_t
+policy_mgr_get_inact_vdev_present_with_freq(struct policy_mgr_psoc_priv_obj *pm_ctx,
+					    qdf_freq_t freq, uint8_t vdev_id);
+#else
+static inline uint8_t
+policy_mgr_get_inact_vdev_present_with_freq(struct policy_mgr_psoc_priv_obj *pm_ctx,
+					    qdf_freq_t freq, uint8_t vdev_id)
+{
+	return WLAN_UMAC_VDEV_ID_MAX;
+}
+#endif
 #endif

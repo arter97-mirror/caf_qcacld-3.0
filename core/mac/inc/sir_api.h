@@ -2136,6 +2136,7 @@ typedef struct sSirUpdateChan {
 	uint8_t vht_24_en;
 	bool he_en;
 	bool eht_en;
+	bool uhr_en;
 	QDF_FLEX_ARRAY(tSirUpdateChanParam, chanParam);
 } tSirUpdateChanList, *tpSirUpdateChanList;
 
@@ -4442,6 +4443,7 @@ struct wow_enable_params {
 	enum wow_resume_trigger resume_trigger;
 };
 
+#define VHT_MCS_0_7 0x0
 #define VHT_MCS_0_8 0x1U
 #define VHT_MCS_0_9 0x2U
 #define VHT_MCS_DISABLE 0x3U
@@ -4922,21 +4924,37 @@ struct sir_roam_scan_stats {
 };
 
 /**
- * struct sae_info - SAE info used for commit/confirm messages
+ * struct external_auth_info - SAE info used for commit/confirm messages
  * @msg_type: Message type
  * @msg_len: length of message
  * @vdev_id: vdev id
  * @peer_mac_addr: peer MAC address
+ * @peer_mld_addr: MLD address of the peer
  * @ssid: SSID
+ * @auth_algo: authentication algorithm used
  * @akm: key mgmt suite used
+ * @pairwise_cipher: pairwise cipher used
+ * @group_cipher: group cipher used
+ * @group_mgmt_cipher: group management cipher used
+ * @rsn_capab: RSN capabilities
+ * @rsnxe_len: length of RSNXE data
+ * @rsnxe_data: RSNXE data payload
  */
-struct sir_sae_info {
+struct external_auth_info {
 	uint16_t msg_type;
 	uint16_t msg_len;
 	uint32_t vdev_id;
 	struct qdf_mac_addr peer_mac_addr;
+	struct qdf_mac_addr peer_mld_addr;
 	tSirMacSSid ssid;
+	uint8_t  auth_algo;
 	uint32_t akm;
+	uint32_t pairwise_cipher;
+	uint32_t group_cipher;
+	uint32_t group_mgmt_cipher;
+	uint16_t rsn_capab;
+	uint8_t rsnxe_len;
+	uint8_t rsnxe_data[WLAN_MAX_IE_LEN + 2];
 };
 
 /**
@@ -4962,6 +4980,21 @@ struct sir_sae_msg {
 	uint8_t sae_status;
 	tSirMacAddr peer_mac_addr;
 	tSirResultCodes result_code;
+};
+
+/**
+ * struct sir_fils_hlp_msg - FILS HLP message structure
+ * @length: Total length of the message structure
+ * @vdev_id: vdev id for the SAP interface
+ * @hlp_data_len: Length of the HLP data payload in bytes
+ * @hlp_data: Pointer to the HLP data buffer containing the
+ *            hlp packets that are part of FILS authentication
+ */
+struct sir_fils_hlp_msg {
+	uint16_t length;
+	uint16_t vdev_id;
+	uint16_t hlp_data_len;
+	uint8_t *hlp_data;
 };
 
 #ifdef WLAN_FEATURE_MOTION_DETECTION
@@ -5106,6 +5139,211 @@ struct start_bss_config {
 	uint32_t dfs_regdomain;
 	struct ssirrnrie rnrie;
 	uint8_t curr_conn_count;
+};
+
+/**
+ * struct wlan_passthru_htcap - HT Capabilities element body (IEEE 802.11n)
+ * @cap_info:      HT capability info (2 bytes)
+ * @ampdu_params:  A-MPDU parameters (1 byte)
+ * @mcs_set:       Supported MCS set (16 bytes)
+ * @ext_cap:       Extended HT capability info (2 bytes)
+ * @txbf_cap:      Transmit beamforming capabilities (4 bytes)
+ * @antenna:       Antenna selection capabilities (1 byte)
+ *
+ * Byte-identical to struct ieee80211_ht_cap (26 bytes packed).
+ * HDD fills this via qdf_mem_copy from sta_info.ht_capa in peer_assoc().
+ */
+struct wlan_passthru_htcap {
+	uint16_t cap_info;
+	uint8_t  ampdu_params;
+	uint8_t  mcs_set[16];
+	uint16_t ext_cap;
+	uint32_t txbf_cap;
+	uint8_t  antenna;
+} qdf_packed;
+
+/**
+ * struct wlan_passthru_vhtcap - VHT Capabilities element body (IEEE 802.11ac)
+ * @cap_info:      VHT capability info (4 bytes)
+ * @rx_mcs_map:    RX MCS map (2 bytes)
+ * @rx_highest:    Max RX data rate (2 bytes)
+ * @tx_mcs_map:    TX MCS map (2 bytes)
+ * @tx_highest:    Max TX data rate (2 bytes)
+ *
+ * Byte-identical to struct ieee80211_vht_cap (12 bytes packed).
+ * HDD fills this via qdf_mem_copy from sta_info.vht_capa in peer_assoc().
+ */
+struct wlan_passthru_vhtcap {
+	uint32_t cap_info;
+	uint16_t rx_mcs_map;
+	uint16_t rx_highest;
+	uint16_t tx_mcs_map;
+	uint16_t tx_highest;
+} qdf_packed;
+
+/**
+ * struct wlan_passthru_hecap - HE Capabilities element body (IEEE 802.11ax)
+ * @mac_cap_info: MAC capability info (6 bytes)
+ * @phycap_info:  PHY capability info (11 bytes)
+ *
+ * Byte-identical to struct ieee80211_he_cap_elem (17 bytes packed).
+ * Contains MAC/PHY capability fields but no MCS/NSS maps.
+ */
+struct wlan_passthru_hecap {
+	uint8_t mac_cap_info[6];
+	uint8_t phycap_info[11];
+} qdf_packed;
+
+/**
+ * struct sir_passthru_peer_setup_msg - msg for passthru peer setup/update
+ * @message_type: WNI_SME_PASSTHRU_PEER_SETUP
+ * @vdev_id: vdev id of the passthru interface
+ * @peer_mac_addr: peer MAC address
+ * @peer_aid: AID provided by WONDER in set_station_info NEW; used as the
+ *            DPH and WMI peer_associd for this peer (NEW only)
+ * @ch_width: channel width (derived from peer caps in HDD for UPDATE;
+ *            from tx_rate_cfg for NEW)
+ * @dot11mode: 802.11 mode (derived from peer capability_mask in HDD for
+ *             UPDATE; from tx_rate_cfg for NEW)
+ * @gi_val: guard interval value from tx_rate_cfg
+ * @nss: number of spatial streams from tx_rate_cfg
+ * @max_mcs: max MCS index
+ * @create_only: 1 = NEW (WMI_PEER_CREATE only); 0 = UPDATE (WMI_PEER_ASSOC)
+ * @htcap_present: 1 if peer_ht_cap is valid (UPDATE only)
+ * @peer_ht_cap: peer HT caps; byte-copy of sta_info.ht_capa in HDD
+ * @vhtcap_present: 1 if peer_vht_cap is valid (UPDATE only)
+ * @peer_vht_cap: peer VHT caps; byte-copy of sta_info.vht_capa in HDD
+ * @hecap_present: 1 if peer_he_cap is valid (UPDATE only)
+ * @peer_he_cap: peer HE MAC/PHY caps; byte-copy of sta_info.he_capa in HDD.
+ *               MCS/NSS maps are absent (ieee80211_he_cap_elem carries none);
+ *               LIM uses self caps for MCS maps, peer caps for MAC/PHY
+ */
+struct sir_passthru_peer_setup_msg {
+	uint16_t                    message_type;
+	uint16_t                    vdev_id;
+	uint16_t                    peer_aid;
+	struct qdf_mac_addr         peer_mac_addr;
+	enum phy_ch_width           ch_width;
+	uint32_t                    dot11mode;
+	uint8_t                     gi_val;
+	uint8_t                     nss;
+	uint8_t                     max_mcs;
+	uint8_t                     create_only;
+	uint8_t                     htcap_present;
+	struct wlan_passthru_htcap  peer_ht_cap;
+	uint8_t                     vhtcap_present;
+	struct wlan_passthru_vhtcap peer_vht_cap;
+	uint8_t                     hecap_present;
+	struct wlan_passthru_hecap  peer_he_cap;
+};
+
+/**
+ * struct sir_passthru_peer_del_msg - msg for passthru peer deletion
+ * @message_type: WNI_SME_PASSTHRU_PEER_DEL
+ * @vdev_id: vdev id of the passthru interface
+ * @peer_mac_addr: MAC address of the peer to delete
+ */
+struct sir_passthru_peer_del_msg {
+	uint16_t            message_type;
+	uint16_t            vdev_id;
+	struct qdf_mac_addr peer_mac_addr;
+};
+
+/**
+ * struct sap_cac_chan_switch_params - channel switch parameters for CAC
+ * @vdev_id: vdev id of the SAP session
+ * @target_freq: target channel frequency in MHz
+ * @primary_channel: primary channel number
+ * @ch_width: channel width
+ * @sec_ch_offset: secondary channel offset
+ *
+ * Passed via SIR_LIM_SET_CAC_CHAN_SWITCH_INFO message from SAP to PE so
+ * that PE can update gLimChannelSwitch without direct cross-layer access.
+ */
+struct sap_cac_chan_switch_params {
+	uint8_t vdev_id;
+	qdf_freq_t target_freq;
+	uint8_t primary_channel;
+	enum phy_ch_width ch_width;
+	uint8_t sec_ch_offset;
+};
+
+/*
+ * enum mlo_link_force_state - State machine for MLO link force operations
+ *                             during DFS CAC
+ * @MLO_LINK_FORCE_STATE_UNKNOWN: Initial or unset state; no force operation
+ *                                in progress
+ * @MLO_LINK_FORCE_DO_CSA: Link must perform a Channel Switch Announcement
+ *                         to vacate the current DFS channel
+ * @MLO_LINK_FORCE_WAIT_CAC_DONE: Link has been force-inactivated toward FW
+ *                                and is waiting for the partner SAP's CAC
+ *                                to complete
+ * @MLO_LINK_FORCE_CAC_COMPLETE: CAC on the partner link has finished; the
+ *                               force-inactive restriction can be lifted
+ * @MLO_LINK_FORCE_SW2_NON_DFS: Link is being switched to a non-DFS channel
+ *                              as part of DFS avoidance after CAC failure or
+ *                              radar detection
+ */
+enum mlo_link_force_state {
+	MLO_LINK_FORCE_STATE_UNKNOWN = 0,
+	MLO_LINK_FORCE_DO_CSA = 1,
+	MLO_LINK_FORCE_WAIT_CAC_DONE = 2,
+	MLO_LINK_FORCE_CAC_COMPLETE = 3,
+	MLO_LINK_FORCE_SW2_NON_DFS = 4,
+};
+
+/**
+ * struct mlo_cac_info - MLO CAC information
+ * @mlo_link_in_cac: indicate STA partner link in cac.
+ *  MLO STA connect two links during MLO SAP in CAC.
+ *  STA will disallow TX by set force_inactive mode
+ *  to fw to follow DFS specification
+ * @cac_link_id: Link ID of the link in CAC
+ * @link_state: link state
+ */
+struct mlo_cac_info {
+	bool mlo_link_in_cac;
+	uint8_t cac_link_id;
+	enum mlo_link_force_state link_state;
+};
+
+/**
+ * enum wfa_capa_qos_mgmt_features - WFA QoS management features capabilities
+ * @WFA_CAPA_QOS_MGMT_DSCP_POLICY: Indicates support for DSCP policy management.
+ * @WFA_CAPA_QOS_MGMT_UNSOLICITED_DSCP: Indicates support for unsolicited DSCP.
+ * @WFA_CAPA_QOS_MGMT_SCS_TRAFFIC: Indicates support for SCS traffic.
+ * @WFA_CAPA_5GHZ_QOS_TO_WFI_QOS_MAPPING: Indicates support for 5GHz QoS to WFI
+ *                                         QoS mapping.
+ * @WFA_CAPA_DATA_PLANE_STATS: Indicates support for data plane statistics.
+ * @WFA_CAPA_RADIO_COUNTER_STATS: Indicates support for radio counter
+ *				  statistics.
+ * @WFA_CAPA_CONTROL_PLANE_STATS: Indicates support for control plane
+ *				  statistics.
+ * @WFA_CAPA_UNSOLICITED_STATS: Indicates support for unsolicited statistics.
+ */
+enum wfa_capa_qos_mgmt_features {
+	WFA_CAPA_QOS_MGMT_DSCP_POLICY = 0x1,
+	WFA_CAPA_QOS_MGMT_UNSOLICITED_DSCP = 0x2,
+	WFA_CAPA_QOS_MGMT_SCS_TRAFFIC = 0x4,
+	WFA_CAPA_5GHZ_QOS_TO_WFI_QOS_MAPPING = 0x8,
+	WFA_CAPA_DATA_PLANE_STATS = 0x10,
+	WFA_CAPA_RADIO_COUNTER_STATS = 0x20,
+	WFA_CAPA_CONTROL_PLANE_STATS = 0x40,
+	WFA_CAPA_UNSOLICITED_STATS = 0x80,
+};
+
+/**
+ * struct gvp_ctrl_params - structure to hold GVP control parameters
+ * @ez_enter: EZ enter or exit indication
+ * @avoid_start_freq: channel start frequency to avoid in EZ (Exclusion Zone)
+ * @avoid_end_freq: channel end frequency to avoid in EZ (Exclusion Zone)
+ * @gvp_tx_power: GVP tx power level in EZ
+ */
+struct gvp_ctrl_params {
+	uint8_t ez_enter;
+	uint32_t avoid_start_freq;
+	uint32_t avoid_end_freq;
+	uint8_t gvp_tx_power;
 };
 
 #endif /* __SIR_API_H */

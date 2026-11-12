@@ -211,6 +211,11 @@ static inline int pld_ipci_exit_power_save(struct device *dev)
 	return 0;
 }
 
+static inline int pld_ipci_set_bmps(struct device *dev, bool disable)
+{
+	return 0;
+}
+
 static inline int pld_ipci_prevent_l1(struct device *dev)
 {
 	return 0;
@@ -300,6 +305,12 @@ int pld_ipci_get_fw_lpass_shared_mem(struct device *dev, dma_addr_t *iova,
 
 static inline int
 pld_ipci_get_iova_info(struct device *dev, uint64_t *addr, uint64_t *size)
+{
+	return -EINVAL;
+}
+
+static inline
+int pld_ipci_set_vendor_wonder_priv_data(const void *priv_data)
 {
 	return -EINVAL;
 }
@@ -560,6 +571,11 @@ static inline int pld_ipci_exit_power_save(struct device *dev)
 	return icnss_exit_power_save(dev);
 }
 
+static inline int pld_ipci_set_bmps(struct device *dev, bool disable)
+{
+	return icnss_set_bmps(dev, disable);
+}
+
 static inline int pld_ipci_prevent_l1(struct device *dev)
 {
 	return icnss_prevent_l1(dev);
@@ -580,7 +596,7 @@ static inline int pld_ipci_mhi_state(struct device *dev)
 	return icnss_get_mhi_state(dev);
 }
 
-#ifdef CONFIG_DT_CPU_MASK_DP_INTR
+#ifdef FEATURE_DT_CPU_MASK_DP_INTR
 static inline void
 pld_ipci_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
 					    unsigned int *cpumask)
@@ -606,7 +622,7 @@ pld_ipci_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
 						 unsigned int *cpumask)
 {
 }
-#endif /* CONFIG_DT_CPU_MASK_DP_INTR */
+#endif /* FEATURE_DT_CPU_MASK_DP_INTR */
 
 static inline
 int pld_ipci_request_bus_bandwidth(struct device *dev, int bandwidth)
@@ -703,6 +719,12 @@ static inline int
 pld_ipci_get_iova_info(struct device *dev, uint64_t *addr, uint64_t *size)
 {
 	return icnss_get_iova_info(dev, addr, size);
+}
+
+static inline
+int pld_ipci_set_vendor_wonder_priv_data(const void *priv_data)
+{
+	return icnss_set_vendor_wonder_priv_data(priv_data);
 }
 #endif
 #endif

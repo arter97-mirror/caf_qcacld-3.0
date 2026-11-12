@@ -31,7 +31,7 @@ struct wma_tgt_cfg;
 struct hdd_beacon_data;
 struct sap_config;
 
-#if defined(WLAN_FEATURE_11BN)
+#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
 /**
  * hdd_update_tgt_uhr_cap() - Update UHR related capabilities
  * @hdd_ctx: HDD context
@@ -66,6 +66,17 @@ static inline void hdd_update_wiphy_uhr_cap(struct hdd_context *hdd_ctx)
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN
+/**
+ * hdd_set_11bn_rate_code() - set 11bn rate code
+ * @adapter: net device adapter
+ * @rate_code: new 11bn rate code
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+int hdd_set_11bn_rate_code(struct hdd_adapter *adapter, uint16_t rate_code);
+#endif
+
 #if defined(WLAN_FEATURE_11BN_TEST_SAP)
 /**
  * wlan_hdd_check_11bn_support() - Check if 11bn supported
@@ -83,5 +94,38 @@ static inline void wlan_hdd_check_11bn_support(struct hdd_beacon_data *beacon,
 {
 }
 #endif
-#endif /* WLAN_HDD_UHR_H */
 
+#if defined(WLAN_FEATURE_11BN)
+/**
+ * wlan_hdd_fill_os_uhr_rateflags() - Fill UHR related rate_info
+ * @os_rate: rate info for os
+ * @rate_flags: rate flags
+ *
+ * Return: none
+ */
+void wlan_hdd_fill_os_uhr_rateflags(struct rate_info *os_rate,
+				    enum tx_rate_info rate_flags);
+
+/**
+ * wlan_hdd_refill_os_uhr_rateflags() - Refill UHR rate flag
+ * @os_rate: rate info for os
+ * @preamble: preamble type used to determine UHR mode
+ *
+ * Return: true if preamble is UHR, false otherwise
+ */
+bool wlan_hdd_refill_os_uhr_rateflags(struct rate_info *os_rate,
+				      uint8_t preamble);
+#else
+static inline void
+wlan_hdd_fill_os_uhr_rateflags(struct rate_info *os_rate,
+			       enum tx_rate_info rate_flags)
+{
+}
+
+static inline bool
+wlan_hdd_refill_os_uhr_rateflags(struct rate_info *os_rate, uint8_t preamble)
+{
+	return false;
+}
+#endif
+#endif /* WLAN_HDD_UHR_H */

@@ -59,6 +59,7 @@
 #ifdef FEATURE_DAL_DP_SUPPORT
 #include "cdp_txrx_bus.h"
 #endif
+#include "wlan_dp_stc.h"
 
 #ifdef WLAN_FEATURE_11BE_MLO
 static inline
@@ -260,6 +261,7 @@ ucfg_dp_destroy_intf(struct wlan_objmgr_psoc *psoc,
 {
 	struct wlan_dp_intf *dp_intf;
 	struct wlan_dp_psoc_context *dp_ctx;
+	struct wlan_dp_link *dp_link, *dp_link_next;
 
 	dp_ctx =  dp_get_context();
 
@@ -279,6 +281,31 @@ ucfg_dp_destroy_intf(struct wlan_objmgr_psoc *psoc,
 	dp_periodic_sta_stats_mutex_destroy(dp_intf);
 	dp_nud_deinit_tracking(dp_intf);
 	dp_mic_deinit_work(dp_intf);
+
+	/*
+	 * Null out dp_intf in all dp_links before freeing dp_intf.
+	 * A delayed vdev objmgr destroy notification (e.g. after SSR vdev
+	 * delete timeout) may fire after dp_intf is freed, causing UAF.
+	 * Setting dp_intf = NULL lets dp_vdev_obj_destroy_notification bail
+	 * out safely instead of accessing freed memory.
+	 */
+	qdf_spin_lock_bh(&dp_intf->dp_link_list_lock);
+	dp_get_front_link_no_lock(dp_intf, &dp_link);
+	while (dp_link) {
+		dp_get_next_link_no_lock(dp_intf, dp_link, &dp_link_next);
+		dp_link->dp_intf = NULL;
+		dp_link = dp_link_next;
+	}
+	qdf_spin_unlock_bh(&dp_intf->dp_link_list_lock);
+
+	/* Also null out any inactive dp_links belonging to this dp_intf. */
+	qdf_spin_lock_bh(&dp_ctx->dp_link_del_lock);
+	TAILQ_FOREACH(dp_link, &dp_ctx->inactive_dp_link_list,
+		      inactive_list_elem) {
+		if (dp_link->dp_intf == dp_intf)
+			dp_link->dp_intf = NULL;
+	}
+	qdf_spin_unlock_bh(&dp_ctx->dp_link_del_lock);
 
 	qdf_spinlock_destroy(&dp_intf->dp_link_list_lock);
 	qdf_list_destroy(&dp_intf->dp_link_list);
@@ -1549,11 +1576,79 @@ ucfg_dp_update_bss_peer_info_for_tdls_ctrl(struct wlan_objmgr_psoc *psoc,
 	qdf_copy_macaddr(&bss_mac_addr, &dp_link->conn_info.bssid);
 	cdp_peer_get_info_by_peer_addr(soc, bss_mac_addr.bytes,
 				       dp_link->link_id, &peer_info);
-	dp_set_peer_txpt_idx(nbuf, &peer_info);
+	dp_set_peer_search_idx(nbuf, &peer_info);
 
 	return QDF_STATUS_SUCCESS;
 }
 #endif /* CONFIG_BORON */
+
+#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_dp_link *dp_link;
+	struct wlan_dp_intf *dp_intf;
+	struct wlan_dp_psoc_context *dp_ctx;
+	struct dp_tx_rx_stats *stats;
+	void *soc;
+	int cpu;
+
+	dp_link = dp_get_vdev_priv_obj(vdev);
+	if (unlikely(!dp_link)) {
+		dp_err_rl("DP link not found");
+		goto drop;
+	}
+
+	dp_intf = dp_link->dp_intf;
+	if (qdf_unlikely(!dp_intf)) {
+		dp_err_rl("DP intf not found");
+		goto drop;
+	}
+	dp_ctx = dp_intf->dp_ctx;
+	if (qdf_unlikely(!dp_ctx)) {
+		dp_err_rl("DP ctx not found");
+		goto drop;
+	}
+	cpu = qdf_get_smp_processor_id();
+	stats = &dp_intf->dp_stats.tx_rx_stats;
+	++stats->per_cpu[cpu].tx_called;
+	stats->cont_txtimeout_cnt = 0;
+
+	if (qdf_unlikely(cds_is_driver_transitioning())) {
+		dp_err_rl("driver is transitioning, drop pkt");
+		goto drop_counted;
+	}
+
+	if (qdf_unlikely(dp_ctx->is_suspend)) {
+		dp_err_rl("Device is system suspended, drop pkt");
+		goto drop_counted;
+	}
+
+	QDF_NBUF_CB_TX_EXTRA_FRAG_FLAGS_NOTIFY_COMP(nbuf) = 1;
+
+	soc = cds_get_context(QDF_MODULE_ID_SOC);
+	if (qdf_unlikely(!dp_intf->txrx_ops.tx.tx_fast)) {
+		dp_debug_rl("tx_fast not registered");
+		goto drop_counted;
+	}
+	qdf_atomic_inc(&dp_intf->num_active_task);
+	if (!dp_intf->txrx_ops.tx.tx_fast(soc, dp_link->link_id, nbuf)) {
+		qdf_atomic_dec(&dp_intf->num_active_task);
+		qdf_net_stats_add_tx_bytes(&dp_intf->stats, qdf_nbuf_len(nbuf));
+		qdf_net_stats_add_tx_pkts(&dp_intf->stats, 1);
+		return QDF_STATUS_SUCCESS;
+	}
+	qdf_atomic_dec(&dp_intf->num_active_task);
+
+	dp_debug_rl("Fast TX failed from adapter %u", dp_link->link_id);
+
+drop_counted:
+	qdf_net_stats_inc_tx_dropped(&dp_intf->stats);
+	++stats->per_cpu[cpu].tx_dropped;
+drop:
+	qdf_nbuf_kfree(nbuf);
+	return QDF_STATUS_E_FAILURE;
+}
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
 
 QDF_STATUS ucfg_dp_start_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
 {
@@ -1635,9 +1730,15 @@ QDF_STATUS ucfg_dp_hlp_state_update(struct wlan_objmgr_vdev *vdev,
 				    struct qdf_mac_addr *peer_mac)
 {
 	struct wlan_dp_intf *dp_intf;
+	struct wlan_dp_link *dp_link;
 	struct fils_peer_hlp_node *hlp_node = NULL;
 
-	dp_intf = dp_get_vdev_priv_obj(vdev);
+	dp_link = dp_get_vdev_priv_obj(vdev);
+	if (unlikely(!dp_link)) {
+		dp_err_rl("DP link not found");
+		return QDF_STATUS_E_INVAL;
+	}
+	dp_intf = dp_link->dp_intf;
 	if (unlikely(!dp_intf)) {
 		dp_err_rl("DP interface not found");
 		return QDF_STATUS_E_INVAL;
@@ -2403,11 +2504,6 @@ void ucfg_dp_clear_nud_stats_cb(struct wlan_objmgr_psoc *psoc)
 	}
 
 	sb_ops->dp_arp_stats_unregister_event_handler(psoc);
-}
-
-void ucfg_dp_set_dump_dp_trace(uint16_t cmd_type, uint16_t count)
-{
-	dp_set_dump_dp_trace(cmd_type, count);
 }
 
 int ucfg_dp_get_current_throughput_level(struct wlan_objmgr_psoc *psoc)
@@ -3248,6 +3344,13 @@ void ucfg_dp_txrx_set_default_affinity(struct wlan_objmgr_psoc *psoc)
 	wlan_dp_lb_set_default_affinity(dp_ctx);
 }
 
+#ifdef FEATURE_STATIC_IRQ_AFFINITY
+void ucfg_dp_static_irq_affinity_set(struct wlan_objmgr_psoc *psoc)
+{
+	wlan_dp_static_irq_affinity_set(psoc);
+}
+#endif /* FEATURE_STATIC_IRQ_AFFINITY */
+
 QDF_STATUS ucfg_dp_txrx_attach_target(ol_txrx_soc_handle soc, uint8_t pdev_id)
 {
 	return wlan_dp_txrx_attach_target(soc, pdev_id);
@@ -3351,6 +3454,9 @@ ucfg_dp_txrx_set_vdev_param(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 			dp_intf->tdls_link_up++;
 		else
 			dp_intf->tdls_link_up--;
+
+		dp_info("TDLS: tdls_link_up updated to %u (vdev %u, is_up %u)",
+			dp_intf->tdls_link_up, vdev_id, is_link_up);
 end:
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_DP_ID);
 	}
@@ -3663,4 +3769,21 @@ void ucfg_dp_spm_set_logmask(struct wlan_objmgr_psoc *psoc, uint32_t mask)
 
 	wlan_dp_spm_set_logmask(dp_ctx, mask);
 }
+
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+bool
+ucfg_dp_stc_predictive_roaming_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_dp_psoc_context *dp_ctx;
+
+	dp_ctx = dp_psoc_get_priv(psoc);
+	if (!dp_ctx) {
+		dp_err("DP context not found");
+		return false;
+	}
+
+	return wlan_dp_stc_is_predictive_roaming_enabled(dp_ctx);
+}
+#endif
+
 #endif

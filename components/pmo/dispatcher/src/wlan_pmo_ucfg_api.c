@@ -507,6 +507,11 @@ QDF_STATUS ucfg_pmo_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 {
 	return pmo_core_psoc_bus_runtime_resume(psoc, pld_cb);
 }
+
+void ucfg_pmo_psoc_apply_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc)
+{
+	pmo_core_psoc_apply_tbtt_nack_rtpm_delay(psoc);
+}
 #endif
 
 QDF_STATUS
@@ -842,6 +847,14 @@ ucfg_pmo_get_sta_mod_dtim(struct wlan_objmgr_psoc *psoc)
 	struct pmo_psoc_priv_obj *pmo_psoc_ctx = pmo_psoc_get_priv(psoc);
 
 	return pmo_psoc_ctx->psoc_cfg.sta_mod_dtim;
+}
+
+bool
+ucfg_pmo_get_beacon_lio_update_on_screen_on_off(struct wlan_objmgr_psoc *psoc)
+{
+	struct pmo_psoc_priv_obj *pmo_psoc_ctx = pmo_psoc_get_priv(psoc);
+
+	return pmo_psoc_ctx->psoc_cfg.beacon_lio_update_on_screen_on_off;
 }
 
 void

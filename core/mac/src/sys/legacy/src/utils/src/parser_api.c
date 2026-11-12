@@ -32,6 +32,7 @@
 #include "ani_global.h"
 #include "parser_api.h"
 #include "lim_utils.h"
+#include "lim_assoc_utils.h"
 #include "lim_security_utils.h"
 #include "utils_parser.h"
 #include "lim_ser_des_utils.h"
@@ -327,8 +328,13 @@ populate_dot11f_max_chan_switch_time(struct mac_context *mac,
 				     struct pe_session *pe_session)
 {
 	uint32_t switch_time = 0;
+	if (mac->sap.SapDfsInfo.is_dfs_cac_timer_running &&
+	    pe_session->mcstie_send_in_cac) {
+		switch_time = pe_session->cac_duration_ms;
+	} else {
+		switch_time = wlan_utils_get_vdev_remaining_channel_switch_time(pe_session->vdev);
+	}
 
-	switch_time = wlan_utils_get_vdev_remaining_channel_switch_time(pe_session->vdev);
 	/* switch_time is zero if mgmt.ap.last_bcn_ts_ms is 0 in above API */
 	if (!switch_time)
 		wlan_util_vdev_mgr_compute_max_channel_switch_time(pe_session->vdev,
@@ -471,12 +477,12 @@ update_ext_max_tpe_power(struct mac_context *mac,
 	switch (tpe->max_tx_pwr_interpret) {
 	case LOCAL_EIRP:
 		tpe->ext_max_tx_power.ext_max_tx_power_local_eirp.max_tx_power_for_320 = eirp_power;
-		pe_debug("non-psd ext max tx power %d",
-			 tpe->ext_max_tx_power.ext_max_tx_power_local_eirp.max_tx_power_for_320);
+		pe_debug_rl("non-psd ext max tx power %d",
+			    tpe->ext_max_tx_power.ext_max_tx_power_local_eirp.max_tx_power_for_320);
 		break;
 	case LOCAL_EIRP_PSD:
 		tpe->ext_max_tx_power.ext_max_tx_power_local_psd.ext_count = ext_count;
-		pe_debug("Ext count : %d ", ext_count);
+		pe_debug_rl("Ext count : %d ", ext_count);
 		for (i = 0; i < ext_count; i++) {
 			wlan_reg_get_client_power_for_6ghz_ap(mac->pdev,
 					      tpe->max_tx_pwr_category,
@@ -486,18 +492,18 @@ update_ext_max_tpe_power(struct mac_context *mac,
 					      &psd_power, get_vlp_pwr);
 			tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[i] = psd_power * 2;
 			curr_freq += 20;
-			pe_debug("psd ext max tx power %d",
-				 tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[i]);
+			pe_debug_rl("psd ext max tx power %d",
+				    tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[i]);
 		}
 		break;
 	case REGULATORY_CLIENT_EIRP:
 		tpe->ext_max_tx_power.ext_max_tx_power_reg_eirp.max_tx_power_for_320 = eirp_power * 2;
-		pe_debug("non-psd ext max tx power %d",
-			 tpe->ext_max_tx_power.ext_max_tx_power_reg_eirp.max_tx_power_for_320);
+		pe_debug_rl("non-psd ext max tx power %d",
+			    tpe->ext_max_tx_power.ext_max_tx_power_reg_eirp.max_tx_power_for_320);
 		break;
 	case REGULATORY_CLIENT_EIRP_PSD:
 		tpe->ext_max_tx_power.ext_max_tx_power_reg_psd.ext_count = ext_count;
-		pe_debug("Ext count : %d ", ext_count);
+		pe_debug_rl("Ext count : %d ", ext_count);
 		for (i = 0; i < ext_count; i++) {
 			wlan_reg_get_client_power_for_6ghz_ap(mac->pdev,
 					      tpe->max_tx_pwr_category,
@@ -507,8 +513,8 @@ update_ext_max_tpe_power(struct mac_context *mac,
 					      &psd_power, get_vlp_pwr);
 			tpe->ext_max_tx_power.ext_max_tx_power_reg_psd.max_tx_psd_power[i] = psd_power * 2;
 			curr_freq += 20;
-			pe_debug("psd ext max tx power %d",
-				 tpe->ext_max_tx_power.ext_max_tx_power_reg_psd.max_tx_psd_power[i]);
+			pe_debug_rl("psd ext max tx power %d",
+				    tpe->ext_max_tx_power.ext_max_tx_power_reg_psd.max_tx_psd_power[i]);
 		}
 		break;
 	default:
@@ -529,7 +535,8 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 			     struct pe_session *session,
 			     tDot11fIEtransmit_power_env *tpe_ptr,
 			     enum phy_ch_width chan_width, uint32_t chan_freq,
-			     uint16_t *num_tpe, bool is_chan_switch)
+			     uint16_t *num_tpe, bool is_chan_switch,
+			     bool set_gvp_tx_power)
 {
 	uint8_t count, band_mask;
 	uint16_t eirp_power, psd_power, punct_bitmap = NO_SCHANS_PUNC;
@@ -545,6 +552,8 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 	enum phy_ch_width legacy_bw;
 	bool get_vlp_pwr = false;
 	enum reg_6g_ap_type ap_pwr_type;
+	uint16_t gvp_eirp_tx_pwr = WLAN_DEF_GVP_STA_EIRP_TPE_TX_POWER;
+	uint16_t gvp_psd_tx_pwr = WLAN_DEF_GVP_STA_PSD_TPE_TX_POWER;
 
 	wlan_reg_get_cur_6g_ap_pwr_type(mac->pdev, &ap_pwr_type);
 	if (ap_pwr_type == REG_INDOOR_ENABLED_AP)
@@ -598,8 +607,13 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 		tpe_ptr->max_tx_pwr_interpret = LOCAL_EIRP;
 		tpe_ptr->max_tx_pwr_category = REG_DEFAULT_CLIENT;
 		tpe_ptr->num_tx_power = num_tx_power;
-		for (count = 0; count < num_tx_power; count++)
+		for (count = 0; count < num_tx_power; count++) {
 			tpe_ptr->tx_power[count] = eirp_power;
+			if (set_gvp_tx_power)
+				tpe_ptr->tx_power[count] =
+					QDF_MAX(tpe_ptr->tx_power[count],
+						gvp_eirp_tx_pwr);
+		}
 
 		if (num_extn_tx_pwr)
 			update_ext_max_tpe_power(mac, tpe_ptr, curr_freq, 0);
@@ -631,8 +645,13 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 		tpe_ptr->num_tx_power = num_tx_power;
 		for (count = 0; count < num_tx_power; count++) {
 			tpe_ptr->tx_power[count] = eirp_power * 2;
-			pe_debug("non-psd default TPE %d %d",
-				 count, tpe_ptr->tx_power[count]);
+			if (set_gvp_tx_power)
+				tpe_ptr->tx_power[count] =
+					QDF_MAX(tpe_ptr->tx_power[count],
+						gvp_eirp_tx_pwr);
+			pe_debug_rl("non-psd default TPE %d %d, GVP tx pwr: %d",
+				    count, tpe_ptr->tx_power[count],
+				    gvp_eirp_tx_pwr);
 		}
 		if (num_extn_tx_pwr)
 			update_ext_max_tpe_power(mac, tpe_ptr, curr_freq, 0);
@@ -666,8 +685,13 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 			tpe_ptr->num_tx_power = num_tx_power;
 			for (count = 0; count < num_tx_power; count++) {
 				tpe_ptr->tx_power[count] = eirp_power * 2;
-				pe_debug("non-psd subord TPE %d %d",
-					 count, tpe_ptr->tx_power[count]);
+				if (set_gvp_tx_power)
+					tpe_ptr->tx_power[count] =
+					QDF_MAX(tpe_ptr->tx_power[count],
+						gvp_eirp_tx_pwr);
+				pe_debug_rl("non-psd subord TPE %d %d, GVP tx pwr: %d",
+					    count, tpe_ptr->tx_power[count],
+					    gvp_eirp_tx_pwr);
 			}
 			if (num_extn_tx_pwr)
 				update_ext_max_tpe_power(mac, tpe_ptr,
@@ -764,9 +788,13 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 						&psd_power,
 						get_vlp_pwr);
 		tpe_ptr->tx_power[count] = psd_power * 2;
+		if (set_gvp_tx_power)
+			tpe_ptr->tx_power[count] =
+					QDF_MAX(tpe_ptr->tx_power[count],
+						gvp_psd_tx_pwr);
 		curr_freq += 20;
-		pe_debug("psd default TPE %d %d",
-			 count, tpe_ptr->tx_power[count]);
+		pe_debug_rl("psd default TPE %d %d, GVP tx pwr: %d",
+			    count, tpe_ptr->tx_power[count], gvp_psd_tx_pwr);
 	}
 
 	if (num_extn_tx_pwr)
@@ -800,9 +828,14 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 						&psd_power,
 						get_vlp_pwr);
 			tpe_ptr->tx_power[count] = psd_power * 2;
+			if (set_gvp_tx_power)
+				tpe_ptr->tx_power[count] =
+					QDF_MAX(tpe_ptr->tx_power[count],
+						gvp_psd_tx_pwr);
 			curr_freq += 20;
-			pe_debug("psd subord TPE %d %d",
-				 count, tpe_ptr->tx_power[count]);
+			pe_debug_rl("psd subord TPE %d %d, GVP tx pwr: %d",
+				    count, tpe_ptr->tx_power[count],
+				    gvp_psd_tx_pwr);
 		}
 		if (num_extn_tx_pwr)
 			update_ext_max_tpe_power(mac, tpe_ptr, curr_freq,
@@ -825,6 +858,7 @@ populate_dot11f_chan_switch_wrapper(struct mac_context *mac,
 	uint8_t ccfs0, ccfs1;
 	enum phy_ch_width ch_width;
 	uint8_t vht_ch_width = WNI_CFG_VHT_CHANNEL_WIDTH_20_40MHZ;
+	bool set_gvp_tx_power = false;
 
 	/*
 	 * The new country subelement is present only when
@@ -869,11 +903,14 @@ populate_dot11f_chan_switch_wrapper(struct mac_context *mac,
 	 * Add the Transmit power Envelope Sublement.
 	 */
 	if (pe_session->vhtCapability) {
+		if (wlan_mlme_get_gvp_op_control(mac->psoc) &&
+		    wlan_reg_is_6ghz_chan_freq(pe_session->curr_op_freq))
+			set_gvp_tx_power = true;
 		populate_dot11f_tx_power_env(mac, pe_session,
 				&pDot11f->transmit_power_env[0],
 				pe_session->gLimChannelSwitch.ch_width,
 				pe_session->gLimChannelSwitch.sw_target_freq,
-				&num_tpe, true);
+				&num_tpe, true, set_gvp_tx_power);
 		pDot11f->num_transmit_power_env = 1;
 	}
 }
@@ -995,6 +1032,9 @@ populate_dot11f_country(struct mac_context *mac, tDot11fIECountry *ctry_ie,
 	/* advertise global operating class */
 	ctry_ie->country[REG_ALPHA2_LEN] = 0x04;
 
+	/* Pass 1: 2.4/5 GHz subband triplets — grouped by adjacency and
+	 * tx_power
+	 */
 	start = NULL;
 	prev = NULL;
 	for (chan_enum = 0; chan_enum < chan_num; chan_enum++) {
@@ -1003,21 +1043,11 @@ populate_dot11f_country(struct mac_context *mac, tDot11fIECountry *ctry_ie,
 		if (cur_chan->chan_flags & REGULATORY_CHAN_DISABLED)
 			continue;
 
-		if (wlan_reg_is_6ghz_chan_freq(cur_chan->center_freq) &&
-		    !six_gig_started) {
-			if (num_triplets > 80) {
-				pe_err("Triplets number exceed max size");
-				status = QDF_STATUS_E_FAILURE;
-				goto out;
-			}
-			buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
-			buffer_triplets[num_triplets][1] = OP_CLASS_131;
-			num_triplets++;
-			six_gig_started = true;
-		}
+		if (wlan_reg_is_6ghz_chan_freq(cur_chan->center_freq))
+			continue;
 
-		/* Continue only if band is not same, tx power is different
-		 * or channel is not the last channel.
+		/* Continue if channels are adjacent, in the same
+		 * band, and have the same tx_power.
 		 */
 		if ((start && prev &&
 		     adjacent_same_band(prev, cur_chan, chan_spacing_for_2ghz,
@@ -1029,7 +1059,7 @@ populate_dot11f_country(struct mac_context *mac, tDot11fIECountry *ctry_ie,
 			continue;
 		} else {
 			/* Different band or not adjacent or tx power changed */
-			pe_debug("new triplet (band change or non-adjacent or tx power mismatch or last chan)");
+			pe_debug("new triplet (band change or non-adjacent or tx power mismatch)");
 		}
 
 		if (start && prev) {
@@ -1045,51 +1075,9 @@ populate_dot11f_country(struct mac_context *mac, tDot11fIECountry *ctry_ie,
 			buffer_triplets[num_triplets][2] = start->tx_power;
 			start = NULL;
 			cur_triplet_num_chans = 0;
-
 			num_triplets++;
 		}
 
-		if (six_gig_started) {
-			/* Ensure space for 3 triplets (indices num_triplets,
-			 * num_triplets+1, num_triplets+2). triplet for 320 MHz
-			 * is optional, so different check for one triplet space
-			 * is for that.
-			 */
-			if (num_triplets > 78) {
-				pe_err("Triplets number exceed max size for 3 entries");
-				status = QDF_STATUS_E_FAILURE;
-				goto out;
-			}
-			buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
-			buffer_triplets[num_triplets][1] = OP_CLASS_132;
-			num_triplets++;
-
-			buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
-			buffer_triplets[num_triplets][1] = OP_CLASS_133;
-			num_triplets++;
-
-			buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
-			buffer_triplets[num_triplets][1] = OP_CLASS_134;
-			num_triplets++;
-			/* Add OP_CLASS_137 when 6 GHz is present and operating BW is 320 MHz */
-			if (pe_session && (pe_session->ch_width == CH_WIDTH_320MHZ)) {
-				/* Ensure space for 1 triplet
-				 * (indices num_triplets)
-				 */
-				if (num_triplets > 80) {
-					pe_err("Triplets number exceed max size");
-					status = QDF_STATUS_E_FAILURE;
-					goto out;
-				}
-				buffer_triplets[num_triplets][0] =
-							OP_CLASS_ID_202;
-				buffer_triplets[num_triplets][1] =
-							OP_CLASS_137;
-				num_triplets++;
-			}
-		}
-
-		/* Start new group */
 		start = cur_chan;
 		prev = cur_chan;
 	}
@@ -1104,6 +1092,116 @@ populate_dot11f_country(struct mac_context *mac, tDot11fIECountry *ctry_ie,
 		buffer_triplets[num_triplets][1] = cur_triplet_num_chans + 1;
 		buffer_triplets[num_triplets][2] = start->tx_power;
 		num_triplets++;
+	}
+
+	/*
+	 * Pass 2: 6 GHz Operating/Subband Sequences per IEEE 802.11ax 9.4.2.8.
+	 *
+	 * {201, 131, 0} is followed by subband triplets for 20 MHz channels
+	 * grouped by adjacency only. Power field is reserved (0) per spec
+	 * NOTE 4 — actual power is conveyed via the TPE IE. Operating
+	 * triplets for >=40 MHz classes have zero subband triplets following
+	 * them.
+	 */
+	start = NULL;
+	prev = NULL;
+	cur_triplet_num_chans = 0;
+	six_gig_started = false;
+
+	for (chan_enum = 0; chan_enum < chan_num; chan_enum++) {
+		cur_chan = &sec_cur_chan_list[chan_enum];
+
+		if (!wlan_reg_is_6ghz_chan_freq(cur_chan->center_freq))
+			continue;
+
+		if (cur_chan->chan_flags & REGULATORY_CHAN_DISABLED)
+			continue;
+
+		if (!six_gig_started) {
+			if (num_triplets > 80) {
+				pe_err("Triplets number exceed max size");
+				status = QDF_STATUS_E_FAILURE;
+				goto out;
+			}
+			buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
+			buffer_triplets[num_triplets][1] = OP_CLASS_131;
+			buffer_triplets[num_triplets][2] = 0;
+			num_triplets++;
+			six_gig_started = true;
+		}
+
+		if (start && prev &&
+		    adjacent_same_band(prev, cur_chan, chan_spacing_for_2ghz,
+				       chan_spacing_for_5ghz_6ghz)) {
+			prev = cur_chan;
+			cur_triplet_num_chans++;
+			continue;
+		}
+
+		if (start && prev) {
+			if (num_triplets > 80) {
+				pe_err("Triplets number exceed max size");
+				status = QDF_STATUS_E_FAILURE;
+				goto out;
+			}
+			buffer_triplets[num_triplets][0] = start->chan_num;
+			buffer_triplets[num_triplets][1] =
+					cur_triplet_num_chans + 1;
+			buffer_triplets[num_triplets][2] = 0;
+			start = NULL;
+			cur_triplet_num_chans = 0;
+			num_triplets++;
+		}
+
+		start = cur_chan;
+		prev = cur_chan;
+	}
+
+	if (start) {
+		if (num_triplets > 80) {
+			pe_err("Triplets number exceed max size");
+			status = QDF_STATUS_E_FAILURE;
+			goto out;
+		}
+		buffer_triplets[num_triplets][0] = start->chan_num;
+		buffer_triplets[num_triplets][1] = cur_triplet_num_chans + 1;
+		buffer_triplets[num_triplets][2] = 0;
+		num_triplets++;
+	}
+
+	if (six_gig_started) {
+		/* >=40 MHz classes require zero subband triplets per spec */
+		if (num_triplets > 78) {
+			pe_err("Triplets number exceed max size");
+			status = QDF_STATUS_E_FAILURE;
+			goto out;
+		}
+		buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
+		buffer_triplets[num_triplets][1] = OP_CLASS_132;
+		buffer_triplets[num_triplets][2] = 0;
+		num_triplets++;
+
+		buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
+		buffer_triplets[num_triplets][1] = OP_CLASS_133;
+		buffer_triplets[num_triplets][2] = 0;
+		num_triplets++;
+
+		buffer_triplets[num_triplets][0] = OP_CLASS_ID_201;
+		buffer_triplets[num_triplets][1] = OP_CLASS_134;
+		buffer_triplets[num_triplets][2] = 0;
+		num_triplets++;
+
+		if (pe_session && (pe_session->ch_width == CH_WIDTH_320MHZ)) {
+			if (num_triplets > 80) {
+				pe_err("Triplets number exceed max size");
+				status = QDF_STATUS_E_FAILURE;
+				goto out;
+			}
+			buffer_triplets[num_triplets][0] = OP_CLASS_ID_202;
+			buffer_triplets[num_triplets][1] = OP_CLASS_137;
+			buffer_triplets[num_triplets][2] = 0;
+			num_triplets++;
+		}
 	}
 
 	if (!num_triplets) {
@@ -1736,9 +1834,34 @@ void lim_update_dot11f_vht_caps_for_nss(tDot11fIEVHTCaps *vht_cap,
 {
 	vht_cap->txMCSMap |= VHT_DISABLE_MCS_OVER_NSS(tx_nss);
 	vht_cap->rxMCSMap |= VHT_DISABLE_MCS_OVER_NSS(rx_nss);
-	vht_cap->txSupDataRate = VHT_GET_DATARATE_FOR_NSS_AND_GI(tx_nss, true);
-	vht_cap->rxHighSupDataRate =
-				VHT_GET_DATARATE_FOR_NSS_AND_GI(rx_nss, true);
+	/*
+	 * Per 802.11 spec, a value of 0 for the Tx/Rx Highest Supported Long
+	 * GI Data Rate subfields means they do not specify the highest long
+	 * GI VHT PPDU data rate the STA is able to transmit/receive; support
+	 * is instead conveyed entirely via the Tx/Rx VHT-MCS Map (see
+	 * 10.6.13.1). Advertising a bandwidth-derived value here is not
+	 * required and, since this function can run while ch_width is
+	 * temporarily elevated for capability advertisement, can advertise a
+	 * rate the STA is not currently operating at. CR 4649799 (WFA
+	 * VHT-5.2.54).
+	 */
+	vht_cap->txSupDataRate = 0;
+	vht_cap->rxHighSupDataRate = 0;
+}
+
+void lim_sym_dot11f_vht_mcs_nss(tDot11fIEVHTCaps *vht_cap,
+				uint8_t tx_nss, uint8_t rx_nss)
+{
+	if (!vht_cap->present || tx_nss == rx_nss)
+		return;
+
+	if (tx_nss < rx_nss) {
+		vht_cap->txMCSMap = vht_cap->rxMCSMap;
+		vht_cap->txSupDataRate = vht_cap->rxHighSupDataRate;
+	} else {
+		vht_cap->rxMCSMap = vht_cap->txMCSMap;
+		vht_cap->rxHighSupDataRate = vht_cap->txSupDataRate;
+	}
 }
 
 void lim_extract_vht_caps_txrx_nss(tDot11fIEVHTCaps *vht_caps, uint8_t *tx_nss,
@@ -3411,6 +3534,40 @@ void populate_dot11f_fils_params_assoc_rsp(struct mac_context *mac_ctx,
 		frm->fils_kde.num_kde_list = kde_data_len + KDE_TYPE_SIZE +
 						KDE_LEN_SIZE;
 	}
+	/* Populate HLP data if present */
+	if (fils_info->hlp_rsp_len) {
+		if (fils_info->hlp_rsp_len > FILS_HLP_MAX_LEN) {
+			frm->fils_hlp_container.num_hlp_packet =
+							FILS_HLP_MAX_LEN;
+		} else {
+			frm->fils_hlp_container.num_hlp_packet =
+						fils_info->hlp_rsp_len;
+		}
+
+		pe_debug("FILS HLP populate with len = %d",
+			 fils_info->hlp_rsp_len);
+		frm->fils_hlp_container.present = true;
+		qdf_mem_copy(frm->fils_hlp_container.dest_mac,
+			     fils_info->dst_mac.bytes,
+			     QDF_MAC_ADDR_SIZE);
+		qdf_mem_copy(frm->fils_hlp_container.src_mac,
+			     fils_info->src_mac.bytes,
+			     QDF_MAC_ADDR_SIZE);
+		qdf_mem_copy(frm->fils_hlp_container.hlp_packet,
+			     fils_info->hlp_rsp,
+			     frm->fils_hlp_container.num_hlp_packet);
+
+		if (fils_info->hlp_rsp_len > FILS_HLP_MAX_LEN) {
+			frm->fragment_ie.present = true;
+			frm->fragment_ie.num_data =
+				fils_info->hlp_rsp_len - FILS_HLP_MAX_LEN;
+			qdf_mem_copy(frm->fragment_ie.data,
+				     fils_info->hlp_rsp + FILS_HLP_MAX_LEN,
+				     frm->fragment_ie.num_data);
+		}
+		qdf_mem_free(fils_info->hlp_rsp);
+		fils_info->hlp_rsp = NULL;
+	}
 }
 #endif
 
@@ -3908,8 +4065,12 @@ QDF_STATUS sir_convert_probe_frame2_struct(struct mac_context *mac,
 	update_bss_color_change_ie_from_probe_rsp(pr, pProbeResp);
 	sir_convert_probe_frame2_mlo_struct(pFrame, nFrame, pr, pProbeResp);
 	sir_convert_probe_frame2_t2lm_struct(pr, pProbeResp);
-	sir_convert_probe_frame2_uhr_op_struct(pFrame, nFrame, pr, pProbeResp);
-	sir_convert_probe_frame2_uhr_cap_struct(pFrame, nFrame, pr, pProbeResp);
+	if (pr->uhr_op.present)
+		sir_convert_probe_frame2_uhr_op_struct(pFrame, nFrame,
+						       pProbeResp);
+	if (pr->uhr_cap.present)
+		sir_convert_probe_frame2_uhr_cap_struct(pFrame, nFrame,
+							pProbeResp);
 
 	qdf_mem_free(pr);
 	return QDF_STATUS_SUCCESS;
@@ -4067,6 +4228,257 @@ sir_convert_assoc_req_frame2_mlo_struct(uint8_t *pFrame,
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * find_smd_ie() - Find SMD Information Element in frame
+ * @buf: Frame buffer
+ * @buf_len: Frame buffer length
+ * @smd_ie: Output pointer to SMD IE (if found)
+ * @ielen: Output IE length
+ *
+ * Searches for SMD Information Element (Element ID 255, Extension ID 154)
+ * in the provided frame buffer.
+ *
+ * Pattern: Same as find_uhr_op_ie()
+ *
+ * Return: QDF_STATUS_SUCCESS if found, error otherwise
+ */
+static QDF_STATUS find_smd_ie(uint8_t *buf, qdf_size_t buf_len,
+			      uint8_t **smd_ie, qdf_size_t *ielen)
+{
+	uint8_t *p;
+	qdf_size_t len = buf_len;
+	uint8_t ext_id;
+
+	if (!buf || !smd_ie || !ielen) {
+		pe_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*smd_ie = NULL;
+	*ielen = 0;
+
+	p = buf;
+	while (len > WLAN_SMD_INFO_IE_MIN_LEN) {
+		uint8_t elem_id = p[0];
+		uint8_t elem_len = p[1];
+
+		if (elem_len > (len - MIN_IE_LEN)) {
+			pe_debug("Invalid IE length: %d, remaining: %zu",
+				 elem_len, len);
+			return QDF_STATUS_E_INVAL;
+		}
+
+		if (elem_id == WLAN_ELEMID_EXTN_ELEM && elem_len >= 1) {
+			ext_id = p[PAYLOAD_START_POS];
+			if (ext_id == WLAN_EXTN_ELEMID_SMD_INFO) {
+				*smd_ie = p;
+				*ielen = MIN_IE_LEN + elem_len;
+				pe_debug("Found SMD IE: len=%zu", *ielen);
+				return QDF_STATUS_SUCCESS;
+			}
+		}
+
+		/* Move to next IE */
+		len -= (MIN_IE_LEN + elem_len);
+		p += (MIN_IE_LEN + elem_len);
+	}
+
+	pe_debug("SMD IE not found in frame");
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * lim_unpack_ieee80211_smd_payload() - Unpack SMD IE payload
+ * @smd_ie: Pointer to SMD IE
+ * @ie_len: IE length
+ * @smd: Output structure for parsed SMD IE
+ *
+ * Parses SMD Information Element payload and extracts:
+ * - SMD Identifier (6 bytes)
+ * - SMD Capabilities (1 byte)
+ * - SMD Timeout (2 bytes, little-endian)
+ *
+ * SMD IE Format (11 bytes total):
+ *   Byte 0:    Element ID = 255
+ *   Byte 1:    Length = 9
+ *   Byte 2:    Extension ID = 154
+ *   Bytes 3-8: SMD Identifier (6 bytes)
+ *   Byte 9:    SMD Capabilities (1 byte)
+ *   Bytes 10: SMD Timeout (1 byte, little-endian)
+ *
+ * Pattern: Same as lim_unpack_ieee80211_uhr_op_payload()
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+#define WLAN_SMD_IE_TOTAL_LEN 11
+#define WLAN_SMD_IE_MIN_LEN 9
+QDF_STATUS lim_unpack_ieee80211_smd_payload(uint8_t *smd_ie,
+					     qdf_size_t ie_len,
+					     struct wlan_smd_ie *smd)
+{
+	uint8_t cap_byte;
+
+	if (!smd_ie || !smd) {
+		pe_err("Invalid parameters: smd_ie=%pK smd=%pK",
+		       smd_ie, smd);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (ie_len < WLAN_SMD_IE_TOTAL_LEN) {
+		pe_err("SMD IE too short: %zu bytes (min %d)",
+		       ie_len, WLAN_SMD_IE_TOTAL_LEN);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (smd_ie[0] != WLAN_ELEMID_EXTN_ELEM ||
+	    smd_ie[1] != WLAN_SMD_IE_MIN_LEN ||
+	    smd_ie[2] != WLAN_EXTN_ELEMID_SMD_INFO) {
+		pe_err("Invalid SMD IE header: %02x %02x %02x",
+		       smd_ie[0],
+		       smd_ie[1],
+		       smd_ie[2]);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_mem_zero(smd, sizeof(*smd));
+	qdf_mem_copy(smd->smd_identifier,
+		     &smd_ie[2 + 1],
+		     QDF_MAC_ADDR_SIZE);
+
+	cap_byte = smd_ie[PAYLOAD_START_POS + 1 + 6];
+	smd->smd_cap.dl_data_forwarding =
+		SMD_CAP_GET_DL_DATA_FWD(cap_byte);
+	smd->smd_cap.max_num_prepared_target_ap_mlds =
+		SMD_CAP_GET_MAX_TARGET(cap_byte);
+	smd->smd_cap.smd_type =
+		SMD_CAP_GET_TYPE(cap_byte);
+	smd->smd_cap.ptk_mode =
+		SMD_CAP_GET_PTK_MODE(cap_byte);
+	smd->smd_cap.neigh_ap_probe =
+		SMD_CAP_GET_NEIGH_AP_PROBE(cap_byte);
+	smd->smd_cap.reserved =
+		SMD_CAP_GET_RESERVED(cap_byte);
+
+	smd->smd_timeout = smd_ie[PAYLOAD_START_POS + 1 + 6 + 1];
+
+	smd->present = true;
+	pe_debug("Parsed SMD IE:");
+	pe_debug("  SMD ID: " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(smd->smd_identifier));
+	pe_debug("  Timeout: %u TUs (%u ms)",
+		 smd->smd_timeout,
+		 (smd->smd_timeout * 1024) / 1000);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * sir_convert_assoc_req_frame2_smd_struct() - Parse SMD IE from assoc request
+ * @frame: Frame buffer
+ * @frame_len: Frame length
+ * @ar: Parsed association request structure
+ * @p_assoc_req: Output structure to store parsed SMD IE
+ *
+ * Extracts and parses SMD Information Element from association request frame.
+ *
+ * Return: void
+ */
+static void
+sir_convert_assoc_req_frame2_smd_struct(uint8_t *frame,
+					uint32_t frame_len,
+					tDot11fAssocRequest *ar,
+					tpSirAssocReq p_assoc_req)
+{
+	uint8_t *smd_ie;
+	qdf_size_t smd_ie_len;
+	QDF_STATUS status;
+
+	if (frame_len <= WLAN_ASSOC_REQ_IES_OFFSET)
+		return;
+
+	status = find_smd_ie(frame + WLAN_ASSOC_REQ_IES_OFFSET,
+			     frame_len - WLAN_ASSOC_REQ_IES_OFFSET,
+			     &smd_ie, &smd_ie_len);
+	if (QDF_IS_STATUS_ERROR(status))
+		return;
+
+	if (!smd_ie)
+		return;
+
+	status = lim_unpack_ieee80211_smd_payload(smd_ie, smd_ie_len,
+						  &p_assoc_req->smd_ie);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_debug("SMD IE parse failed: %d", status);
+		return;
+	}
+
+	pe_debug("SMD IE: id=" QDF_MAC_ADDR_FMT " timeout=%u",
+		 QDF_MAC_ADDR_REF(p_assoc_req->smd_ie.smd_identifier),
+		 p_assoc_req->smd_ie.smd_timeout);
+}
+
+/**
+ * sir_convert_assoc_resp_frame2_smd_struct() - Parse SMD IE from assoc response
+ * @frame: Frame buffer
+ * @frame_len: Frame length
+ * @ar: Parsed association response structure
+ * @p_assoc_rsp: Output structure to store parsed SMD IE
+ *
+ * Extracts and parses SMD Information Element from association response frame.
+ *
+ * Return: void
+ */
+static void
+sir_convert_assoc_resp_frame2_smd_struct(uint8_t *frame,
+					 uint32_t frame_len,
+					 tDot11fAssocResponse *ar,
+					 tpSirAssocRsp p_assoc_rsp)
+{
+	uint8_t *smd_ie;
+	qdf_size_t smd_ie_len;
+	QDF_STATUS status;
+
+	if (frame_len <= WLAN_ASSOC_RSP_IES_OFFSET)
+		return;
+
+	status = find_smd_ie(frame + WLAN_ASSOC_RSP_IES_OFFSET,
+			frame_len - WLAN_ASSOC_RSP_IES_OFFSET,
+			&smd_ie, &smd_ie_len);
+	if (QDF_IS_STATUS_ERROR(status))
+		return;
+
+	if (!smd_ie)
+		return;
+
+	status = lim_unpack_ieee80211_smd_payload(smd_ie, smd_ie_len,
+			&p_assoc_rsp->smd_ie);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_debug("SMD IE parse failed: %d", status);
+		return;
+	}
+
+	pe_debug("SMD IE: id=" QDF_MAC_ADDR_FMT " timeout=%u",
+		 QDF_MAC_ADDR_REF(p_assoc_rsp->smd_ie.smd_identifier),
+		 p_assoc_rsp->smd_ie.smd_timeout);
+}
+#else
+static inline void
+sir_convert_assoc_req_frame2_smd_struct(uint8_t *frame,
+					uint32_t frame_len,
+					tDot11fAssocRequest *ar,
+					tpSirAssocReq p_assoc_req)
+{
+}
+
+static void
+sir_convert_assoc_resp_frame2_smd_struct(uint8_t *frame,
+					 uint32_t frame_len,
+					 tDot11fAssocResponse *ar,
+					 tpSirAssocRsp p_assoc_rsp)
+{
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 enum wlan_status_code
 sir_convert_assoc_req_frame2_struct(struct mac_context *mac,
@@ -4284,8 +4696,11 @@ sir_convert_assoc_req_frame2_struct(struct mac_context *mac,
 	sir_convert_assoc_req_frame2_eht_struct(ar, pAssocReq);
 	fils_convert_assoc_req_frame2_struct(ar, pAssocReq);
 	sir_convert_assoc_req_frame2_mlo_struct(pFrame, nFrame, ar, pAssocReq);
-	sir_convert_assoc_req_frame2_uhr_cap_struct(pFrame, nFrame,
-						    ar, pAssocReq);
+	if (ar->uhr_cap.present)
+		sir_convert_assoc_req_frame2_uhr_cap_struct(pFrame, nFrame,
+							    pAssocReq);
+	sir_convert_assoc_req_frame2_smd_struct(pFrame, nFrame,
+						ar, pAssocReq);
 
 	pe_debug("ht %d vht %d opmode %d vendor vht %d he %d he 6ghband %d eht %d",
 		 ar->HTCaps.present, ar->VHTCaps.present,
@@ -4833,6 +5248,18 @@ static inline void sir_convert_assoc_resp_frame2_sr(tpSirAssocRsp pAssocRsp,
 }
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+void
+sir_copy_assoc_rsp_security_profile(tDot11fAssocResponse *ar,
+				    tpSirAssocRsp pAssocRsp)
+{
+	if (ar->security_profile.present)
+		qdf_mem_copy(&pAssocRsp->security_profile,
+			     &ar->security_profile,
+			     sizeof(tDot11fIEsecurity_profile));
+}
+#endif
+
 QDF_STATUS
 sir_convert_assoc_resp_frame2_struct(struct mac_context *mac,
 				     struct pe_session *session_entry,
@@ -5121,10 +5548,16 @@ sir_convert_assoc_resp_frame2_struct(struct mac_context *mac,
 						 session_entry, ar, pAssocRsp);
 	sir_convert_assoc_resp_frame2_t2lm_struct(mac, frame, frame_len,
 						  session_entry, ar, pAssocRsp);
-	sir_convert_assoc_resp_frame2_uhr_op_struct(frame, frame_len,
-						    ar, pAssocRsp);
-	sir_convert_assoc_resp_frame2_uhr_cap_struct(frame, frame_len,
-						     ar, pAssocRsp);
+	if (ar->uhr_op.present)
+		sir_convert_assoc_resp_frame2_uhr_op_struct(frame, frame_len,
+							    pAssocRsp);
+	if (ar->uhr_cap.present)
+		sir_convert_assoc_resp_frame2_uhr_cap_struct(frame, frame_len,
+							     pAssocRsp);
+	sir_convert_assoc_resp_frame2_smd_struct(frame,
+						 frame_len,
+						 ar, pAssocRsp);
+	sir_copy_assoc_rsp_security_profile(ar, pAssocRsp);
 	pe_debug("ht %d vht %d vendor vht: cap %d op %d, he %d he 6ghband %d eht %d eht320 %d, max idle: present %d val %d, he mu edca %d wmm %d qos %d mlo %d",
 		 ar->HTCaps.present, ar->VHTCaps.present,
 		 ar->vendor_vht_ie.VHTCaps.present,
@@ -5187,7 +5620,7 @@ sir_convert_reassoc_req_frame2_mlo_struct(uint8_t *pframe, uint32_t nframe,
 	}
 
 	status = util_find_mlie(pframe + WLAN_REASSOC_REQ_IES_OFFSET,
-				nframe - WLAN_ASSOC_REQ_IES_OFFSET,
+				nframe - WLAN_REASSOC_REQ_IES_OFFSET,
 				&ml_ie, &ml_ie_total_len);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
 		util_get_bvmlie_persta_partner_info(ml_ie,
@@ -6186,6 +6619,88 @@ sir_convert_beacon_frame2_t2lm_struct(tDot11fBeacon *bcn_frm,
 #endif
 
 #ifdef WLAN_FEATURE_11BE_MLO
+#ifdef WLAN_FEATURE_11BN_ECU
+/**
+ * sir_parse_ecu_info_from_ml_ie() - Extract ECU information from a Basic
+ *                                   variant Multi-Link element and store it
+ *                                   in the PE-layer ML IE container
+ * @mlo_ie: pointer to the sir_multi_link_ie that holds the ML IE state for
+ *          the current beacon or probe response being parsed
+ * @mlieseq: pointer to the start of the raw BV-MLE (including Element ID,
+ *           Length and Extension Element ID octets)
+ * @mlieseqlen: total byte length of the BV-MLE, including any fragment IEs
+ *
+ * Populates two ECU-related fields in @mlo_ie->mlo_ie:
+ *
+ * 1. ecu_info — filled by util_get_bvmlie_ecu_param_change_count(), which
+ *    walks the Common Info field looking for the Enhanced Critical Update
+ *    Information subfield (present when ML Control Presence Bitmap bit 7 is
+ *    set).  The 4-bit EBPCC and 3-bit CU Type values are stored along with a
+ *    present flag.  Defined in IEEE P802.11bn/D1.4 S9.4.2.323.2.3, p. 327.
+ *
+ * 2. persta_ecu_info[] / num_persta_ecu_info — filled by
+ *    util_get_bvmlie_persta_ecu_info(), which iterates the Per-STA Profile
+ *    subelements in the Link Info field and reads the Enhanced BPCC byte from
+ *    each STA Info field where STA Control bit 12 (Enhanced BSS Parameters
+ *    Change Count Present) is set.  Defined in IEEE P802.11bn/D1.4
+ *    S9.4.2.323.3, Table 9-bbf (Per-STA Profile subelement STA Control field
+ *    format), p. 351.
+ *
+ * num_persta_ecu_info is always reset to 0 before the per-STA walk so that
+ * stale entries from a prior frame are never carried forward.
+ *
+ * This function is a no-op when WLAN_FEATURE_11BN_ECU is not defined.
+ */
+static void
+sir_parse_ecu_info_from_ml_ie(struct sir_multi_link_ie *mlo_ie,
+			      uint8_t *mlieseq, qdf_size_t mlieseqlen)
+{
+	bool ecu_param_change_count_present;
+	uint8_t ecu_param_change_count;
+	uint8_t ecu_type;
+	struct mlo_persta_ecu_info persta_ecu_arr[WLAN_MAX_ML_BSS_LINKS];
+	uint8_t num_persta = 0;
+	uint8_t i;
+	QDF_STATUS status;
+
+	status = util_get_bvmlie_ecu_param_change_count(
+			mlieseq, mlieseqlen,
+			&ecu_param_change_count_present,
+			&ecu_param_change_count,
+			&ecu_type);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		return;
+
+	mlo_ie->mlo_ie.ecu_info.present = ecu_param_change_count_present;
+	mlo_ie->mlo_ie.ecu_info.param_change_count = ecu_param_change_count;
+	mlo_ie->mlo_ie.ecu_info.type = ecu_type;
+	mlo_ie->mlo_ie.ecu_info.all_updates_included = 0;
+
+	qdf_mem_zero(persta_ecu_arr, sizeof(persta_ecu_arr));
+	status = util_get_bvmlie_persta_ecu_info(mlieseq, mlieseqlen,
+						 persta_ecu_arr,
+						 &num_persta);
+	if (QDF_IS_STATUS_SUCCESS(status) && num_persta > 0) {
+		mlo_ie->mlo_ie.num_persta_ecu_info = num_persta;
+		for (i = 0; i < num_persta; i++) {
+			mlo_ie->mlo_ie.persta_ecu_info[i].link_id =
+				persta_ecu_arr[i].link_id;
+			mlo_ie->mlo_ie.persta_ecu_info[i].ecu_info.present =
+				persta_ecu_arr[i].ebpcc_present;
+			mlo_ie->mlo_ie.persta_ecu_info[i].ecu_info.param_change_count =
+				persta_ecu_arr[i].ebpcc;
+		}
+	}
+}
+#else
+static inline void
+sir_parse_ecu_info_from_ml_ie(struct sir_multi_link_ie *mlo_ie,
+			      uint8_t *mlieseq, qdf_size_t mlieseqlen)
+{
+}
+#endif /* WLAN_FEATURE_11BN_ECU */
+
 static QDF_STATUS
 sir_convert_beacon_frame2_mlo_struct(uint8_t *pframe, uint32_t nframe,
 				     tDot11fBeacon *bcn_frm,
@@ -6251,6 +6766,8 @@ sir_convert_beacon_frame2_mlo_struct(uint8_t *pframe, uint32_t nframe,
 			bcn_struct->mlo_ie.mlo_ie.bss_param_change_cnt_present =
 						bpcc_found;
 			bcn_struct->mlo_ie.mlo_ie.bss_param_change_count = bpcc;
+			sir_parse_ecu_info_from_ml_ie(&bcn_struct->mlo_ie,
+						      ml_ie, ml_ie_total_len);
 			bcn_struct->mlo_ie.mlo_ie_present = true;
 		}
 	}
@@ -6680,8 +7197,9 @@ QDF_STATUS sir_convert_beacon_frame2_struct(struct mac_context *mac,
 					     pBeaconStruct);
 	sir_convert_beacon_frame2_t2lm_struct(pBeacon, pBeaconStruct);
 	sir_convert_beacon_frame2_sr_struct(pBeacon, pBeaconStruct);
-	sir_convert_beacon_frame2_uhr_op_struct(pPayload, nPayload,
-						pBeacon, pBeaconStruct);
+	if (pBeacon->uhr_op.present)
+		sir_convert_beacon_frame2_uhr_op_struct(pPayload, nPayload,
+							pBeaconStruct);
 
 	qdf_mem_free(pBeacon);
 	return QDF_STATUS_SUCCESS;
@@ -8481,11 +8999,23 @@ populate_dot11f_timing_advert_frame(struct mac_context *mac_ctx,
 
 #if defined(WLAN_SUPPORT_TWT) && defined(WLAN_FEATURE_11AX)
 static bool
-twt_get_requestor_flag(struct mac_context *mac)
+twt_get_requestor_flag(struct mac_context *mac, uint8_t vdev_id)
 {
 	bool req_flag = false;
+	bool vdev_support = false;
 
-	wlan_twt_cfg_get_req_flag(mac->psoc, &req_flag);
+	/*
+	 * If FW supports per-vdev TWT en/dis for requestor role, check the
+	 * per-vdev requestor flag (vdev-level TWT path). Otherwise fall back
+	 * to the psoc-level requestor flag (pdev-level TWT path).
+	 */
+	wlan_twt_cfg_get_req_en_dis_vdev_support(mac->psoc, &vdev_support);
+	if (vdev_support)
+		wlan_twt_cfg_get_vdev_requestor_flag(mac->psoc, vdev_id,
+						     &req_flag);
+	else
+		wlan_twt_cfg_get_req_flag(mac->psoc, &req_flag);
+
 	return req_flag;
 }
 
@@ -8545,7 +9075,7 @@ populate_dot11f_twt_he_cap(struct mac_context *mac,
 			break;
 		wlan_twt_get_requestor_cfg(mac->psoc, &twt_requestor);
 		he_cap->twt_request =
-			twt_requestor && twt_get_requestor_flag(mac);
+			twt_requestor && twt_get_requestor_flag(mac, vdev_id);
 		he_cap->broadcast_twt = bcast_requestor;
 		break;
 	case QDF_P2P_GO_MODE:
@@ -8589,8 +9119,6 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 {
 	uint8_t *ppet;
 	uint32_t value = 0;
-	enum phy_ch_width max_ch_width;
-
 	he_cap->present = 1;
 
 	if (!session) {
@@ -8608,10 +9136,10 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 		 */
 		if (session->opmode == QDF_STA_MODE ||
 		    session->opmode == QDF_P2P_CLIENT_MODE) {
-			max_ch_width = wlan_mlme_get_max_bw();
-			if ((ch_width == CH_WIDTH_80MHZ) &&
-			    (max_ch_width >= CH_WIDTH_160MHZ))
-				ch_width = CH_WIDTH_160MHZ;
+			ch_width = wlan_get_bw_for_mcs_set(ch_width,
+							MLME_DOT11_MODE_11AX,
+							mac_ctx->pdev,
+							freq, 0);
 		}
 	}
 
@@ -8644,10 +9172,18 @@ QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 		he_cap->chan_width_0 = 0;
 		he_cap->chan_width_4 = 0;
 		he_cap->chan_width_6 = 0;
-		if (ch_width <= CH_WIDTH_80MHZ) {
+		if (ch_width < CH_WIDTH_40MHZ) {
+			he_cap->chan_width_1 = 0;
+			he_cap->chan_width_2 = 0;
+			he_cap->chan_width_3 = 0;
+		} else if (ch_width <= CH_WIDTH_80MHZ) {
 			he_cap->chan_width_2 = 0;
 			he_cap->chan_width_3 = 0;
 		} else if (ch_width == CH_WIDTH_160MHZ) {
+			he_cap->chan_width_3 = 0;
+		} else if (ch_width == CH_WIDTH_320MHZ) {
+			he_cap->chan_width_1 = 1;
+			he_cap->chan_width_2 = 1;
 			he_cap->chan_width_3 = 0;
 		}
 	}
@@ -10645,10 +11181,13 @@ static void
 populate_dot11f_revise_eht_caps(struct pe_session *session,
 				tDot11fIEeht_cap *eht_cap)
 {
-	if (session->ch_width != CH_WIDTH_320MHZ) {
-		eht_cap->support_320mhz_6ghz = 0;
-		eht_cap->bfee_ss_320mhz = 0;
-	}
+	if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(session->curr_op_freq) ||
+            session->ch_width != CH_WIDTH_320MHZ) {
+                eht_cap->support_320mhz_6ghz = 0;
+
+                if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(session->curr_op_freq))
+                                  eht_cap->bfee_ss_320mhz = 0;
+        }
 
 	eht_cap->epcs_pri_access = wlan_epcs_get_config(session->vdev);
 	pe_debug("320 MHz support %d", eht_cap->support_320mhz_6ghz);
@@ -11079,12 +11618,23 @@ QDF_STATUS lim_ieee80211_unpack_tpe(const uint8_t *tpe_ie,
 	} else {
 		if (!dot11f_tpe->max_tx_pwr_count) {
 			dot11f_tpe->num_tx_power = dot11f_tpe->max_tx_pwr_count;
+			if (!ie_len) {
+				pe_err("TPE IE: no payload for tx_power");
+				return QDF_STATUS_E_BADMSG;
+			}
 			qdf_mem_copy(dot11f_tpe->tx_power, buf, 1);
 			return QDF_STATUS_SUCCESS;
 		}
 		else
 			dot11f_tpe->num_tx_power =
 					1 << (dot11f_tpe->max_tx_pwr_count - 1);
+	}
+
+	if (dot11f_tpe->num_tx_power > sizeof(dot11f_tpe->tx_power) ||
+	    ie_len < dot11f_tpe->num_tx_power) {
+		pe_err("TPE IE: invalid num_tx_power %u ie_len %u",
+		       dot11f_tpe->num_tx_power, ie_len);
+		return QDF_STATUS_E_BADMSG;
 	}
 
 	qdf_mem_copy(dot11f_tpe->tx_power, buf, dot11f_tpe->num_tx_power);
@@ -11214,7 +11764,8 @@ populate_dot11f_uhr_caps(struct mac_context *mac, struct pe_session *session)
 	struct wlan_uhr_cap_info *uhr_cap_ie;
 	uint8_t *p_uhr_cap_ie;
 	uint16_t len_remaining;
-	uint16_t w0 = 0, w1 = 0, w2 = 0, phy = 0;
+	uint16_t w0 = 0, w1 = 0, w2 = 0;
+	uint64_t phy = 0;
 
 	if (!session || !session->vdev) {
 		pe_err("Null value");
@@ -11244,11 +11795,13 @@ populate_dot11f_uhr_caps(struct mac_context *mac, struct pe_session *session)
 	*p_uhr_cap_ie++ = WLAN_EXTN_ELEMID_UHRCAP;
 	len_remaining--;
 
+	uhr_cap_ie->npca_support = wlan_mlme_is_npca_supported(mac->psoc);
+	pe_debug("npca support: %d", uhr_cap_ie->npca_support);
+
 	/* Word0: bits 0..15 (dps_present .. duo_support) */
 	w0 |= (uint16_t)(uhr_cap_ie->dps_present & 0x1) << 0;
 	w0 |= (uint16_t)(uhr_cap_ie->dps_assist_support & 0x1) << 1;
 	w0 |= (uint16_t)(uhr_cap_ie->ap_static_hcm_support & 0x1) << 2;
-	w0 |= (uint16_t)(uhr_cap_ie->ml_power_mgmt & 0x1) << 3;
 	w0 |= (uint16_t)(uhr_cap_ie->npca_support & 0x1) << 4;
 	w0 |= (uint16_t)(uhr_cap_ie->bsr_support & 0x1) << 5;
 	w0 |= (uint16_t)(uhr_cap_ie->addn_mapped_tid_support & 0x1) << 6;
@@ -11275,48 +11828,81 @@ populate_dot11f_uhr_caps(struct mac_context *mac, struct pe_session *session)
 	/* 4-bit field at [9:6] */
 	w1 |=
 	(uint16_t)(uhr_cap_ie->uhr_op_mode_param_update_timeout & 0x0F) << 6;
-	/* 3-bit field at [12:10] */
-	w1 |= (uint16_t)(uhr_cap_ie->param_update_adv_notify & 0x07) << 10;
-	/* [15:13] unused/reserved = 0 */
+	/* 5-bit field at [14:10] */
+	w1 |= (uint16_t)(uhr_cap_ie->param_update_adv_notify & 0x1F) << 10;
+	/* update_ind_in_tim B31 (low 1 bit) at w1[15] */
+	w1 |= (uint16_t)(uhr_cap_ie->update_ind_in_tim & 0x01) << 15;
 	if (!uhr_put_le16(&p_uhr_cap_ie, &len_remaining, w1))
 		goto finalize;
 
-	/* Word2: update_ind_in_tim .. cobf_support (bit7), rest reserved */
-	w2 |= (uint16_t)(uhr_cap_ie->update_ind_in_tim & 0x1F) << 0;
-	w2 |= (uint16_t)(uhr_cap_ie->bounded_ess & 0x1) << 5;
-	w2 |= (uint16_t)(uhr_cap_ie->btm_assurance & 0x1) << 6;
-	w2 |= (uint16_t)(uhr_cap_ie->cobf_support & 0x1) << 7;
-	/* [15:8] reserved = 0 */
+	/* Word2: B32-B47
+	 * update_ind_in_tim B32-B35 (high 4 bits) at w2[3:0]
+	 * bounded_ess B36 at w2[4], btm_assurance B37 at w2[5]
+	 * cobf_support B38 at w2[6], co_sr_support B39 at w2[7]
+	 * mapc_enh_meas_support B40 at w2[8], B41-B47 reserved = 0
+	 */
+	w2 |= (uint16_t)((uhr_cap_ie->update_ind_in_tim >> 1) & 0x0F) << 0;
+	w2 |= (uint16_t)(uhr_cap_ie->bounded_ess & 0x1) << 4;
+	w2 |= (uint16_t)(uhr_cap_ie->btm_assurance & 0x1) << 5;
+	w2 |= (uint16_t)(uhr_cap_ie->cobf_support & 0x1) << 6;
+	w2 |= (uint16_t)(uhr_cap_ie->co_sr_support & 0x1) << 7;
+	w2 |= (uint16_t)(uhr_cap_ie->mapc_enh_meas_support & 0x1) << 8;
+	/* [15:9] reserved = 0 */
 	if (!uhr_put_le16(&p_uhr_cap_ie, &len_remaining, w2))
 		goto finalize;
 
-	/* Optional: DBE parameters (8 bytes) typically only if DBE supported */
-	if (uhr_cap_ie->dbe_support) {
-		if (len_remaining < sizeof(uhr_cap_ie->dbe_param))
-			goto finalize;
-
-		qdf_mem_copy(p_uhr_cap_ie, uhr_cap_ie->dbe_param,
-			     sizeof(uhr_cap_ie->dbe_param));
-		p_uhr_cap_ie += sizeof(uhr_cap_ie->dbe_param);
-		len_remaining -= sizeof(uhr_cap_ie->dbe_param);
-	}
-
-	/* Word3: PHY caps bitfield group */
-	phy |= (uint16_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_80mhz & 0x1) << 0;
-	phy |= (uint16_t)(uhr_cap_ie->max_nss_rx_dl_mumimo_80mhz & 0x1) << 1;
-	phy |=
-	(uint16_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_160mhz & 0x1) << 2;
-	phy |=
-	(uint16_t)(uhr_cap_ie->max_nss_total_rx_dl_mumimo_160mhz & 0x1) << 3;
-	phy |=
-	(uint16_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_320mhz & 0x1) << 4;
-	phy |=
-	(uint16_t)(uhr_cap_ie->max_nss_total_rx_dl_mumimo_320mhz & 0x1) << 5;
-	phy |= (uint16_t)(uhr_cap_ie->elr_rx_support & 0x1) << 6;
-	phy |= (uint16_t)(uhr_cap_ie->elr_tx_support & 0x1) << 7;
-	/* [15:8] reserved2 = 0 */
-	if (!uhr_put_le16(&p_uhr_cap_ie, &len_remaining, phy))
+	/* ---- PHY Capabilities Information (5 octets, B0-B39) ---- */
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_80mhz & 0x1) << 0;
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_rx_dl_mumimo_80mhz & 0x1) << 1;
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_160mhz & 0x1) << 2;
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_total_rx_dl_mumimo_160mhz & 0x1) << 3;
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_rx_ndp_sounding_320mhz & 0x1) << 4;
+	phy |= (uint64_t)(uhr_cap_ie->max_nss_total_rx_dl_mumimo_320mhz & 0x1) << 5;
+	phy |= (uint64_t)(uhr_cap_ie->elr_tx_support & 0x1) << 6;
+	phy |= (uint64_t)(uhr_cap_ie->elr_rx_support & 0x1) << 7;
+	phy |= (uint64_t)(uhr_cap_ie->partial_bw_dl_mumimo_support & 0x1) << 8;
+	phy |= (uint64_t)(uhr_cap_ie->partial_bw_ul_mumimo_support & 0x1) << 9;
+	phy |= (uint64_t)(uhr_cap_ie->mcs15_support & 0x1) << 10;
+	phy |= (uint64_t)(uhr_cap_ie->two_x_ldpc_tx_support & 0x1) << 11;
+	phy |= (uint64_t)(uhr_cap_ie->two_x_ldpc_rx_support & 0x1) << 12;
+	phy |= (uint64_t)(uhr_cap_ie->ueqm_tx_support_max_nss_tx & 0x3) << 13;
+	phy |= (uint64_t)(uhr_cap_ie->ueqm_rx_support_max_nss_rx & 0x3) << 15;
+	/* B17 reserved = 0 */
+	phy |= (uint64_t)(uhr_cap_ie->cobf_joint_sounding_support & 0x1) << 18;
+	phy |= (uint64_t)(uhr_cap_ie->im_tx_support & 0x1) << 19;
+	phy |= (uint64_t)(uhr_cap_ie->im_rx_support & 0x1) << 20;
+	phy |= (uint64_t)(uhr_cap_ie->co_sr_mode1_support & 0x1) << 21;
+	phy |= (uint64_t)(uhr_cap_ie->co_sr_mode2_support & 0x1) << 22;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw20_pbw20_support & 0x1) << 23;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw40_pbw40_support & 0x1) << 24;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw80_pbw80_support & 0x1) << 25;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw80_pbw160_support & 0x1) << 26;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw80_pbw320_support & 0x1) << 27;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw20_pbw_ge80_support & 0x1) << 28;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw40_pbw_ge80_support & 0x1) << 29;
+	phy |= (uint64_t)(uhr_cap_ie->dru_dbw60_pbw_ge80_support & 0x1) << 30;
+	phy |= (uint64_t)(uhr_cap_ie->dru_rru_hybrid_support & 0x1) << 31;
+	/* B32-B39 reserved = 0 */
+	phy = qdf_cpu_to_le64(phy);
+	if (len_remaining < WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN)
 		goto finalize;
+	qdf_mem_copy(p_uhr_cap_ie, &phy, WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN);
+	p_uhr_cap_ie += WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN;
+	len_remaining -= WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN;
+
+	/* ---- DBE Capability Parameters (variable: 1, 4, or 7 bytes) ---- */
+	if (uhr_cap_ie->dbe_support) {
+		uint8_t dbe_ctrl = uhr_cap_ie->dbe_param[0];
+		uint8_t mcs160_present = (dbe_ctrl >> 3) & 0x1;
+		uint8_t mcs320_present = (dbe_ctrl >> 4) & 0x1;
+		uint8_t dbe_len = 1 + (mcs160_present ? 3 : 0) +
+			      (mcs320_present ? 3 : 0);
+		if (len_remaining < dbe_len)
+			goto finalize;
+		qdf_mem_copy(p_uhr_cap_ie, uhr_cap_ie->dbe_param, dbe_len);
+		p_uhr_cap_ie += dbe_len;
+		len_remaining -= dbe_len;
+	}
 
 finalize:
 	/* Finalize length fields */
@@ -12743,7 +13329,8 @@ QDF_STATUS populate_dot11f_bcn_mlo_ie(struct mac_context *mac_ctx,
 			tmp_count--;
 			continue;
 		}
-		if (mac_ctx->sap.SapDfsInfo.is_dfs_cac_timer_running) {
+		if (mac_ctx->sap.SapDfsInfo.is_dfs_cac_timer_running &&
+		    !link_session->mcstie_send_in_cac) {
 			pe_debug("link not active if cac running");
 			tmp_count--;
 		}
@@ -13076,7 +13663,8 @@ void populate_dot11f_mlo_rnr(struct mac_context *mac_ctx,
 		}
 
 		/* Non DFS primary channel may do CAC as well */
-		if (mac_ctx->sap.SapDfsInfo.is_dfs_cac_timer_running) {
+		if (mac_ctx->sap.SapDfsInfo.is_dfs_cac_timer_running &&
+		    !link_session->mcstie_send_in_cac) {
 			pe_debug("skip rnrie populate if cac running");
 			goto release_ref;
 		}
@@ -13354,6 +13942,12 @@ sir_convert_mlo_probe_rsp_frame2_struct(uint8_t *ml_ie,
 	util_get_mlie_common_info_len(ml_ie, ml_ie_total_len,
 				      &mlo_ie_ptr->mlo_ie.common_info_length);
 
+	if (mlo_ie_ptr->mlo_ie.common_info_length > ml_ie_total_len) {
+		pe_err("common info length greater than mlie length %u %u",
+		       mlo_ie_ptr->mlo_ie.common_info_length, ml_ie_total_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	sta_prof = ml_ie + sizeof(struct wlan_ie_multilink) +
 		   mlo_ie_ptr->mlo_ie.common_info_length;
 	lim_store_mlo_ie_raw_info(ml_ie, sta_prof,
@@ -13374,6 +13968,7 @@ sir_convert_mlo_probe_rsp_frame2_struct(uint8_t *ml_ie,
 	mlo_ie_ptr->mlo_ie.bss_param_change_cnt_present =
 						bss_param_change_cnt_found;
 	mlo_ie_ptr->mlo_ie.bss_param_change_count = bss_param_change_cnt;
+	sir_parse_ecu_info_from_ml_ie(mlo_ie_ptr, ml_ie, ml_ie_total_len);
 	mlo_ie_ptr->mlo_ie_present = true;
 
 	return QDF_STATUS_SUCCESS;
@@ -13413,7 +14008,8 @@ QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
 	case QDF_STA_MODE:
 		wlan_twt_get_requestor_cfg(mac_ctx->psoc, &twt_requestor);
 		p_ext_cap->twt_requestor_support =
-			twt_requestor && twt_get_requestor_flag(mac_ctx);
+			twt_requestor && twt_get_requestor_flag(mac_ctx,
+								vdev_id);
 		break;
 	case QDF_P2P_GO_MODE:
 		if (!(wlan_vdev_p2p_is_wfd_r2_mode(mac_ctx->psoc, vdev_id) ||
@@ -13996,10 +14592,8 @@ static void wlan_update_bss_with_fils_data(struct mac_context *mac_ctx,
 		return;
 
 	fils_indication = qdf_mem_malloc(sizeof(*fils_indication));
-	if (!fils_indication) {
-		pe_err("malloc failed for fils_indication");
+	if (!fils_indication)
 		return;
-	}
 
 	ret = dot11f_unpack_ie_fils_indication(mac_ctx,
 				scan_entry->ie_list.fils_indication +
@@ -14014,7 +14608,6 @@ static void wlan_update_bss_with_fils_data(struct mac_context *mac_ctx,
 
 	fils_ind = qdf_mem_malloc(sizeof(*fils_ind));
 	if (!fils_ind) {
-		pe_err("malloc failed for fils_ind");
 		qdf_mem_free(fils_indication);
 		return;
 	}
@@ -14385,6 +14978,44 @@ populate_dot11f_use_reporting_bss_ext_cap(tDot11fIEExtCap *reporting_ext_cap,
 #define ML_CTRL_BV_PBM_RESERVED_BITS_VAL 0xF80
 #define STA_CTRL_BV_RESERVED_BITS_VAL 0xF
 
+static inline void
+lim_copy_vht_su_bfr_cap_from_session(struct pe_session *pe_session,
+				     tDot11fIEVHTCaps *vht_caps)
+{
+	vht_caps->suBeamFormerCap =
+		pe_session->vht_config.su_beam_former;
+}
+
+#ifdef WLAN_FEATURE_11AX
+static inline void
+lim_copy_he_su_bfr_cap_from_session(struct pe_session *pe_session,
+				    tDot11fIEhe_cap *he_caps)
+{
+	he_caps->su_beamformer = pe_session->he_config.su_beamformer;
+}
+#else
+static inline void
+lim_copy_he_su_bfr_cap_from_session(struct pe_session *pe_session,
+				    tDot11fIEhe_cap *he_caps)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE
+static inline void
+lim_copy_eht_su_bfr_cap_from_session(struct pe_session *pe_session,
+				     tDot11fIEeht_cap *eht_caps)
+{
+	eht_caps->su_beamformer = pe_session->eht_config.su_beamformer;
+}
+#else
+static inline void
+lim_copy_eht_su_bfr_cap_from_session(struct pe_session *pe_session,
+				     tDot11fIEeht_cap *eht_caps)
+{
+}
+#endif
+
 QDF_STATUS populate_dot11f_assoc_req_mlo_ie(struct mac_context *mac_ctx,
 					    struct pe_session *pe_session,
 					    tDot11fAssocRequest *frm)
@@ -14471,7 +15102,7 @@ QDF_STATUS populate_dot11f_assoc_req_mlo_ie(struct mac_context *mac_ctx,
 	mlo_ie->ext_mld_capab_and_op_present = 0;
 
 	if (set_rsvd_fields) {
-		mlo_ie->reserved_1 = 0xF;
+		mlo_ie->reserved_1 = 0x07;
 		presence_bitmap |= ML_CTRL_BV_PBM_RESERVED_BITS_VAL;
 	}
 
@@ -14946,11 +15577,15 @@ no_ext_mld_cap:
 				vht_caps.shortGI80MHz = 0;
 				vht_caps.shortGI160and80plus80MHz = 0;
 			}
+			lim_copy_vht_su_bfr_cap_from_session(pe_session,
+							     &vht_caps);
 		}
 
 		lim_update_dot11f_vht_caps_for_nss(&vht_caps,
-						   ml_link_info->cnx_tx_nss,
-						   ml_link_info->cnx_rx_nss);
+						   QDF_MAX(ml_link_info->cnx_tx_nss,
+							   ml_link_info->cnx_rx_nss),
+						   QDF_MAX(ml_link_info->cnx_tx_nss,
+							   ml_link_info->cnx_rx_nss));
 		if ((vht_caps.present && frm->VHTCaps.present &&
 		     qdf_mem_cmp(&vht_caps, &frm->VHTCaps, sizeof(vht_caps))) ||
 		     (vht_caps.present && !frm->VHTCaps.present)) {
@@ -14966,6 +15601,7 @@ no_ext_mld_cap:
 
 		populate_dot11f_he_caps_by_band(mac_ctx, is_2g, &he_caps,
 						pe_session->vdev_id);
+		lim_copy_he_su_bfr_cap_from_session(pe_session, &he_caps);
 		if (he_caps.ppet_present) {
 			value = WNI_CFG_HE_PPET_LEN;
 			if (!is_2g)
@@ -14984,6 +15620,9 @@ no_ext_mld_cap:
 			he_caps.ppet.ppe_threshold.num_ppe_th = 0;
 		}
 		wlan_mlme_set_he_mcsset_for_nss(mac_ctx->mlme_cfg, &he_caps,
+						ml_link_info->cnx_tx_nss,
+						ml_link_info->cnx_rx_nss);
+		wlan_mlme_sym_he_mcsset_for_nss(&he_caps,
 						ml_link_info->cnx_tx_nss,
 						ml_link_info->cnx_rx_nss);
 		if ((he_caps.present && frm->he_cap.present &&
@@ -15022,6 +15661,7 @@ no_ext_mld_cap:
 		}
 		populate_dot11f_eht_caps_by_band(mac_ctx, is_2g, &eht_caps,
 						 NULL);
+		lim_copy_eht_su_bfr_cap_from_session(pe_session, &eht_caps);
 		if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq)) {
 			eht_caps.support_320mhz_6ghz = 0;
 			eht_caps.bfee_ss_320mhz = 0;
@@ -15031,8 +15671,10 @@ no_ext_mld_cap:
 			eht_caps.num_sounding_dim_320mhz = 0;
 
 		wlan_mlme_set_eht_mcsset_for_nss(&eht_caps,
-						 ml_link_info->cnx_tx_nss,
-						 ml_link_info->cnx_rx_nss);
+						 QDF_MAX(ml_link_info->cnx_tx_nss,
+							 ml_link_info->cnx_rx_nss),
+						 QDF_MAX(ml_link_info->cnx_tx_nss,
+							 ml_link_info->cnx_rx_nss));
 		if ((eht_caps.present && frm->eht_cap.present &&
 		     qdf_mem_cmp(&eht_caps, &frm->eht_cap, sizeof(eht_caps))) ||
 		     (eht_caps.present && !frm->eht_cap.present) ||
@@ -15275,6 +15917,706 @@ QDF_STATUS populate_dot11f_mlo_ie(struct mac_context *mac_ctx,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * populate_smd_bss_transition_params() - Populate SMD BSS Transition Params IE
+ * @session: PE session
+ * @req: Link reconfiguration request - Caller must populate:
+ *       - ctx_notransfer_flags: Context no-transfer flags
+ *         Set SMD_BSS_TRANS_ST_CONTROL_DL_SN_NO_TRANSFER to
+ *         request no DL SN transfer
+ *         Set SMD_BSS_TRANS_ST_CONTROL_UL_SN_NO_TRANSFER to
+ *         request no UL SN transfer
+ *         Set to 0 to request both DL and UL SN transfer (default)
+ *       - scs_list_present: Set to true if SCS list is present
+ *       - num_scs_ids: Number of SCS IDs in scs_ids array (0 to MAX_SCS_IDS)
+ *       - scs_ids[]: Array of SCS IDs to include in the IE
+ *         (if scs_list_present is true)
+ * @ie_buf: Buffer to write IE
+ * @ie_len: Length of IE written
+ *
+ * This function populates the SMD BSS Transition Parameters element
+ * for ST Preparation Request (Type=0) as defined in IEEE 802.11bn
+ * Section 9.4.2.357 draft 1.4
+ *
+ * Format for ST Prep Request:
+ * - Element ID (1 octet): WLAN_ELEMID_SMD_BSS_TRANSITION_PARAMS
+ * - Length (1 octet): Length of following fields
+ * - ST control (1 octet): DL/UL SN transfer and SCS list flags
+ * - Listen Interval (2 octets): From session
+ * - SCS List (variable, optional): Prioritized SCS IDs
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+populate_smd_bss_transition_params(
+	struct pe_session *session,
+	struct mlo_link_recfg_state_req *req,
+	uint8_t *ie_buf,
+	uint16_t *ie_len)
+{
+	uint8_t *ptr = ie_buf;
+	uint8_t st_control = 0;
+	uint16_t listen_interval;
+	uint8_t i;
+
+	if (!session || !req || !ie_buf || !ie_len) {
+		pe_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Element ID - Extension Element */
+	*ptr++ = WLAN_ELEMID_EXTN_ELEM;
+
+	/* Length (will be filled at end) */
+	uint8_t *len_ptr = ptr++;
+	uint8_t *start_ptr = ptr;
+
+	/* Element ID Extension */
+	*ptr++ = WLAN_EXTN_ELEMID_SMD_BSS_TRANS_PARAMS;
+
+	/* ST control field (1 octet)
+	 * Bits:
+	 *  B0: Request DL SN Not Transferred
+	 *  B1: Request UL SN Not Transferred
+	 *  B2: SCS list present -> use SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT
+	 *  B3-B7: Reserved
+	 */
+	st_control = req->ctx_notransfer_flags;
+
+	*ptr++ = st_control;
+
+	/* Listen Interval (2 octets, little endian) */
+	/* Use default listen interval value */
+	listen_interval = 10;  /* Default value */
+	*ptr++ = (listen_interval & 0xFF);
+	*ptr++ = ((listen_interval >> 8) & 0xFF);
+
+	/* SCS List */
+	if (req->scs_list_present && req->num_scs_ids > 0) {
+		uint8_t count = QDF_MIN(req->num_scs_ids,
+					MAX_SCS_IDS);
+		for (i = 0; i < count; i++)
+			*ptr++ = req->scs_ids[i];
+	}
+
+	/* Fill in length */
+	*len_ptr = (ptr - start_ptr);
+	*ie_len = (ptr - ie_buf);
+
+	pe_debug("SMD BSS Transition Params IE: len=%d, st_control=0x%x, listen_interval=%d, scs_present=%d",
+		 *ie_len, st_control, listen_interval, req->scs_list_present);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * populate_rv_mlo_ie_smd() - Populate Reconfiguration MLO IE for SMD roaming
+ * @vdev: Pointer to vdev object
+ * @pe_session: Pointer to PE session
+ * @req: Pointer to link reconfiguration request
+ *
+ * This function populates the Reconfiguration Multi-Link IE for SMD roaming.
+ * Key differences from populate_rv_mlo_ie():
+ * - Uses target AP's MLD address (from vdev_repurpose_req)
+ * - Uses intersected capabilities from scan entry
+ * - Does NOT include delete link info in OTA frame
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+populate_rv_mlo_ie_smd(struct wlan_objmgr_vdev *vdev,
+		       struct pe_session *pe_session,
+		       struct mlo_link_recfg_state_req *req)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct qdf_mac_addr target_ap_mld_mac;
+	struct qdf_mac_addr *mld_addr = NULL;
+	struct mac_context *mac_ctx;
+	struct scan_cache_entry *scan_entry = NULL;
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_objmgr_psoc *psoc;
+	struct lim_intersected_link_caps link_caps = {0};
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	uint8_t *p_sta_prof, *p_ml_ie;
+	uint32_t len_remaining;
+	uint32_t len_consumed;
+	uint16_t len, presence_bitmap = 0;
+	uint8_t i, num_sta_prof = 0;
+	struct wlan_mlo_ie *mlo_ie;
+	struct wlan_mlo_sta_profile *sta_prof;
+	struct wlan_mlo_link_recfg_bss_info *cur_link;
+	qdf_freq_t chan_freq;
+	bool is_2g;
+	uint8_t *eht_cap_ie = NULL;
+	bool sta_prof_he_ie = false;
+	uint32_t value = 0;
+	uint8_t *ppet;
+
+	if (!vdev || !pe_session || !req) {
+		pe_err_rl("SMD: NULL pointer passed");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	mac_ctx = pe_session->mac_ctx;
+	if (!mac_ctx) {
+		pe_err("SMD: mac_ctx is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc) {
+		pe_err("SMD: psoc is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
+	if (!mlo_dev_ctx) {
+		pe_err("SMD: MLO dev context is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	qdf_mem_copy(&target_ap_mld_mac,
+		     &req->add_link_info.mld_addr,
+		     QDF_MAC_ADDR_SIZE);
+
+	pe_debug("SMD: Target AP MLD MAC " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(target_ap_mld_mac.bytes));
+
+	/* Get scan entry for target AP */
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev) {
+		pe_err("SMD: Failed to get pdev");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	scan_entry = wlan_scan_get_entry_by_bssid(pdev,
+						  &req->add_link_info.link[0].ap_link_addr);
+	if (!scan_entry) {
+		pe_err("SMD: Failed to get scan entry for target AP " QDF_MAC_ADDR_FMT,
+		       QDF_MAC_ADDR_REF(target_ap_mld_mac.bytes));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* Initialize MLO IE */
+	mlo_ie = &pe_session->mlo_ie;
+	qdf_mem_zero(mlo_ie, sizeof(*mlo_ie));
+
+	mlo_ie->type = WLAN_ML_VARIANT_RECONFIG;
+	mlo_ie->mld_mac_address_present = 1;
+	mlo_ie->common_info_length = WLAN_ML_RV_CINFO_LENGTH_SIZE;
+	mlo_ie->eml_capab_present = 0;
+	mlo_ie->mld_capab_and_op_present = 1;
+	mlo_ie->ext_mld_capab_and_op_present = 0;
+	mlo_ie->target_ap_mld_mac_address_present = 1;
+
+	/* Use self AP MLD MAC */
+	if (mlo_ie->mld_mac_address_present) {
+		mld_addr =
+		    (struct qdf_mac_addr *)wlan_vdev_mlme_get_mldaddr(vdev);
+		if (!mld_addr) {
+			pe_err("SMD: Failed to get MLD address from vdev");
+			util_scan_free_cache_entry(scan_entry);
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+		qdf_mem_copy(&mlo_ie->mld_mac_addr,
+			     mld_addr,
+			     QDF_MAC_ADDR_SIZE);
+		presence_bitmap |= WLAN_ML_RV_CTRL_PBM_MLDMACADDR_P;
+		mlo_ie->common_info_length += QDF_MAC_ADDR_SIZE;
+		pe_debug("SMD: Self MLD MAC " QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(mld_addr->bytes));
+	}
+
+	/* MLD Capabilities */
+	if (mlo_ie->mld_capab_and_op_present) {
+		presence_bitmap |= WLAN_ML_RV_CTRL_PBM_MLDCAPANDOP_P;
+		mlo_ie->common_info_length += WLAN_ML_RV_CINFO_MLDCAPANDOP_SIZE;
+		mlo_ie->mld_capab_and_op_info.max_simultaneous_link_num =
+				wlan_mlme_get_sta_mlo_simultaneous_links(psoc);
+		mlo_ie->mld_capab_and_op_info.tid_link_map_supported =
+			wlan_mlme_get_t2lm_negotiation_supported(mac_ctx->psoc);
+		mlo_ie->mld_capab_and_op_info.link_reconfig_operation_support =
+			wlan_mlme_is_link_recfg_support(mac_ctx->psoc);
+	}
+
+	/* EML Capabilities from scan entry */
+	if (wlan_vdev_mlme_cap_get(pe_session->vdev, WLAN_VDEV_C_EMLSR_CAP)) {
+		/* Parse EML capabilities directly from Multi-Link IE in scan entry */
+		uint8_t *ml_ie_ptr = util_scan_entry_bv_ml_ie(scan_entry);
+		bool eml_cap_found = false;
+
+		if (ml_ie_ptr) {
+			/* Multi-Link IE format:
+			 * Element ID (1) | Length (1) | Element ID Extension (1) |
+			 * ML Control (2) | Common Info (variable)
+			 *
+			 * ML Control bits 0-2: Type (0 for Basic variant)
+			 * ML Control bits 4-15: Presence Bitmap
+			 * Bit 9 in Presence Bitmap = EML Capabilities Present
+			 */
+			uint16_t ml_control;
+			uint16_t presence_bitmap_local;
+			uint8_t *common_info_ptr;
+			uint8_t common_info_len;
+
+			/* Skip Element ID (1), Length (1), Element ID Extension (1) */
+			ml_ie_ptr += 3;
+
+			/* Read ML Control (2 bytes) — safe unaligned read */
+			qdf_mem_copy(&ml_control, ml_ie_ptr, sizeof(ml_control));
+			presence_bitmap_local = (ml_control >> 4) & 0xFFF;
+			ml_ie_ptr += 2;
+
+			/* Read Common Info Length (1 byte) */
+			common_info_len = *ml_ie_ptr;
+			ml_ie_ptr++;
+
+			/* Check if EML Capabilities Present bit (bit 9) is set */
+			if (presence_bitmap_local & (1 << 9)) {
+				common_info_ptr = ml_ie_ptr;
+
+				/* Skip MLD MAC Address if present (bit 4) */
+				if (presence_bitmap_local & (1 << 4)) {
+					common_info_ptr += 6;
+				}
+
+				/* EML Capabilities is 2 bytes */
+				if ((common_info_ptr + 2 - ml_ie_ptr) <= common_info_len) {
+					qdf_mem_copy(&mlo_ie->eml_capabilities_info,
+						     common_info_ptr, 2);
+					eml_cap_found = true;
+				}
+			}
+		}
+
+		if (eml_cap_found) {
+			mlo_ie->eml_capab_present = 1;
+			presence_bitmap |= WLAN_ML_RV_CTRL_PBM_EMLCAP_P;
+			mlo_ie->common_info_length += WLAN_ML_RV_CINFO_EMLCAP_SIZE;
+		}
+	}
+
+	/* Free pre-loop scan entry; per-link entries are fetched inside the loop */
+	util_scan_free_cache_entry(scan_entry);
+	scan_entry = NULL;
+
+	/* Extended MLD Capabilities */
+	if (target_if_get_fw_btm_multi_ap_support(psoc)) {
+		mlo_ie->ext_mld_capab_and_op_present = 1;
+		presence_bitmap |= WLAN_ML_RV_CTRL_PBM_EXT_MLDCAPANDOP_P;
+		mlo_ie->common_info_length += WLAN_ML_RV_CINFO_EXT_MLDCAPANDOP_SIZE;
+		mlo_ie->ext_mld_capab_and_op_info.btm_mld_rec_for_multi_ap_supp = 1;
+	}
+
+	/* Target AP MLD MAC address */
+        if (mlo_ie->target_ap_mld_mac_address_present) {
+                qdf_mem_copy(&mlo_ie->target_ap_mld_mac_addr,
+                             &target_ap_mld_mac,
+                QDF_MAC_ADDR_SIZE);
+                presence_bitmap |= WLAN_ML_RV_CTRL_PBM_TARGET_MLDMACADDR_P;
+                mlo_ie->common_info_length += QDF_MAC_ADDR_SIZE;
+        }
+
+	/* Start building the IE */
+	p_ml_ie = mlo_ie->data;
+	len_remaining = sizeof(mlo_ie->data);
+
+	/* Element ID, length, extension element ID */
+	*p_ml_ie++ = WLAN_ELEMID_EXTN_ELEM;
+	len_remaining--;
+	*p_ml_ie++ = 0; /* Length filled later */
+	len_remaining--;
+	*p_ml_ie++ = WLAN_EXTN_ELEMID_MULTI_LINK;
+	len_remaining--;
+
+	/* Multi-Link Control */
+	{
+		uint16_t ml_ctrl = 0;
+
+		QDF_SET_BITS(ml_ctrl, WLAN_ML_CTRL_TYPE_IDX,
+			     WLAN_ML_CTRL_TYPE_BITS, mlo_ie->type);
+		QDF_SET_BITS(ml_ctrl, WLAN_ML_CTRL_PBM_IDX,
+			     WLAN_ML_CTRL_PBM_BITS, presence_bitmap);
+		qdf_mem_copy(p_ml_ie, &ml_ctrl, sizeof(ml_ctrl));
+	}
+	p_ml_ie += WLAN_ML_CTRL_SIZE;
+	len_remaining -= WLAN_ML_CTRL_SIZE;
+
+	/* Common Info Length */
+	*p_ml_ie++ = mlo_ie->common_info_length;
+	len_remaining--;
+
+	/* MLD MAC Address (target AP) */
+	if (mlo_ie->mld_mac_address_present) {
+		qdf_mem_copy(p_ml_ie, mld_addr, QDF_MAC_ADDR_SIZE);
+		p_ml_ie += QDF_MAC_ADDR_SIZE;
+		len_remaining -= QDF_MAC_ADDR_SIZE;
+	}
+
+	/* EML Capabilities */
+	if (mlo_ie->eml_capab_present) {
+		uint16_t eml_cap = 0;
+
+		QDF_SET_BITS(eml_cap,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSRSUPPORT_IDX,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSRSUPPORT_BITS,
+			     mlo_ie->eml_capabilities_info.emlsr_support);
+		QDF_SET_BITS(eml_cap,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSR_PADDINGDELAY_IDX,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSR_PADDINGDELAY_BITS,
+			     mlo_ie->eml_capabilities_info.emlsr_padding_delay);
+		QDF_SET_BITS(eml_cap,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_IDX,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_BITS,
+			     mlo_ie->eml_capabilities_info.emlsr_transition_delay);
+		QDF_SET_BITS(eml_cap,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLMRSUPPORT_IDX,
+			     WLAN_ML_BV_CINFO_EMLCAP_EMLMRSUPPORT_BITS,
+			     mlo_ie->eml_capabilities_info.emlmr_support);
+		qdf_mem_copy(p_ml_ie, &eml_cap, sizeof(eml_cap));
+		p_ml_ie += WLAN_ML_RV_CINFO_EMLCAP_SIZE;
+		len_remaining -= WLAN_ML_RV_CINFO_EMLCAP_SIZE;
+	}
+
+	/* MLD Capabilities and Operations */
+	if (mlo_ie->mld_capab_and_op_present) {
+		uint16_t mld_cap = 0;
+
+		QDF_SET_BITS(mld_cap,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_MAXSIMULLINKS_IDX,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_MAXSIMULLINKS_BITS,
+			     mlo_ie->mld_capab_and_op_info.max_simultaneous_link_num);
+		QDF_SET_BITS(mld_cap,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_TIDTOLINKMAPNEGSUPPORT_IDX,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_TIDTOLINKMAPNEGSUPPORT_BITS,
+			     mlo_ie->mld_capab_and_op_info.tid_link_map_supported);
+		QDF_SET_BITS(mld_cap,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_LINK_RECONFIG_IDX,
+			     WLAN_ML_BV_CINFO_MLDCAPANDOP_LINK_RECONFIG_BITS,
+			     mlo_ie->mld_capab_and_op_info.link_reconfig_operation_support);
+		qdf_mem_copy(p_ml_ie, &mld_cap, sizeof(mld_cap));
+		p_ml_ie += WLAN_ML_RV_CINFO_MLDCAPANDOP_SIZE;
+		len_remaining -= WLAN_ML_RV_CINFO_MLDCAPANDOP_SIZE;
+	}
+
+	/* Extended MLD Capabilities */
+	if (mlo_ie->ext_mld_capab_and_op_present) {
+		uint16_t ext_mld_cap = 0;
+
+		QDF_SET_BITS(ext_mld_cap,
+			WLAN_ML_BV_CINFO_EXTMLDCAPINFO_BTM_MLD_RECOM_MULTI_AP_IDX,
+			WLAN_ML_BV_CINFO_EXTMLDCAPINFO_BTM_MLD_RECOM_MULTI_AP_BITS,
+			mlo_ie->ext_mld_capab_and_op_info.btm_mld_rec_for_multi_ap_supp);
+		qdf_mem_copy(p_ml_ie, &ext_mld_cap, sizeof(ext_mld_cap));
+		p_ml_ie += WLAN_ML_RV_CINFO_EXT_MLDCAPANDOP_SIZE;
+		len_remaining -= WLAN_ML_RV_CINFO_EXT_MLDCAPANDOP_SIZE;
+	}
+
+        if (mlo_ie->target_ap_mld_mac_address_present) {
+                qdf_mem_copy(p_ml_ie,&target_ap_mld_mac, QDF_MAC_ADDR_SIZE);
+                p_ml_ie += QDF_MAC_ADDR_SIZE;
+                len_remaining -= QDF_MAC_ADDR_SIZE;
+
+        }
+
+	pe_debug("SMD: Num add links %d (del links NOT included in OTA)",
+		 req->add_link_info.num_links);
+
+	/* Per-STA Profiles for ADD links only (NOT delete links for SMD) */
+	for (i = 0; i < req->add_link_info.num_links; i++) {
+		cur_link = &req->add_link_info.link[i];
+		chan_freq = cur_link->freq;
+		scan_entry = wlan_scan_get_entry_by_bssid(pdev,
+						  &req->add_link_info.link[i].ap_link_addr);
+
+		if (!chan_freq) {
+			pe_debug_rl("SMD: Invalid channel freq %d", chan_freq);
+			if (scan_entry) {
+				util_scan_free_cache_entry(scan_entry);
+				scan_entry = NULL;
+			}
+			continue;
+		}
+
+		/* Intersect capabilities with scan entry for this link */
+		status = lim_intersect_sta_ap_capabilities_smd(mac_ctx, pe_session,
+							       scan_entry, &link_caps,
+							       chan_freq);
+		if (QDF_IS_STATUS_ERROR(status) || !link_caps.valid) {
+			pe_err("SMD: Failed to intersect capabilities for link %d, status=%d",
+			       cur_link->link_id, status);
+			if (scan_entry) {
+				util_scan_free_cache_entry(scan_entry);
+				scan_entry = NULL;
+			}
+			continue;
+		}
+
+		// TODO
+		/* Update NSS for this link */
+		/* Update NSS for this link — use link_caps.cap_tx/rx_nss which
+		 * was computed by lim_intersect_sta_ap_capabilities_smd above.
+		 * cur_link->cap_tx/rx_nss is not populated in the SMD path and
+		 * would be 0, causing an underflow in VHT datarate table lookups. */
+		wlan_mlme_set_ht_mcsset_for_nss(mac_ctx->psoc, &link_caps.ht_caps,
+						NULL, link_caps.cap_tx_nss,
+						link_caps.cap_rx_nss);
+		lim_update_dot11f_vht_caps_for_nss(&link_caps.vht_caps,
+						   link_caps.cap_tx_nss,
+						   link_caps.cap_rx_nss);
+		wlan_mlme_set_he_mcsset_for_nss(mac_ctx->mlme_cfg, &link_caps.he_caps,
+						link_caps.cap_tx_nss,
+						link_caps.cap_rx_nss);
+		wlan_mlme_set_eht_mcsset_for_nss(&link_caps.eht_caps,
+						 link_caps.cap_tx_nss,
+						 link_caps.cap_rx_nss);
+
+		pe_debug("before accessing &mlo_ie->sta_profile[num_sta_prof];");
+		sta_prof = &mlo_ie->sta_profile[num_sta_prof];
+		p_sta_prof = sta_prof->data;
+		len_remaining = sizeof(sta_prof->data);
+
+		pe_debug("SMD: Add link id %d link addr: " QDF_MAC_ADDR_FMT " self: " QDF_MAC_ADDR_FMT,
+			 cur_link->link_id,
+			 QDF_MAC_ADDR_REF(cur_link->ap_link_addr.bytes),
+			 QDF_MAC_ADDR_REF(cur_link->self_link_addr.bytes));
+
+		/* Subelement ID and length */
+		*p_sta_prof++ = WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE;
+		*p_sta_prof++ = 0; /* Length filled later */
+		len_remaining -= 2;
+
+		/* STA Control field */
+		{
+			uint16_t sta_ctrl = 0;
+
+			QDF_SET_BITS(sta_ctrl,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_LINKID_BITS,
+				     cur_link->link_id);
+			QDF_SET_BITS(sta_ctrl,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_IDX,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_BITS,
+				     1); /* Complete profile */
+			QDF_SET_BITS(sta_ctrl,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_STAMACADDRP_IDX,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_STAMACADDRP_BITS,
+				     1); /* MAC address present */
+			QDF_SET_BITS(sta_ctrl,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_IDX,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_BITS,
+				     WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_ADDLINK);
+			qdf_mem_copy(sta_prof->data + MIN_IE_LEN, &sta_ctrl,
+				     sizeof(sta_ctrl));
+		}
+
+		p_sta_prof += 2;
+		len_remaining -= 2;
+
+		/* STA Info Length + MAC Address */
+		len = WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE + QDF_MAC_ADDR_SIZE;
+		*p_sta_prof = len;
+		p_sta_prof += WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE;
+		len_remaining -= WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE;
+
+		/* STA MAC Address (self link address) */
+		qdf_mem_copy(p_sta_prof, &cur_link->self_link_addr.bytes, QDF_MAC_ADDR_SIZE);
+		p_sta_prof += QDF_MAC_ADDR_SIZE;
+		len_remaining -= QDF_MAC_ADDR_SIZE;
+
+		/* Capability Information */
+		{
+			tDot11fFfCapabilities mlo_cap;
+			qdf_mem_zero(&mlo_cap, sizeof(mlo_cap));
+			populate_dot11f_mlo_partner_sta_cap(mac_ctx, &mlo_cap);
+			dot11f_pack_ff_capabilities(mac_ctx, &mlo_cap, p_sta_prof);
+			p_sta_prof += WLAN_CAPABILITYINFO_LEN;
+			len_remaining -= WLAN_CAPABILITYINFO_LEN;
+		}
+
+		is_2g = WLAN_REG_IS_24GHZ_CH_FREQ(chan_freq);
+
+		/* Supported Rates */
+		if (link_caps.supp_rates.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_supp_rates(mac_ctx, &link_caps.supp_rates,
+						  p_sta_prof, len_remaining,
+						  &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* HT Capabilities */
+		if (link_caps.ht_caps.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_ht_caps(mac_ctx, &link_caps.ht_caps,
+					       p_sta_prof, len_remaining,
+					       &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* Extended Supported Rates */
+		if (link_caps.ext_supp_rates.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_ext_supp_rates(mac_ctx, &link_caps.ext_supp_rates,
+						      p_sta_prof, len_remaining,
+						      &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* Extended Capabilities */
+		if (link_caps.ext_cap.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_ext_cap(mac_ctx, &link_caps.ext_cap,
+					       p_sta_prof, len_remaining,
+					       &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* VHT Capabilities */
+		if (link_caps.vht_caps.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_vht_caps(mac_ctx, &link_caps.vht_caps,
+						p_sta_prof, len_remaining,
+						&len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* HE Capabilities */
+		if (link_caps.he_caps.present) {
+			/* Handle PPET */
+			if (link_caps.he_caps.ppet_present) {
+				value = WNI_CFG_HE_PPET_LEN;
+				if (!is_2g)
+					qdf_mem_copy(link_caps.he_caps.ppet.ppe_threshold.ppe_th,
+						     mac_ctx->mlme_cfg->he_caps.he_ppet_5g,
+						     value);
+				else
+					qdf_mem_copy(link_caps.he_caps.ppet.ppe_threshold.ppe_th,
+						     mac_ctx->mlme_cfg->he_caps.he_ppet_2g,
+						     value);
+
+				ppet = link_caps.he_caps.ppet.ppe_threshold.ppe_th;
+				link_caps.he_caps.ppet.ppe_threshold.num_ppe_th =
+					lim_truncate_ppet(ppet, value);
+			} else {
+				link_caps.he_caps.ppet.ppe_threshold.num_ppe_th = 0;
+			}
+
+			len_consumed = 0;
+			dot11f_pack_ie_he_cap(mac_ctx, &link_caps.he_caps,
+					      p_sta_prof, len_remaining,
+					      &len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+			sta_prof_he_ie = true;
+		}
+
+		/* HE 6GHz Band Capabilities */
+		if (link_caps.he_6ghz_band_cap.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_he_6ghz_band_cap(mac_ctx,
+							&link_caps.he_6ghz_band_cap,
+							p_sta_prof, len_remaining,
+							&len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* EHT Capabilities */
+		if (link_caps.eht_caps.present || sta_prof_he_ie) {
+			eht_cap_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + 2);
+			if (eht_cap_ie) {
+				len_consumed = 0;
+				lim_ieee80211_pack_ehtcap(eht_cap_ie, link_caps.eht_caps,
+							  link_caps.he_caps, is_2g, true);
+				len_consumed = eht_cap_ie[1] + 2;
+
+				qdf_mem_copy(p_sta_prof, eht_cap_ie, len_consumed);
+				qdf_mem_free(eht_cap_ie);
+				p_sta_prof += len_consumed;
+				len_remaining -= len_consumed;
+			} else {
+				pe_err("SMD: malloc failed for eht_cap_ie");
+			}
+		}
+
+		/* UHR Capabilities IE */
+		if (lim_is_session_uhr_capable(pe_session)) {
+			uint16_t uhr_cap_ie_len;
+
+			uhr_cap_ie_len = populate_dot11f_uhr_caps(mac_ctx,
+					pe_session);
+			if (uhr_cap_ie_len && uhr_cap_ie_len <= len_remaining) {
+				qdf_mem_copy(p_sta_prof,
+						pe_session->uhr_config.data,
+						uhr_cap_ie_len);
+				p_sta_prof += uhr_cap_ie_len;
+				len_remaining -= uhr_cap_ie_len;
+			}
+
+		}
+
+		/* WMM Info */
+		if (link_caps.wmm_info.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_wmm_info_station(mac_ctx, &link_caps.wmm_info,
+							p_sta_prof, len_remaining,
+							&len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* WMM Capabilities */
+		if (link_caps.wmm_caps.present) {
+			len_consumed = 0;
+			dot11f_pack_ie_wmm_caps(mac_ctx, &link_caps.wmm_caps,
+						p_sta_prof, len_remaining,
+						&len_consumed);
+			p_sta_prof += len_consumed;
+			len_remaining -= len_consumed;
+		}
+
+		/* Finalize STA profile */
+		sta_prof->num_data = p_sta_prof - sta_prof->data;
+		if (sta_prof->num_data > WLAN_MAX_IE_LEN + MIN_IE_LEN) {
+			sta_prof->data[TAG_LEN_POS] = WLAN_MAX_IE_LEN;
+			status = lim_add_frag_ie_for_sta_profile(sta_prof->data,
+								 &sta_prof->num_data);
+			if (status != QDF_STATUS_SUCCESS) {
+				pe_err("SMD: STA profile frag error");
+				sta_prof->num_data = WLAN_MAX_IE_LEN + MIN_IE_LEN;
+			}
+		} else {
+			sta_prof->data[TAG_LEN_POS] = sta_prof->num_data - MIN_IE_LEN;
+		}
+
+		if (scan_entry) {
+			util_scan_free_cache_entry(scan_entry);
+			scan_entry = NULL;
+		}
+		num_sta_prof++;
+		sta_prof_he_ie = false;
+	}
+
+	mlo_ie->num_sta_profile = num_sta_prof;
+	mlo_ie->num_data = p_ml_ie - mlo_ie->data;
+
+	pe_debug("SMD: MLO IE populated with %d add link profiles, common-info length=%d",
+		 num_sta_prof, mlo_ie->num_data);
+	pe_debug("SMD: Dumping mlo_ie->data content:");
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
+			   mlo_ie->data, mlo_ie->num_data);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 
 QDF_STATUS populate_rv_mlo_ie(struct wlan_objmgr_vdev *vdev,
 			      struct pe_session *pe_session,
@@ -16088,21 +17430,29 @@ void populate_dot11f_6g_rnr(struct mac_context *mac_ctx,
 	if (vdev_id_list[0] == INVALID_VDEV_ID)
 		return;
 
+	if (*num_rnr >= MAX_NUM_RNR_ENTRY) {
+		pe_debug("vdev id %d RNR array full (%d entries), skip 6G RNR",
+			 wlan_vdev_get_id(session->vdev), *num_rnr);
+		return;
+	}
+
 	co_session = pe_find_session_by_vdev_id(mac_ctx,
 						vdev_id_list[0]);
 	if (!co_session) {
 		pe_err("Invalid co located session");
 		return;
 	}
-	populate_dot11f_rnr_tbtt_info(mac_ctx, session, co_session, dot11f,
+	populate_dot11f_rnr_tbtt_info(mac_ctx, session, co_session,
+				      dot11f + *num_rnr,
 				      CURRENT_RNR_TBTT_INFO_LEN);
-	pe_debug("vdev id %d populate RNR IE with 6G vdev id %d op class %d chan num %d tbtt_len %d",
-		 wlan_vdev_get_id(session->vdev),
+	pe_debug("vdev id %d populate RNR IE[%d] with 6G vdev id %d op class %d chan num %d tbtt_len %d",
+		 wlan_vdev_get_id(session->vdev), *num_rnr,
 		 wlan_vdev_get_id(co_session->vdev),
-		 dot11f->op_class, dot11f->channel_num,
-		 dot11f->tbtt_info_len);
+		 (dot11f + *num_rnr)->op_class,
+		 (dot11f + *num_rnr)->channel_num,
+		 (dot11f + *num_rnr)->tbtt_info_len);
 
-	*num_rnr = 1;
+	(*num_rnr)++;
 }
 
 QDF_STATUS populate_dot11f_bcn_prot_extcaps(struct mac_context *mac_ctx,
@@ -16146,11 +17496,11 @@ populate_dot11f_assoc_probe_rsp_uhr_op_ie(struct mac_context *mac_ctx,
 	uint8_t control[2] = { 0, 0 }; /* UHR Operation Parameters (2 octets) */
 	uint8_t dps[WLAN_UHR_DPS_OP_PARAM_LEN] = {0};
 	struct wlan_uhr_dps_op_params *dp;
-	uint8_t npca[WLAN_UHR_NPCA_OP_PARAM_LEN] = {0};
+	uint8_t npca[WLAN_UHR_NPCA_OP_PARAM_LEN] = {0}; /* max 6 bytes */
 	struct wlan_uhr_npca_op_params *np;
 	uint8_t pedca[WLAN_UHR_PEDCA_OP_PARAM_LEN] = {0};
 	struct wlan_uhr_pedca_op_params *pe;
-	uint8_t dbe[WLAN_UHR_DBE_OP_PARAM_LEN] = {0};
+	uint8_t dbe[WLAN_UHR_DBE_OP_PARAM_LEN] = {0}; /* max 3 bytes */
 	struct wlan_uhr_dbe_op_params *db;
 
 	if (!session || !mac_ctx)
@@ -16161,72 +17511,82 @@ populate_dot11f_assoc_probe_rsp_uhr_op_ie(struct mac_context *mac_ctx,
 	p_uhr_ie = uhr_op_ie->data;
 	len_remaining = sizeof(uhr_op_ie->data);
 
-	/* ---- Element header ---- */
-	if (len_remaining < 3)
+	/* Validate minimum buffer size */
+	if (len_remaining < (3 + WLAN_UHR_OP_PARAM_LEN)) {
+		pe_err("Insufficient buffer size for UHR Op IE");
 		return 0;
+	}
 
-	/* Element ID (Extension IE) */
-	*p_uhr_ie++ = WLAN_ELEMID_EXTN_ELEM;  /* 1 byte */
-	len_remaining--;
-
-	/* Length (to be back-filled later) */
-	*p_uhr_ie++ = 0x00;                    /* 1 byte placeholder */
-	len_remaining--;
-
-	/* Element ID Extension for UHR Operation IE */
-	*p_uhr_ie++ = WLAN_EXTN_ELEMID_UHROP;  /* 1 byte */
-	len_remaining--;
+	/* Element header */
+	*p_uhr_ie++ = WLAN_ELEMID_EXTN_ELEM;
+	*p_uhr_ie++ = 0x00; /* Length placeholder */
+	*p_uhr_ie++ = WLAN_EXTN_ELEMID_UHROP;
+	len_remaining -= 3;
 
 	/* ---- UHR Operation Parameters (2 octets) ----
-	 * B0:  DPS enabled
-	 * B1:  NPCA enabled
-	 * B2:  DBE enabled
-	 * B3:  P-EDCA enabled
-	 * B6..B4: DBE bandwidth
-	 * B15..B7: reserved (0)
+	 * B0:  DPS Enabled
+	 * B1:  NPCA Enabled
+	 * B2:  P-EDCA Enabled
+	 * B3:  DBE Enabled
+	 * B6..B4: DBE Bandwidth
+	 * B7:  DUO Operation Parameters Present
+	 * B8:  DPS Operation Parameters Present
+	 * B9:  NPCA Operation Parameters Present
+	 * B10: P-EDCA Operation Parameters Present
+	 * B11: DBE Operation Parameters Present
+	 * B15..B12: reserved (0)
 	 */
 	if (uhr_op_ie->dps_enabled)
 		control[0] |= 0x01;
 	if (uhr_op_ie->npca_enabled)
 		control[0] |= 0x02;
-	if (uhr_op_ie->dbe_enabled)
-		control[0] |= 0x04;
 	if (uhr_op_ie->p_edca_enabled)
+		control[0] |= 0x04;
+	if (uhr_op_ie->dbe_enabled)
 		control[0] |= 0x08;
 
 	/* DBE bandwidth in bits [6:4] */
 	control[0] |= (uint8_t)((uhr_op_ie->dbe_bandwidth & 0x07) << 4);
 
+	/* ELR Rx Enabled at B7 (control[0] bit 7) */
+	if (uhr_op_ie->elr_rx_enabled)
+		control[0] |= BIT(7);
+
+	/* Parameters Present bits in control[1] (B8-B12) */
+	if (uhr_op_ie->duo_params.present)
+		control[1] |= BIT(0); /* B8 */
+	if (uhr_op_ie->dps_params.present)
+		control[1] |= BIT(1); /* B9 */
+	if (uhr_op_ie->npca_params.present)
+		control[1] |= BIT(2); /* B10 */
+	if (uhr_op_ie->pedca_params.present)
+		control[1] |= BIT(3); /* B11 */
+	if (uhr_op_ie->dbe_params.present)
+		control[1] |= BIT(4); /* B12 */
+
 	if (len_remaining < 2)
 		goto finalize;
+
 	qdf_mem_copy(p_uhr_ie, control, sizeof(control));
 	p_uhr_ie += sizeof(control);
 	len_remaining -= sizeof(control);
 
-	/* ---- Basic UHR‑MCS And NSS Set (4 octets) ---- */
-	if (len_remaining < WLAN_UHR_BASIC_MCS_NSS_SET_LEN)
-		goto finalize;
-	qdf_mem_copy(p_uhr_ie, uhr_op_ie->basic_uhr_mcs_nss_set,
-		     WLAN_UHR_BASIC_MCS_NSS_SET_LEN);
-	p_uhr_ie += WLAN_UHR_BASIC_MCS_NSS_SET_LEN;
-	len_remaining -= WLAN_UHR_BASIC_MCS_NSS_SET_LEN;
-
-	/* ---- UHR Operation Information (0/3/5 octets) ---- */
-	if (uhr_op_ie->uhr_op_info_present &&
-	    (uhr_op_ie->uhr_op_info_len == 3 ||
-	      uhr_op_ie->uhr_op_info_len == 5)) {
-		if (len_remaining < uhr_op_ie->uhr_op_info_len)
-			goto finalize;
-		qdf_mem_copy(p_uhr_ie, uhr_op_ie->uhr_op_info,
-			     uhr_op_ie->uhr_op_info_len);
-		p_uhr_ie += uhr_op_ie->uhr_op_info_len;
-		len_remaining -= uhr_op_ie->uhr_op_info_len;
-	}
-
 	/* ---- Optional parameter blocks ---- */
 
-	/* DPS Operation Parameters (4 octets) */
-	if (uhr_op_ie->dps_enabled && uhr_op_ie->dps_params.present) {
+	/* ---- DUO Operation Parameters (1 octet) ---- */
+	if (uhr_op_ie->duo_params.present) {
+		uint8_t duo;
+
+		if (len_remaining < WLAN_UHR_DUO_OP_PARAM_LEN)
+			goto finalize;
+		duo = (uint8_t)(uhr_op_ie->duo_params.max_standalone_duo_bsrp &
+				0x1F);
+		*p_uhr_ie++ = duo;
+		len_remaining--;
+	}
+
+	/* ---- DPS Operation Parameters (4 octets) ---- */
+	if (uhr_op_ie->dps_params.present) {
 		dp = &uhr_op_ie->dps_params;
 
 		if (len_remaining < sizeof(dps))
@@ -16268,55 +17628,50 @@ populate_dot11f_assoc_probe_rsp_uhr_op_ie(struct mac_context *mac_ctx,
 		len_remaining -= sizeof(dps);
 	}
 
-	/* NPCA Operation Parameters (6 octets) */
-	if (uhr_op_ie->npca_enabled && uhr_op_ie->npca_params.present) {
+	/* ---- NPCA Operation Parameters (4 or 6 octets) ---- */
+	if (uhr_op_ie->npca_params.present) {
 		np = &uhr_op_ie->npca_params;
+		uint8_t npca_len = np->disabled_subchan_bmap_present ? 6 : 4;
 
-		if (len_remaining < sizeof(npca))
+		if (len_remaining < npca_len)
 			goto finalize;
 
-		/* Byte0: primary[3:0], min_duration_thr[7:4] */
-		npca[0] = (uint8_t)(
-			(np->npca_primary_channel & 0x0F) |
-			((np->npca_min_duration_threshold & 0x0F) << 4));
+		/* Byte0: primary_channel[7:0] (11bn D1.5: widened to 8 bits) */
+		npca[0] = (uint8_t)(np->npca_primary_channel & 0xFF);
 
-		/* Byte1: switch_delay[5:0], switch_back_delay(low2)[7:6] */
+		/* Byte1: min_duration_thr[3:0], switch_delay(low4)[7:4] */
 		npca[1] = (uint8_t)(
-				(np->npca_switch_delay & 0x3F) |
-				((np->npca_switch_back_delay & 0x03) << 6));
+			(np->npca_min_duration_threshold & 0x0F) |
+			((np->npca_switch_delay & 0x0F) << 4));
 
-		/* Byte2: switch_back_delay(high4)[3:0], initial_qsrc[5:4],
-		 *        moplen[6], bitmap_present[7]
-		 */
+		/* Byte2: switch_delay(high2)[1:0], switch_back_delay[7:2] */
 		npca[2] = (uint8_t)(
-			((np->npca_switch_back_delay >> 2) & 0x0F) |
-			((np->initial_npca_qsrc & 0x03) << 4) |
-			((np->moplen_npca & 0x01) << 6) |
-			((np->disabled_subchan_bmap_present & 0x01) << 7));
+			((np->npca_switch_delay >> 4) & 0x03) |
+			((np->npca_switch_back_delay & 0x3F) << 2));
 
-		/* Byte3: Reserved (B24..B31) */
-		npca[3] = 0x00;
-
-		/* Byte4-5: disabled_subchannel_bitmap (16b) if present,
-		 * else 0
+		/* Byte3: initial_qsrc[1:0], moplen[2], bitmap_present[3],
+		 *        Reserved[7:4]
 		 */
-		if (np->disabled_subchan_bmap_present) {
+		npca[3] = (uint8_t)(
+			(np->initial_npca_qsrc & 0x03) |
+			((np->moplen_npca & 0x01) << 2) |
+			((np->disabled_subchan_bmap_present & 0x01) << 3));
+
+		/* Byte4-5: disabled_subchannel_bitmap (16b) if present */
+		if (np->disabled_subchan_bmap_present && npca_len == 6) {
 			npca[4] = (uint8_t)(
 					np->disabled_subchannel_bitmap & 0xFF);
 			npca[5] = (uint8_t)(
 				(np->disabled_subchannel_bitmap >> 8) & 0xFF);
-		} else {
-			npca[4] = 0x00;
-			npca[5] = 0x00;
 		}
 
-		qdf_mem_copy(p_uhr_ie, npca, sizeof(npca));
-		p_uhr_ie += sizeof(npca);
-		len_remaining -= sizeof(npca);
+		qdf_mem_copy(p_uhr_ie, npca, npca_len);
+		p_uhr_ie += npca_len;
+		len_remaining -= npca_len;
 	}
 
-	/* P‑EDCA Operation Parameters (3 octets) */
-	if (uhr_op_ie->p_edca_enabled && uhr_op_ie->pedca_params.present) {
+	/* ---- P-EDCA Operation Parameters (3 octets) ---- */
+	if (uhr_op_ie->pedca_params.present) {
 		pe = &uhr_op_ie->pedca_params;
 
 		if (len_remaining < sizeof(pedca))
@@ -16342,11 +17697,12 @@ populate_dot11f_assoc_probe_rsp_uhr_op_ie(struct mac_context *mac_ctx,
 		len_remaining -= sizeof(pedca);
 	}
 
-	/* DBE Operation Parameters (3 octets) */
-	if (uhr_op_ie->dbe_enabled && uhr_op_ie->dbe_params.present) {
+	/* ---- DBE Operation Parameters (1 or 3 octets) ---- */
+	if (uhr_op_ie->dbe_params.present) {
 		db = &uhr_op_ie->dbe_params;
+		uint8_t dbe_len = db->disabled_subchan_bmap_present ? 3 : 1;
 
-		if (len_remaining < sizeof(dbe))
+		if (len_remaining < dbe_len)
 			goto finalize;
 
 		/* Byte0: bandwidth[2:0], bitmap_present[3], reserved[7:4]=0 */
@@ -16355,25 +17711,25 @@ populate_dot11f_assoc_probe_rsp_uhr_op_ie(struct mac_context *mac_ctx,
 			((db->disabled_subchan_bmap_present & 0x01) << 3));
 
 		/* Byte1-2: disabled_subchannel_bitmap if present, else 0 */
-		if (db->disabled_subchan_bmap_present) {
+		if (db->disabled_subchan_bmap_present && dbe_len == 3) {
 			dbe[1] = (uint8_t)(db->disabled_subchannel_bitmap & 0xFF);
 			dbe[2] = (uint8_t)((db->disabled_subchannel_bitmap >> 8) & 0xFF);
-		} else {
-			dbe[1] = 0x00;
-			dbe[2] = 0x00;
 		}
 
-		qdf_mem_copy(p_uhr_ie, dbe, sizeof(dbe));
-		p_uhr_ie += sizeof(dbe);
-		len_remaining -= sizeof(dbe);
+		qdf_mem_copy(p_uhr_ie, dbe, dbe_len);
+		p_uhr_ie += dbe_len;
+		len_remaining -= dbe_len;
 	}
 
 finalize:
 	/* Finalize IE length fields */
 	uhr_op_ie->num_data = (uint16_t)(p_uhr_ie - uhr_op_ie->data);
-	if (uhr_op_ie->num_data >= 2) {
+	if (uhr_op_ie->num_data > 2) {
 		/* Length excludes Element ID and Length fields */
 		uhr_op_ie->data[1] = (uint8_t)(uhr_op_ie->num_data - 2);
+	} else {
+		/* Invalid IE, reset */
+		uhr_op_ie->num_data = 0;
 	}
 
 	session->uhr_op_ie_len = uhr_op_ie->num_data;
@@ -16414,38 +17770,35 @@ populate_dot11f_bcn_uhr_op_ie(struct mac_context *mac_ctx,
 	len_remaining--;
 
 	/* ---- UHR Operation Parameters (2 octets) ----
-	 * B0:  DPS enabled
-	 * B1:  NPCA enabled
-	 * B2:  DBE enabled
-	 * B3:  P-EDCA enabled
-	 * B6..B4: DBE bandwidth
-	 * B15..B7: reserved (0)
+	 * B0:  DPS Enabled
+	 * B1:  NPCA Enabled
+	 * B2:  P-EDCA Enabled
+	 * B3:  DBE Enabled
+	 * B6..B4: DBE Bandwidth
+	 * B15..B7: Parameters Present bits + reserved; all 0 in beacon
+	 *          (spec: optional params not included in beacon frames)
 	 */
 	if (uhr_op_ie->dps_enabled)
 		control[0] |= 0x01;
 	if (uhr_op_ie->npca_enabled)
 		control[0] |= 0x02;
-	if (uhr_op_ie->dbe_enabled)
-		control[0] |= 0x04;
 	if (uhr_op_ie->p_edca_enabled)
+		control[0] |= 0x04;
+	if (uhr_op_ie->dbe_enabled)
 		control[0] |= 0x08;
 
 	/* DBE bandwidth in bits [6:4] */
 	control[0] |= (uint8_t)((uhr_op_ie->dbe_bandwidth & 0x07) << 4);
+
+	/* ELR Rx Enabled at B7 (control[0] bit 7) */
+	if (uhr_op_ie->elr_rx_enabled)
+		control[0] |= BIT(7);
 
 	if (len_remaining < 2)
 		goto finalize;
 	qdf_mem_copy(p_uhr_ie, control, sizeof(control));
 	p_uhr_ie += sizeof(control);
 	len_remaining -= sizeof(control);
-
-	/* ---- Basic UHR‑MCS And NSS Set (4 octets) ---- */
-	if (len_remaining < WLAN_UHR_BASIC_MCS_NSS_SET_LEN)
-		goto finalize;
-	qdf_mem_copy(p_uhr_ie, uhr_op_ie->basic_uhr_mcs_nss_set,
-		     WLAN_UHR_BASIC_MCS_NSS_SET_LEN);
-	p_uhr_ie += WLAN_UHR_BASIC_MCS_NSS_SET_LEN;
-	len_remaining -= WLAN_UHR_BASIC_MCS_NSS_SET_LEN;
 
 finalize:
 	/* Finalize IE length fields */
@@ -16476,8 +17829,6 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 {
 	qdf_size_t parsed_len = 0;
 	uint16_t op_params = 0;
-	qdf_size_t fixed_opt_len = 0;
-	qdf_size_t opinfo_len = 0;
 	qdf_size_t min_header_len = UHR_OP_OUI_SIZE * 2 + ONE_BYTE;
 
 	if (!uhr_op_payload || !uhr_op) {
@@ -16493,13 +17844,12 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 	parsed_len = min_header_len;
 	qdf_mem_zero(uhr_op, sizeof(*uhr_op));
 
-	/* Fixed minimum: Op Params (2) + Basic MCS/NSS (4) */
+	/* Fixed minimum: Op Params (2 octets) */
 	if (uhr_op_payload_len <
-	    (sizeof(op_params) + WLAN_UHR_BASIC_MCS_NSS_SET_LEN)) {
+	    (min_header_len + sizeof(op_params))) {
 		pe_err_rl("UHR payload len %zu insufficient for fixed fields %zu",
 			  uhr_op_payload_len,
-			  (qdf_size_t)(sizeof(op_params) +
-				       WLAN_UHR_BASIC_MCS_NSS_SET_LEN));
+			  (qdf_size_t)(min_header_len + sizeof(op_params)));
 		return QDF_STATUS_E_PROTO;
 	}
 
@@ -16521,64 +17871,43 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 	uhr_op->dbe_bandwidth =
 		QDF_GET_BITS(op_params, WLAN_UHR_OPPARAM_DBE_BW_IDX,
 			     WLAN_UHR_OPPARAM_DBE_BW_BITS);
-
-	/* ---- Basic UHR-MCS And NSS Set (4 octets) ---- */
-	qdf_mem_copy(uhr_op->basic_uhr_mcs_nss_set,
-		     uhr_op_payload + parsed_len,
-		     WLAN_UHR_BASIC_MCS_NSS_SET_LEN);
-	parsed_len += WLAN_UHR_BASIC_MCS_NSS_SET_LEN;
-
-	/* Enabled-block sizes are fixed */
-	if (uhr_op->dps_enabled)
-		fixed_opt_len += WLAN_UHR_DPS_OP_PARAM_LEN;   /* 4 */
-	if (uhr_op->npca_enabled)
-		fixed_opt_len += WLAN_UHR_NPCA_OP_PARAM_LEN;  /* 6 */
-	if (uhr_op->p_edca_enabled)
-		fixed_opt_len += WLAN_UHR_PEDCA_OP_PARAM_LEN; /* 3 */
-	if (uhr_op->dbe_enabled)
-		fixed_opt_len += WLAN_UHR_DBE_OP_PARAM_LEN;   /* 3 */
+	uhr_op->elr_rx_enabled =
+		QDF_GET_BITS(op_params, WLAN_UHR_OPPARAM_ELR_RX_EN_IDX, 1);
+	uhr_op->duo_op_params_present =
+		QDF_GET_BITS(op_params,
+			     WLAN_UHR_OPPARAM_DUO_PARAMS_PRESENT_IDX, 1);
+	uhr_op->dps_op_params_present =
+		QDF_GET_BITS(op_params,
+			     WLAN_UHR_OPPARAM_DPS_PARAMS_PRESENT_IDX, 1);
+	uhr_op->npca_op_params_present =
+		QDF_GET_BITS(op_params,
+			     WLAN_UHR_OPPARAM_NPCA_PARAMS_PRESENT_IDX, 1);
+	uhr_op->pedca_op_params_present =
+		QDF_GET_BITS(op_params,
+			     WLAN_UHR_OPPARAM_PEDCA_PARAMS_PRESENT_IDX, 1);
+	uhr_op->dbe_op_params_present =
+		QDF_GET_BITS(op_params,
+			     WLAN_UHR_OPPARAM_DBE_PARAMS_PRESENT_IDX, 1);
 
 	qdf_trace_hex_dump(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
 			   uhr_op_payload, uhr_op_payload_len);
-	/* Remaining bytes = OpInfo(0/3/5) + enabled blocks */
-	if (uhr_op_payload_len < parsed_len) {
-		pe_err_rl("UHR parsed_len %zu > payload_len %zu",
-			  parsed_len, uhr_op_payload_len);
-		return QDF_STATUS_E_PROTO;
-	}
 
-	if ((uhr_op_payload_len - parsed_len) < fixed_opt_len) {
-		pe_err_rl("UHR payload len %zu insufficient for enabled blocks %zu after parsed %zu",
-			  uhr_op_payload_len, fixed_opt_len, parsed_len);
-		return QDF_STATUS_E_PROTO;
-	}
-
-	opinfo_len = (uhr_op_payload_len - parsed_len) - fixed_opt_len;
-
-	/* UHR Op Info length must be 0, 3, or 5 */
-	if (!(opinfo_len == 0 || opinfo_len == 3 || opinfo_len == 5)) {
-		pe_err_rl("Invalid UHR OpInfo len %zu (expected 0/3/5)",
-			  opinfo_len);
-		return QDF_STATUS_E_PROTO;
-	}
-
-	uhr_op->uhr_op_info_present = (opinfo_len != 0);
-	uhr_op->uhr_op_info_len = (uint8_t)opinfo_len;
-
-	if (opinfo_len) {
-		if (uhr_op_payload_len < (parsed_len + opinfo_len)) {
-			pe_err_rl("UHR payload len %zu insufficient for OpInfo len %zu after parsed %zu",
-				  uhr_op_payload_len, opinfo_len, parsed_len);
+	/* ---- DUO Operation Parameters (1 octet) ---- */
+	if (uhr_op->duo_op_params_present) {
+		if (uhr_op_payload_len < (parsed_len + WLAN_UHR_DUO_OP_PARAM_LEN)) {
+			pe_err_rl("UHR payload too short for DUO params");
 			return QDF_STATUS_E_PROTO;
 		}
-
-		qdf_mem_copy(uhr_op->uhr_op_info,
-			     uhr_op_payload + parsed_len, opinfo_len);
-		parsed_len += opinfo_len;
+		uhr_op->duo_params.present = true;
+		uhr_op->duo_params.max_standalone_duo_bsrp =
+			QDF_GET_BITS(uhr_op_payload[parsed_len],
+				     WLAN_UHR_DUO_MAX_STANDALONE_BSRP_IDX,
+				     WLAN_UHR_DUO_MAX_STANDALONE_BSRP_BITS);
+		parsed_len += WLAN_UHR_DUO_OP_PARAM_LEN;
 	}
 
 	/* ---- DPS Operation Parameters (4 octets) ---- */
-	if (uhr_op->dps_enabled) {
+	if (uhr_op->dps_op_params_present) {
 		uint32_t dps = 0;
 
 		if (uhr_op_payload_len <
@@ -16621,23 +17950,29 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 				     WLAN_UHR_DPS_MOBILE_AP_HCM_BITS);
 	}
 
-	/* ---- NPCA Operation Parameters (6 octets) ---- */
-	if (uhr_op->npca_enabled) {
+	/* ---- NPCA Operation Parameters (4 or 6 octets) ---- */
+	if (uhr_op->npca_op_params_present) {
 		uint64_t npca = 0;
+		qdf_size_t npca_len;
 
-		if (uhr_op_payload_len <
-		    (parsed_len + WLAN_UHR_NPCA_OP_PARAM_LEN)) {
-			pe_err_rl("UHR payload len %zu insufficient for NPCA len %u after parsed %zu",
-				  uhr_op_payload_len,
-				  WLAN_UHR_NPCA_OP_PARAM_LEN, parsed_len);
+		/*
+		 * Peek at byte 3 (B27 = disabled_subchan_bmap_present).
+		 * 11bn D1.5: NPCA Primary Channel widened to 8 bits,
+		 * shifting disabled_subchan_bmap_present from B23 to B27.
+		 */
+		if (uhr_op_payload_len < (parsed_len + 4)) {
+			pe_err_rl("UHR payload too short for NPCA base");
 			return QDF_STATUS_E_PROTO;
 		}
+		npca_len = (uhr_op_payload[parsed_len + 3] & BIT(3)) ? 6 : 4;
 
-		/* Inline LE48 read: zero-init + copy 6 bytes + le64_to_cpu */
-		qdf_mem_copy(&npca, uhr_op_payload + parsed_len,
-			     WLAN_UHR_NPCA_OP_PARAM_LEN);
+		if (uhr_op_payload_len < (parsed_len + npca_len)) {
+			pe_err_rl("UHR payload too short for NPCA params");
+			return QDF_STATUS_E_PROTO;
+		}
+		qdf_mem_copy(&npca, uhr_op_payload + parsed_len, npca_len);
 		npca = qdf_le64_to_cpu(npca);
-		parsed_len += WLAN_UHR_NPCA_OP_PARAM_LEN;
+		parsed_len += npca_len;
 
 		uhr_op->npca_params.present = true;
 		uhr_op->npca_params.npca_primary_channel =
@@ -16667,7 +18002,7 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 	}
 
 	/* ---- P-EDCA Operation Parameters (3 octets) ---- */
-	if (uhr_op->p_edca_enabled) {
+	if (uhr_op->pedca_op_params_present) {
 		uint32_t pedca = 0;
 
 		if (uhr_op_payload_len <
@@ -16705,23 +18040,27 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 				     WLAN_UHR_PEDCA_QSRC_TH_BITS);
 	}
 
-	/* ---- DBE Operation Parameters (3 octets) ---- */
-	if (uhr_op->dbe_enabled) {
+	/* ---- DBE Operation Parameters (1 or 3 octets) ---- */
+	if (uhr_op->dbe_op_params_present) {
 		uint32_t dbe = 0;
+		qdf_size_t dbe_len;
 
-		if (uhr_op_payload_len <
-		    (parsed_len + WLAN_UHR_DBE_OP_PARAM_LEN)) {
-			pe_err_rl("UHR payload len %zu insufficient for DBE len %u after parsed %zu",
-				  uhr_op_payload_len,
-				  WLAN_UHR_DBE_OP_PARAM_LEN, parsed_len);
+		/* Base = 1 byte (B0-B7); +2 bytes if bitmap present (B3=1) */
+		if (uhr_op_payload_len < (parsed_len + 1)) {
+			pe_err_rl("UHR payload too short for DBE base");
 			return QDF_STATUS_E_PROTO;
 		}
+		dbe_len = QDF_GET_BITS(uhr_op_payload[parsed_len],
+				       WLAN_UHR_DBE_DSBMP_PRESENT_IDX,
+				       WLAN_UHR_DBE_DSBMP_PRESENT_BITS) ? 3 : 1;
 
-		/* Inline LE24 read */
-		qdf_mem_copy(&dbe, uhr_op_payload + parsed_len,
-			     WLAN_UHR_DBE_OP_PARAM_LEN);
+		if (uhr_op_payload_len < (parsed_len + dbe_len)) {
+			pe_err_rl("UHR payload too short for DBE params");
+			return QDF_STATUS_E_PROTO;
+		}
+		qdf_mem_copy(&dbe, uhr_op_payload + parsed_len, dbe_len);
 		dbe = qdf_le32_to_cpu(dbe);
-		parsed_len += WLAN_UHR_DBE_OP_PARAM_LEN;
+		parsed_len += dbe_len;
 
 		uhr_op->dbe_params.present = true;
 		uhr_op->dbe_params.dbe_bandwidth =
@@ -16780,7 +18119,6 @@ find_uhr_op_ie(uint8_t *buf, qdf_size_t buflen, uint8_t **ie, qdf_size_t *ielen)
 void
 sir_convert_assoc_resp_frame2_uhr_op_struct(uint8_t *frame,
 					    uint32_t frame_len,
-					    tDot11fAssocResponse *ar,
 					    tpSirAssocRsp p_assoc_rsp)
 {
 	uint8_t *uhr_op_ie;
@@ -16810,19 +18148,17 @@ sir_convert_assoc_resp_frame2_uhr_op_struct(uint8_t *frame,
 		return;
 	}
 
-	pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d opinfo_len:%d",
+	pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d",
 		 p_assoc_rsp->uhr_op_ie.dps_enabled,
 		 p_assoc_rsp->uhr_op_ie.npca_enabled,
 		 p_assoc_rsp->uhr_op_ie.dbe_enabled,
 		 p_assoc_rsp->uhr_op_ie.p_edca_enabled,
-		 p_assoc_rsp->uhr_op_ie.dbe_bandwidth,
-		 p_assoc_rsp->uhr_op_ie.uhr_op_info_len);
+		 p_assoc_rsp->uhr_op_ie.dbe_bandwidth);
 }
 
 void
 sir_convert_probe_frame2_uhr_op_struct(uint8_t *pframe,
 				       uint32_t nframe,
-				       tDot11fProbeResponse *pr,
 				       tpSirProbeRespBeacon p_probe_resp)
 {
 	uint8_t *uhr_op_ie;
@@ -16843,19 +18179,17 @@ sir_convert_probe_frame2_uhr_op_struct(uint8_t *pframe,
 			return;
 		}
 
-		pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d opinfo_len:%d",
+		pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d",
 			 p_probe_resp->uhr_op_ie.dps_enabled,
 			 p_probe_resp->uhr_op_ie.npca_enabled,
 			 p_probe_resp->uhr_op_ie.dbe_enabled,
 			 p_probe_resp->uhr_op_ie.p_edca_enabled,
-			 p_probe_resp->uhr_op_ie.dbe_bandwidth,
-			 p_probe_resp->uhr_op_ie.uhr_op_info_len);
+			 p_probe_resp->uhr_op_ie.dbe_bandwidth);
 	}
 }
 
 void
 sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
-					tDot11fBeacon *bcn_frm,
 					tpSirProbeRespBeacon bcn_struct)
 {
 	uint8_t *uhr_op_ie;
@@ -16876,13 +18210,12 @@ sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
 			return;
 		}
 
-		pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d opinfo_len:%d",
+		pe_debug("UHR Op: dps:%d npca:%d dbe:%d pedca:%d bw:%d",
 			 bcn_struct->uhr_op_ie.dps_enabled,
 			 bcn_struct->uhr_op_ie.npca_enabled,
 			 bcn_struct->uhr_op_ie.dbe_enabled,
 			 bcn_struct->uhr_op_ie.p_edca_enabled,
-			 bcn_struct->uhr_op_ie.dbe_bandwidth,
-			 bcn_struct->uhr_op_ie.uhr_op_info_len);
+			 bcn_struct->uhr_op_ie.dbe_bandwidth);
 	}
 }
 
@@ -16893,8 +18226,7 @@ lim_unpack_ieee80211_uhr_cap_payload(uint8_t *uhr_cap_payload,
 {
 	qdf_size_t parsed_len = UHR_CAP_OUI_SIZE * 2 + ONE_BYTE;
 	uint64_t cap_params = 0;
-	uint8_t phy_caps0 = 0;
-	qdf_size_t fixed_opt_len = 0;
+	uint64_t phy_caps = 0;
 
 	if (!uhr_cap_payload || !uhr) {
 		pe_err("UHR cap payload or output struct is NULL");
@@ -16908,19 +18240,21 @@ lim_unpack_ieee80211_uhr_cap_payload(uint8_t *uhr_cap_payload,
 
 	qdf_mem_zero(uhr, sizeof(*uhr));
 
-	/* Fixed minimum: MAC cap (6) + PHY cap (1) */
-	if (uhr_cap_payload_len < (WLAN_UHR_CAP_MAC_FIXED_FIELD_LEN +
+	/* Fixed minimum: header (3) + MAC cap (5) + PHY cap (1) */
+	if (uhr_cap_payload_len < (parsed_len +
+				   WLAN_UHR_CAP_MAC_FIXED_FIELD_LEN +
 				   WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN)) {
 		pe_err_rl("UHR payload len %zu insufficient for fixed fields %zu",
 			  uhr_cap_payload_len,
-			  (qdf_size_t)(WLAN_UHR_CAP_MAC_FIXED_FIELD_LEN +
+			  (qdf_size_t)(parsed_len +
+				       WLAN_UHR_CAP_MAC_FIXED_FIELD_LEN +
 				       WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN));
 		return QDF_STATUS_E_PROTO;
 	}
 
 	/*
-	 * ---- UHR MAC Capabilities Information (6 octets) ----
-	 * Copy only 6 bytes into a zeroed u64, then endian-adjust.
+	 * ---- UHR MAC Capabilities Information (5 octets) ----
+	 * Copy only 5 bytes into a zeroed u64, then endian-adjust.
 	 */
 	cap_params = 0;
 	if (uhr_cap_payload_len <
@@ -16954,8 +18288,6 @@ lim_unpack_ieee80211_uhr_cap_payload(uint8_t *uhr_cap_payload,
 	uhr->ap_static_hcm_support = QDF_GET_BITS(
 			cap_params,
 			WLAN_UHR_CAPPARAM_AP_STATIC_HCM_SUPP_IDX, 1);
-	uhr->ml_power_mgmt = QDF_GET_BITS(
-			cap_params, WLAN_UHR_CAPPARAM_ML_POWER_MGMT_IDX, 1);
 	uhr->npca_support = QDF_GET_BITS(
 			cap_params, WLAN_UHR_CAPPARAM_NPCA_SUPP_IDX, 1);
 	uhr->bsr_support = QDF_GET_BITS(
@@ -17010,82 +18342,126 @@ lim_unpack_ieee80211_uhr_cap_payload(uint8_t *uhr_cap_payload,
 			cap_params, WLAN_UHR_CAPPARAM_BTM_ASSURANCE_IDX, 1);
 	uhr->cobf_support = QDF_GET_BITS(
 			cap_params, WLAN_UHR_CAPPARAM_CO_BF_SUPP_IDX, 1);
+	uhr->co_sr_support = QDF_GET_BITS(
+			cap_params, WLAN_UHR_CAPPARAM_CO_SR_SUPP_IDX, 1);
+	uhr->mapc_enh_meas_support = QDF_GET_BITS(
+		cap_params, WLAN_UHR_CAPPARAM_MAPC_ENH_MEAS_SUPP_IDX, 1);
 
 	/* ---- UHR PHY Capabilities Information (at least 1 octet; variable
-	 * in spec) ----
+	 * in spec) ---- fixed at 5 octets (B0-B39)
 	 */
-	if (uhr_cap_payload_len < (parsed_len + 1)) {
+	if (uhr_cap_payload_len < (parsed_len + WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN)) {
 		pe_err_rl("UHR payload len %zu insufficient for PHY cap after parsed %zu",
 			  uhr_cap_payload_len, parsed_len);
 		return QDF_STATUS_E_PROTO;
 	}
 
-	phy_caps0 = uhr_cap_payload[parsed_len++];
+	qdf_mem_copy(&phy_caps, uhr_cap_payload + parsed_len,
+		     WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN);
+	/* uint64_t used (same as cap_params/npca) so QDF_GET_BITS handles
+	 * cross-byte fields: UEQM_TX (B13-B14) and UEQM_RX (B15-B16)
+	 */
+	phy_caps = qdf_le64_to_cpu(phy_caps);
+	parsed_len += WLAN_UHR_CAP_PHY_FIXED_FIELD_LEN;
+
+	/* ---- PHY caps B0-B7 ---- */
 	uhr->max_nss_rx_ndp_sounding_80mhz = QDF_GET_BITS(
-			phy_caps0, WLAN_UHR_PHY_MAX_NSS_RX_NDP_80MHZ_IDX, 1);
+			phy_caps, WLAN_UHR_PHY_MAX_NSS_RX_NDP_80MHZ_IDX, 1);
 	uhr->max_nss_rx_dl_mumimo_80mhz = QDF_GET_BITS(
-			phy_caps0,
+			phy_caps,
 			WLAN_UHR_PHY_MAX_NSS_TOT_RX_DL_MUMIMO_80MHZ_IDX, 1);
 	uhr->max_nss_rx_ndp_sounding_160mhz = QDF_GET_BITS(
-			phy_caps0,
-			WLAN_UHR_PHY_MAX_NSS_RX_NDP_160MHZ_IDX, 1);
+			phy_caps, WLAN_UHR_PHY_MAX_NSS_RX_NDP_160MHZ_IDX, 1);
 	uhr->max_nss_total_rx_dl_mumimo_160mhz = QDF_GET_BITS(
-			phy_caps0,
+			phy_caps,
 			WLAN_UHR_PHY_MAX_NSS_TOT_RX_DL_MUMIMO_160MHZ_IDX, 1);
 	uhr->max_nss_rx_ndp_sounding_320mhz = QDF_GET_BITS(
-			phy_caps0, WLAN_UHR_PHY_MAX_NSS_RX_NDP_320MHZ_IDX, 1);
+			phy_caps, WLAN_UHR_PHY_MAX_NSS_RX_NDP_320MHZ_IDX, 1);
 	uhr->max_nss_total_rx_dl_mumimo_320mhz = QDF_GET_BITS(
-			phy_caps0,
+			phy_caps,
 			WLAN_UHR_PHY_MAX_NSS_TOT_RX_DL_MUMIMO_320MHZ_IDX, 1);
 	uhr->elr_rx_support = QDF_GET_BITS(
-			phy_caps0, WLAN_UHR_PHY_ELR_RX_SUPP_IDX, 1);
+			phy_caps, WLAN_UHR_PHY_ELR_RX_SUPP_IDX, 1);
 	uhr->elr_tx_support = QDF_GET_BITS(
-			phy_caps0, WLAN_UHR_PHY_ELR_TX_SUPP_IDX, 1);
+			phy_caps, WLAN_UHR_PHY_ELR_TX_SUPP_IDX, 1);
 
-	/*
-	 * Optional blocks: DBE Capability Parameters only if DBE support set.
-	 * Keep your "fixed_opt_len" pattern.
-	 *
-	 * NOTE: Spec says DBE cap parameters are variable depending on maps
-	 * present, but if your implementation uses a fixed size, keep it
-	 * consistent here.
-	 */
-	if (uhr->dbe_support)
-		fixed_opt_len += WLAN_UHR_DBE_CAP_PARAM_LEN;
+	/* ---- PHY caps B8-B39 ---- */
+	uhr->partial_bw_dl_mumimo_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_PARTIAL_BW_DL_MUMIMO_IDX, 1);
+	uhr->partial_bw_ul_mumimo_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_PARTIAL_BW_UL_MUMIMO_IDX, 1);
+	uhr->mcs15_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_MCS15_SUPP_IDX, 1);
+	uhr->two_x_ldpc_tx_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_2XLDPC_TX_SUPP_IDX, 1);
+	uhr->two_x_ldpc_rx_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_2XLDPC_RX_SUPP_IDX, 1);
+	uhr->ueqm_tx_support_max_nss_tx = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_UEQM_TX_SUPP_IDX,
+			WLAN_UHR_PHY_UEQM_TX_SUPP_BITS);
+	uhr->ueqm_rx_support_max_nss_rx = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_UEQM_RX_SUPP_IDX,
+			WLAN_UHR_PHY_UEQM_RX_SUPP_BITS);
+	uhr->cobf_joint_sounding_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_COBF_JOINT_SOUNDING_IDX, 1);
+	uhr->im_tx_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_IM_TX_SUPP_IDX, 1);
+	uhr->im_rx_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_IM_RX_SUPP_IDX, 1);
+	uhr->co_sr_mode1_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_CO_SR_MODE1_IDX, 1);
+	uhr->co_sr_mode2_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_CO_SR_MODE2_IDX, 1);
+	uhr->dru_dbw20_pbw20_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW20_PBW20_IDX, 1);
+	uhr->dru_dbw40_pbw40_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW40_PBW40_IDX, 1);
+	uhr->dru_dbw80_pbw80_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW80_PBW80_IDX, 1);
+	uhr->dru_dbw80_pbw160_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW80_PBW160_IDX, 1);
+	uhr->dru_dbw80_pbw320_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW80_PBW320_IDX, 1);
+	uhr->dru_dbw20_pbw_ge80_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW20_PBW_GE80_IDX, 1);
+	uhr->dru_dbw40_pbw_ge80_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW40_PBW_GE80_IDX, 1);
+	uhr->dru_dbw60_pbw_ge80_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_DBW60_PBW_GE80_IDX, 1);
+	uhr->dru_rru_hybrid_support = QDF_GET_BITS(
+			phy_caps, WLAN_UHR_PHY_DRU_RRU_HYBRID_IDX, 1);
 
 	qdf_trace_hex_dump(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
 			   uhr_cap_payload, uhr_cap_payload_len);
 
-	/* Remaining bytes must at least cover enabled blocks */
-	if (uhr_cap_payload_len < parsed_len) {
-		pe_err_rl("UHR parsed_len %zu > payload_len %zu",
-			  parsed_len, uhr_cap_payload_len);
-		return QDF_STATUS_E_PROTO;
-	}
-
-	if ((uhr_cap_payload_len - parsed_len) < fixed_opt_len) {
-		pe_err_rl("UHR payload len %zu insufficient for enabled blocks %zu after parsed %zu",
-			  uhr_cap_payload_len, fixed_opt_len, parsed_len);
-		return QDF_STATUS_E_PROTO;
-	}
-
-	/* ---- DBE Capability Parameters (fixed len in your codebase) ---- */
+	/* ---- DBE Capability Parameters (variable: 1, 4, or 7 bytes) ---- */
 	if (uhr->dbe_support) {
-		if (uhr_cap_payload_len <
-		    (parsed_len + WLAN_UHR_DBE_CAP_PARAM_LEN)) {
-			pe_err_rl("UHR payload len %zu insufficient for DBE cap len %u after parsed %zu",
-				  uhr_cap_payload_len,
-				  WLAN_UHR_DBE_CAP_PARAM_LEN, parsed_len);
-				return QDF_STATUS_E_PROTO;
+		uint8_t dbe_ctrl;
+		uint8_t mcs160_present, mcs320_present;
+		qdf_size_t dbe_len;
+
+		if (uhr_cap_payload_len < (parsed_len + 1)) {
+			pe_err_rl("UHR payload too short for DBE ctrl byte");
+			return QDF_STATUS_E_PROTO;
+		}
+		dbe_ctrl = uhr_cap_payload[parsed_len];
+		mcs160_present = (dbe_ctrl >> 3) & 0x1;
+		mcs320_present = (dbe_ctrl >> 4) & 0x1;
+		dbe_len = 1 + (mcs160_present ? 3 : 0) +
+			      (mcs320_present ? 3 : 0);
+
+		if (uhr_cap_payload_len < (parsed_len + dbe_len)) {
+			pe_err_rl("UHR payload too short for DBE params: need %zu",
+				  dbe_len);
+			return QDF_STATUS_E_PROTO;
 		}
 		qdf_mem_copy(uhr->dbe_param, uhr_cap_payload + parsed_len,
-			     WLAN_UHR_DBE_CAP_PARAM_LEN);
-		parsed_len += WLAN_UHR_DBE_CAP_PARAM_LEN;
+			     dbe_len);
+		parsed_len += dbe_len;
 	}
 
-	/* Must consume exactly all payload bytes (same as your op logic) */
 	if (parsed_len != uhr_cap_payload_len) {
-		pe_err_rl("UHR parse mismatch: parsed %zu, payload %zu",
+		pe_err_rl("UHR cap parse mismatch: parsed %zu, payload %zu",
 			  parsed_len, uhr_cap_payload_len);
 		return QDF_STATUS_E_PROTO;
 	}
@@ -17126,7 +18502,6 @@ find_uhr_cap_ie(uint8_t *buf, qdf_size_t buflen,
 void
 sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 					     uint32_t frame_len,
-					     tDot11fAssocResponse *ar,
 					     tpSirAssocRsp p_assoc_rsp)
 {
 	uint8_t *uhr_cap_ie;
@@ -17162,14 +18537,13 @@ sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 void
 sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 					    uint32_t nframe,
-					    tDot11fAssocRequest *ar,
 					    tpSirAssocReq p_assoc_req)
 {
 	uint8_t *uhr_cap_ie;
 	qdf_size_t uhr_ie_len;
 	QDF_STATUS status;
 
-	if (nframe <= WLAN_ASSOC_RSP_IES_OFFSET)
+	if (nframe <= WLAN_ASSOC_REQ_IES_OFFSET)
 		return;
 
 	status = find_uhr_cap_ie(pframe + WLAN_ASSOC_REQ_IES_OFFSET,
@@ -17197,7 +18571,6 @@ sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 void
 sir_convert_probe_frame2_uhr_cap_struct(uint8_t *pframe,
 					uint32_t nframe,
-					tDot11fProbeResponse *pr,
 					tpSirProbeRespBeacon p_probe_resp)
 {
 	uint8_t *uhr_cap_ie;
@@ -17225,4 +18598,60 @@ sir_convert_probe_frame2_uhr_cap_struct(uint8_t *pframe,
 	p_probe_resp->uhr_cap_ie.present = 1;
 }
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * lim_unpack_ieee80211_uhr_link_reconfig_req_payload() - Parse UHR Link
+ *   Reconfiguration Request frame into host structure
+ * @frame: Pointer to start of the action frame (Category byte)
+ * @frame_len: Total length of the frame buffer
+ * @req: Output structure populated with parsed fields
+ *
+ * Uses dot11f_unpack_uhr_link_reconfig_req() for the fixed fields and
+ * standard IEs (mlo_ie, oci). Stores the raw SMD BSS Transition Parameters
+ * IE payload blob for higher-layer processing.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+lim_unpack_ieee80211_uhr_link_reconfig_req_payload(
+	uint8_t *frame, uint32_t frame_len,
+	struct wlan_uhr_link_reconfig_req *req)
+{
+	tDot11fuhr_link_reconfig_req dot11f_frm;
+	uint32_t status;
+
+	if (!frame || !frame_len || !req) {
+		pe_err("UHR link reconfig: null input");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	qdf_mem_zero(&dot11f_frm, sizeof(dot11f_frm));
+	qdf_mem_zero(req, sizeof(*req));
+
+	status = dot11f_unpack_uhr_link_reconfig_req(NULL, frame, frame_len,
+						     &dot11f_frm, false);
+	if (DOT11F_FAILED(status)) {
+		pe_err("UHR link reconfig unpack failed: 0x%x", status);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	req->dialog_token = dot11f_frm.DialogToken.token;
+	req->type = dot11f_frm.Type.type;
+
+	if (dot11f_frm.smd_bss_trans_params.present) {
+		uint16_t len = dot11f_frm.smd_bss_trans_params.num_data;
+
+		if (len > sizeof(req->smd_bss_trans_params))
+			len = sizeof(req->smd_bss_trans_params);
+
+		qdf_mem_copy(req->smd_bss_trans_params,
+			     dot11f_frm.smd_bss_trans_params.data, len);
+		req->smd_bss_trans_params_len = len;
+		req->smd_bss_trans_params_present = true;
+	}
+
+	req->present = true;
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 /* parser_api.c ends here. */

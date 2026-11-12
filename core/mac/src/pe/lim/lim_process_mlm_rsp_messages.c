@@ -1476,6 +1476,105 @@ void lim_handle_sme_join_result(struct mac_context *mac_ctx,
 	return;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+void lim_passthru_add_sta_rsp(struct mac_context *mac_ctx,
+			      struct pe_session *session,
+			      tAddStaParams *add_sta_rsp)
+{
+	tpDphHashNode sta_ds;
+	uint16_t peer_idx;
+
+	if (!add_sta_rsp) {
+		pe_err("Invalid add_sta_rsp");
+		return;
+	}
+
+	pe_debug("PASSTHRU: ADD_STA_RSP for MAC addr " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(add_sta_rsp->staMac));
+	SET_LIM_PROCESS_DEFD_MESGS(mac_ctx, true);
+	sta_ds = dph_lookup_hash_entry(mac_ctx, add_sta_rsp->staMac, &peer_idx,
+				       &session->dph.dphHashTable);
+	if (!sta_ds) {
+		pe_err("PASSTHRU: ADD_STA_RSP for unknown MAC addr "
+		       QDF_MAC_ADDR_FMT,
+		       QDF_MAC_ADDR_REF(add_sta_rsp->staMac));
+		qdf_mem_free(add_sta_rsp);
+		return;
+	}
+
+	if (add_sta_rsp->status != QDF_STATUS_SUCCESS) {
+		pe_err("PASSTHRU: ADD_STA_RSP error %x for MAC addr: "
+		       QDF_MAC_ADDR_FMT, add_sta_rsp->status,
+		       QDF_MAC_ADDR_REF(add_sta_rsp->staMac));
+		/* delete the sta_ds allocated during ADD STA */
+		lim_delete_dph_hash_entry(mac_ctx, add_sta_rsp->staMac,
+					  peer_idx, session);
+		lim_release_peer_idx(mac_ctx, peer_idx, session);
+		qdf_mem_free(add_sta_rsp);
+		return;
+	}
+	sta_ds->valid = 1;
+	sta_ds->mlmStaContext.mlmState = eLIM_MLM_LINK_ESTABLISHED_STATE;
+	qdf_mem_free(add_sta_rsp);
+}
+
+static void lim_process_passthru_del_sta_rsp(struct mac_context *mac_ctx,
+					     struct scheduler_msg *lim_msg,
+					     struct pe_session *pe_session)
+{
+	tpDeleteStaParams del_sta_params = (tpDeleteStaParams) lim_msg->bodyptr;
+	tpDphHashNode sta_ds;
+
+	if (!del_sta_params) {
+		pe_err("del_sta_params is NULL");
+		return;
+	}
+	if (!LIM_IS_PASSTHRU_ROLE(pe_session)) {
+		pe_err("Session %d is not passthru role",
+		       del_sta_params->sessionId);
+		goto skip_event;
+	}
+
+	sta_ds = dph_get_hash_entry(mac_ctx, del_sta_params->assocId,
+				    &pe_session->dph.dphHashTable);
+	if (!sta_ds) {
+		pe_err("DPH Entry for STA %X is missing",
+		       del_sta_params->assocId);
+		goto skip_event;
+	}
+
+	if (QDF_STATUS_SUCCESS != del_sta_params->status) {
+		pe_info("Delete STA failed: AssocID %d MAC " QDF_MAC_ADDR_FMT,
+			del_sta_params->assocId,
+			QDF_MAC_ADDR_REF(del_sta_params->staMac));
+		goto skip_event;
+	}
+
+	pe_info("Deleted STA AssocID %d MAC " QDF_MAC_ADDR_FMT,
+		del_sta_params->assocId,
+		QDF_MAC_ADDR_REF(del_sta_params->staMac));
+
+	/*
+	 * Only release the DPH entry/AID once FW has actually confirmed the
+	 * delete -- doing this at send time (in lim_passthru_peer_del())
+	 * would let a NEW for this MAC reuse the slot before FW's delete
+	 * completes.
+	 */
+	lim_delete_dph_hash_entry(mac_ctx, sta_ds->staAddr,
+				  del_sta_params->assocId, pe_session);
+	lim_release_peer_idx(mac_ctx, del_sta_params->assocId, pe_session);
+skip_event:
+	qdf_mem_free(del_sta_params);
+	lim_msg->bodyptr = NULL;
+}
+#else
+static inline
+void lim_process_passthru_del_sta_rsp(struct mac_context *mac_ctx,
+				      struct scheduler_msg *lim_msg,
+				      struct pe_session *pe_session)
+{
+}
+#endif
 
 /**
  * lim_process_mlm_add_sta_rsp()
@@ -1869,6 +1968,11 @@ void lim_process_mlm_del_sta_rsp(struct mac_context *mac_ctx,
 	}
 	if (LIM_IS_NDI_ROLE(session_entry)) {
 		lim_process_ndi_del_sta_rsp(mac_ctx, msg, session_entry);
+		return;
+	}
+
+	if (LIM_IS_PASSTHRU_ROLE(session_entry)) {
+		lim_process_passthru_del_sta_rsp(mac_ctx, msg, session_entry);
 		return;
 	}
 	lim_process_sta_mlm_del_sta_rsp(mac_ctx, msg, session_entry);
@@ -2446,7 +2550,7 @@ lim_set_tpc_for_sap_go(struct mac_context *mac_ctx,
 	wlan_reg_get_cur_6g_ap_pwr_type(mac_ctx->pdev, &ap_power_type_6g);
 	if (wlan_reg_is_6ghz_chan_freq(session_entry->curr_op_freq) &&
 	    ap_power_type_6g == REG_INDOOR_ENABLED_AP) {
-		lim_calculate_tpc(mac_ctx, session_entry, true);
+		lim_calculate_tpc(mac_ctx, session_entry, true, 0);
 		if (tx_ops->set_tpc_power)
 			tx_ops->set_tpc_power(mac_ctx->psoc,
 					      session_entry->vdev_id,
@@ -2457,7 +2561,7 @@ lim_set_tpc_for_sap_go(struct mac_context *mac_ctx,
 			goto update_sta_tpc;
 	}
 
-	lim_calculate_tpc(mac_ctx, session_entry, false);
+	lim_calculate_tpc(mac_ctx, session_entry, false, 0);
 	if (tx_ops->set_tpc_power)
 		tx_ops->set_tpc_power(mac_ctx->psoc,
 				      session_entry->vdev_id,
@@ -3222,13 +3326,13 @@ lim_process_bcn_tpe_and_set_tpc(struct mac_context *mac_ctx,
 			 * indoor enabled AP TPC, so that FW can cache VLP TPC
 			 * and use during system suspend
 			 */
-			lim_calculate_tpc(mac_ctx, session_entry, true);
+			lim_calculate_tpc(mac_ctx, session_entry, true, 0);
 			if (tx_ops->set_tpc_power)
 				tx_ops->set_tpc_power(mac_ctx->psoc,
 						      session_entry->vdev_id,
 						      &mlme_obj->reg_tpc_obj);
 		}
-		lim_calculate_tpc(mac_ctx, session_entry, false);
+		lim_calculate_tpc(mac_ctx, session_entry, false, 0);
 
 		if (tx_ops->set_tpc_power)
 			tx_ops->set_tpc_power(mac_ctx->psoc,
@@ -3388,6 +3492,123 @@ lim_process_switch_channel_join_link_add(
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN
+/**
+ * lim_uhr_nontx_mbssid_redirect_probe_to_tx_ap() - Redirect join probe to TX AP
+ *   for UHR MBSSID non-TX AP connection.
+ *
+ * @mac_ctx:       Global MAC context
+ * @session_entry: PE session for the non-TX MBSSID connection
+ * @bss:           BSS descriptor of the non-TX AP being joined
+ *
+ * UHR CAP IE is absent from beacons and present only in probe responses. For
+ * UHR sessions the probe is redirected to the TX AP BSSID (trans_bssid).
+ *
+ * Caller contract: NSS setup and MLO manager update must be performed before
+ * calling this function (using session->bssId = non-TX BSSID). This function
+ * then swaps session->bssId to trans_bssid, starts timers, and sends the
+ * probe request to the TX AP.
+ *
+ * BSSID swap: pe_find_session_by_bssid() matches incoming frames against
+ * session->bssId. Temporarily replacing it with trans_bssid ensures that
+ * (a) lim_send_probe_req_mgmt_frame() addresses the TX AP, and (b) the TX
+ * AP's probe response is routed back to this session. The original non-TX
+ * BSSID is saved in session->saved_nontx_bssid and restored by the probe
+ * response handler before JOIN_CNF is posted.
+ *
+ * Return:
+ *   QDF_STATUS_SUCCESS    - UHR probe sent; caller must return immediately.
+ *   QDF_STATUS_E_FAILURE  - Timer activation failed; caller must goto error.
+ *   QDF_STATUS_E_NOSUPPORT - Session is not UHR-capable; caller must fall
+ *                            through to the existing skip-probe path.
+ */
+static QDF_STATUS
+lim_uhr_nontx_mbssid_redirect_probe_to_tx_ap(struct mac_context *mac_ctx,
+					     struct pe_session *session_entry,
+					     struct bss_description *bss)
+{
+	if (!lim_is_session_uhr_capable(session_entry))
+		return QDF_STATUS_E_NOSUPPORT;
+
+	pe_debug("vdev %d: UHR MBSSID non-TX: redirect probe to TX AP "
+		 QDF_MAC_ADDR_FMT,
+		 session_entry->vdev_id,
+		 QDF_MAC_ADDR_REF(bss->mbssid_info.trans_bssid));
+
+	/*
+	 * Swap session->bssId to trans_bssid so that the TX AP probe response
+	 * is routed back to this session by pe_find_session_by_bssid().
+	 * Restored in lim_handle_uhr_tx_ap_probe_rsp() before JOIN_CNF.
+	 * Note: MLO mgr update and NSS setup are done by the caller before
+	 * this function is invoked, using session->bssId = non-TX BSSID.
+	 */
+	qdf_mem_copy(session_entry->saved_nontx_bssid, session_entry->bssId,
+		     QDF_MAC_ADDR_SIZE);
+	qdf_mem_copy(session_entry->bssId, bss->mbssid_info.trans_bssid,
+		     QDF_MAC_ADDR_SIZE);
+
+	/*
+	 * Update bcn_filter->sta_bssid to TX AP BSSID so that
+	 * pe_filter_bcn_probe_frame() passes the TX AP probe response.
+	 * Without this update, the filter uses the non-TX BSSID and
+	 * silently drops the TX AP probe response.
+	 */
+	lim_set_bcn_probe_filter(mac_ctx, session_entry, 0);
+
+	MTRACE(mac_trace(mac_ctx, TRACE_CODE_TIMER_ACTIVATE,
+			 session_entry->peSessionId, eLIM_JOIN_FAIL_TIMER));
+	if (tx_timer_activate(&mac_ctx->lim.lim_timers.gLimJoinFailureTimer)
+			!= TX_SUCCESS) {
+		pe_err("vdev %d: UHR MBSSID: couldn't activate join failure timer",
+		       session_entry->vdev_id);
+		/* Undo BSSID swap and filter update on failure */
+		qdf_mem_copy(session_entry->bssId,
+			     session_entry->saved_nontx_bssid,
+			     QDF_MAC_ADDR_SIZE);
+		lim_set_bcn_probe_filter(mac_ctx, session_entry, 0);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	lim_process_bcn_tpe_and_set_tpc(mac_ctx, session_entry);
+
+	lim_send_probe_req_mgmt_frame(
+		mac_ctx, session_entry,
+		&session_entry->lim_join_req->addIEScan.length,
+		session_entry->lim_join_req->addIEScan.addIEdata);
+
+	session_entry->uhr_nontx_mbssid_probe_to_tx_ap = true;
+
+	mac_ctx->lim.lim_timers.gLimPeriodicJoinProbeReqTimer.sessionId =
+		session_entry->peSessionId;
+	lim_deactivate_and_change_timer(mac_ctx,
+					eLIM_PERIODIC_JOIN_PROBE_REQ_TIMER);
+	if (tx_timer_activate(
+			&mac_ctx->lim.lim_timers.gLimPeriodicJoinProbeReqTimer)
+			!= TX_SUCCESS) {
+		pe_err("vdev %d: UHR MBSSID: Periodic JoinReq timer activate failed",
+		       session_entry->vdev_id);
+		lim_deactivate_and_change_timer(mac_ctx, eLIM_JOIN_FAIL_TIMER);
+		qdf_mem_copy(session_entry->bssId,
+			     session_entry->saved_nontx_bssid,
+			     QDF_MAC_ADDR_SIZE);
+		lim_set_bcn_probe_filter(mac_ctx, session_entry, 0);
+		session_entry->uhr_nontx_mbssid_probe_to_tx_ap = false;
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	session_entry->join_probe_cnt++;
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+lim_uhr_nontx_mbssid_redirect_probe_to_tx_ap(struct mac_context *mac_ctx,
+					     struct pe_session *session_entry,
+					     struct bss_description *bss)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BN */
+
 /**
  * lim_process_switch_channel_join_req() -Initiates probe request
  *
@@ -3518,6 +3739,20 @@ static void lim_process_switch_channel_join_req(
 							       session_entry);
 		if (QDF_IS_STATUS_ERROR(mlo_status))
 			goto error;
+
+		/*
+		 * For UHR MBSSID non-TX AP, redirect the probe to the TX AP
+		 * BSSID to acquire full UHR CAP and UHR OP IEs which are absent
+		 * from beacons. For non-UHR sessions this returns E_NOSUPPORT
+		 * and we fall through to post JOIN_CNF immediately.
+		 */
+		mlo_status = lim_uhr_nontx_mbssid_redirect_probe_to_tx_ap(
+						mac_ctx, session_entry, bss);
+		if (mlo_status == QDF_STATUS_SUCCESS)
+			return;
+		if (mlo_status == QDF_STATUS_E_FAILURE)
+			goto error;
+		/* QDF_STATUS_E_NOSUPPORT: non-UHR session, fall through */
 
 		session_entry->limMlmState = eLIM_MLM_JOINED_STATE;
 		join_cnf.sessionId = session_entry->peSessionId;
@@ -3660,6 +3895,7 @@ void lim_process_switch_channel_rsp(struct mac_context *mac,
 	/* in the case of nested request the new request initiated from the response will take care of resetting */
 	/* the deferred flag. */
 	SET_LIM_PROCESS_DEFD_MESGS(mac, true);
+	uint8_t gvp_tx_power;
 
 	if (!rsp) {
 		pe_err("Vdev start response is NULL");
@@ -3738,13 +3974,23 @@ void lim_process_switch_channel_rsp(struct mac_context *mac,
 			wlan_reg_get_cur_6g_ap_pwr_type(mac->pdev,
 							&ap_power_type_6g);
 			if (wlan_reg_is_6ghz_chan_freq(pe_session->curr_op_freq) &&
+			    wlan_mlme_get_gvp_op_control(mac->psoc)) {
+				pe_debug("Setting GVP power for 6 GHz AP");
+				gvp_tx_power = WLAN_DEF_GVP_EIRP_TX_POWER;
+				lim_set_tpc_power(mac, pe_session, NULL, false,
+						  gvp_tx_power);
+				goto next;
+			}
+
+			if (wlan_reg_is_6ghz_chan_freq(pe_session->curr_op_freq) &&
 			    ap_power_type_6g == REG_INDOOR_ENABLED_AP) {
-				lim_set_tpc_power(mac, pe_session, NULL, true);
+				lim_set_tpc_power(mac, pe_session, NULL,
+						  true, 0);
 				if (policy_mgr_is_vdev_ll_lt_sap(
 					mac->psoc, pe_session->vdev_id))
 					goto next;
 			}
-			lim_set_tpc_power(mac, pe_session, NULL, false);
+			lim_set_tpc_power(mac, pe_session, NULL, false, 0);
 		}
 		/* Note: This event code specific to SAP mode
 		 * When SAP session issues channel change as performing

@@ -287,9 +287,17 @@ sch_bcn_process_sta(struct mac_context *mac_ctx,
 
 	/*
 	 * Ignore bcn as channel switch IE present and csa offload is enabled,
-	 * as in CSA offload enabled case FW will send Event to switch channel
+	 * as in CSA offload enabled case FW will send Event to switch channel.
+	 * Exception: for a 5G MLO STA link, still run the MCST IE / self-link
+	 * CSA state machine in lim_process_beacon_eht() before returning, so
+	 * that path isn't skipped along with the rest of this function; the
+	 * eCSA action frame path is unaffected by this.
 	 */
 	if (bcn->channelSwitchPresent && wma_is_csa_offload_enabled()) {
+		if (mlo_is_mld_sta(session->vdev) &&
+		    wlan_reg_is_5ghz_ch_freq(bcn->chan_freq))
+			lim_process_beacon_eht(mac_ctx, session, bcn,
+					       rx_pkt_info);
 		pe_err_rl("Ignore bcn as channel switch IE present and csa offload is enabled");
 		return false;
 	}
@@ -303,6 +311,7 @@ sch_bcn_process_sta(struct mac_context *mac_ctx,
 		session->bcon_dtim_period = bcn->tim.dtimPeriod;
 		lim_send_set_dtim_period(mac_ctx, bcn->tim.dtimPeriod,
 				session);
+		lim_update_vdev_bss_param_dtim(session, bcn->tim.dtimPeriod);
 	}
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_RX_MGMT_TSF,
 	       session->peSessionId, bcn->timeStamp[0]));
@@ -348,6 +357,8 @@ sch_bcn_process_sta(struct mac_context *mac_ctx,
 		else
 			lim_enable_short_preamble(mac_ctx, true,
 						  beaconParams, session);
+		lim_update_vdev_bss_param_use_prot(session,
+						   bcn->erpIEInfo.useProtection);
 	}
 	lim_update_short_slot(mac_ctx, bcn, beaconParams, session);
 
@@ -608,6 +619,8 @@ static void __sch_beacon_process_for_session(struct mac_context *mac_ctx,
 	bool cu_flag = true;
 	bool is_power_constraint_abs = false;
 	bool change_in_sta_pwr_type = false;
+	uint8_t *frame = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
+	uint16_t frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
 
 	if (mlo_is_mld_sta(session->vdev)) {
 		if (!mlo_check_if_all_vdev_up(session->vdev)) {
@@ -626,6 +639,10 @@ static void __sch_beacon_process_for_session(struct mac_context *mac_ctx,
 		lim_process_ml_reconfig(mac_ctx, session, rx_pkt_info);
 		lim_process_bcn_prb_rsp_t2lm(mac_ctx, session, bcn);
 	}
+
+	if (lim_is_session_uhr_capable(session))
+		lim_check_and_process_ecu_in_beacon(session, bcn,
+						    frame, frame_len);
 
 	if (lim_is_session_eht_capable(session))
 		lim_process_beacon_eht_op(session, bcn);
@@ -697,7 +714,8 @@ static void __sch_beacon_process_for_session(struct mac_context *mac_ctx,
 						mac_ctx,
 						session,
 						bcn->chan_freq,
-						&pwr_type_6g);
+						&pwr_type_6g,
+						false);
 		if (QDF_IS_STATUS_ERROR(status))
 			return;
 
@@ -747,8 +765,9 @@ static void __sch_beacon_process_for_session(struct mac_context *mac_ctx,
 		    session->cal_tpc_post_csa || change_in_sta_pwr_type) {
 			if (wlan_reg_is_6ghz_chan_freq(session->curr_op_freq) &&
 			    session->best_6g_power_type == REG_INDOOR_ENABLED_AP)
-				lim_set_tpc_power(mac_ctx, session, NULL, true);
-			lim_set_tpc_power(mac_ctx, session, NULL, false);
+				lim_set_tpc_power(mac_ctx, session, NULL,
+						  true, 0);
+			lim_set_tpc_power(mac_ctx, session, NULL, false, 0);
 			session->cal_tpc_post_csa = false;
 		}
 	} else if (!session->sta_follows_sap_power) {
@@ -826,7 +845,7 @@ static void __sch_beacon_process_for_session(struct mac_context *mac_ctx,
 			lim_send_channel_usage_req_notif_cap_action_frame(session->vdev_id);
 	}
 
-	lim_process_beacon_eht(mac_ctx, session, bcn);
+	lim_process_beacon_eht(mac_ctx, session, bcn, rx_pkt_info);
 }
 
 #ifdef WLAN_FEATURE_11AX_BSS_COLOR

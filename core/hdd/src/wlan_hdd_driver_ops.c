@@ -90,6 +90,37 @@ static inline void hdd_remove_pm_qos(struct device *dev)
 	pld_remove_pm_qos(dev);
 }
 
+#ifdef CONFIG_NO_QMI
+/**
+ * hdd_hif_athdiag_read_write() - HIF callback for athdiag read/write via WMI
+ * @offset: target register/memory address
+ * @memtype: memory region type
+ * @datalen: number of bytes to read/write
+ * @buf: data buffer (output for read, input for write)
+ * @is_write: true for write operation, false for read
+ *
+ * Return: 0 or other error codes.
+ */
+static int hdd_hif_athdiag_read_write(uint32_t offset, uint32_t memtype,
+				      uint32_t datalen, uint8_t *buf,
+				      bool is_write)
+{
+	QDF_STATUS status;
+
+	status = wma_athdiag_read_write(offset, memtype, datalen, buf,
+					is_write);
+
+	return qdf_status_to_os_return(status);
+}
+#else
+static inline int hdd_hif_athdiag_read_write(uint32_t offset,
+					     uint32_t memtype, uint32_t datalen,
+					     uint8_t *buf, bool is_write)
+{
+	return -EOPNOTSUPP;
+}
+#endif /* CONFIG_NO_QMI */
+
 /**
  * hdd_get_bandwidth_level() - get current bandwidth level
  * @data: Context
@@ -399,6 +430,7 @@ static void hdd_hif_init_driver_state_callbacks(void *data,
 		hdd_dp_prealloc_get_multi_pages;
 	cbk->prealloc_put_multi_pages =
 		hdd_dp_prealloc_put_multi_pages;
+	cbk->athdiag_read_write = hdd_hif_athdiag_read_write;
 }
 
 #ifdef HIF_DETECTION_LATENCY_ENABLE
@@ -621,6 +653,7 @@ err_deinit_hif_context:
 	hdd_deinit_cds_hif_context();
 
 err_hif_close:
+	hif_rtpm_deregister(HIF_RTPM_ID_OSIF);
 	hif_close(hif_ctx);
 	return ret;
 }
@@ -1012,6 +1045,9 @@ static int hdd_soc_recovery_reinit(struct device *dev,
 
 	osif_psoc_sync_trans_stop(psoc_sync);
 	hdd_start_complete(0);
+
+	if (!errno)
+		wlan_hdd_wondertap_register_ops(dev);
 
 	return errno;
 }
@@ -1814,6 +1850,13 @@ static int wlan_hdd_runtime_suspend(struct device *dev)
 
 	if (status == QDF_STATUS_SUCCESS)
 		ucfg_dp_bus_bw_compute_timer_stop(hdd_ctx->psoc);
+
+	/*
+	 * Arm the TBTT-nack retry delay only after this suspend attempt
+	 * (and any WMI traffic it generated) has fully returned, so the
+	 * shortened delay is not immediately reset by that same attempt.
+	 */
+	ucfg_pmo_psoc_apply_tbtt_nack_rtpm_delay(hdd_ctx->psoc);
 
 	hdd_debug("Runtime suspend done result: %d", err);
 

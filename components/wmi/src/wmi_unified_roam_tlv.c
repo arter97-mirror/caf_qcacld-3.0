@@ -220,6 +220,10 @@ static QDF_STATUS send_roam_scan_offload_rssi_thresh_cmd_tlv(
 	/* fill in threshold values */
 	rssi_threshold_fp->vdev_id = roam_req->vdev_id;
 	rssi_threshold_fp->roam_scan_rssi_thresh = roam_req->rssi_thresh;
+	rssi_threshold_fp->roam_scan_rssi_thresh_5ghz =
+			roam_req->rssi_thresh_5ghz;
+	rssi_threshold_fp->roam_scan_rssi_thresh_6ghz =
+			roam_req->rssi_thresh_6ghz;
 	rssi_threshold_fp->roam_rssi_thresh_diff = roam_req->rssi_thresh_diff;
 	rssi_threshold_fp->hirssi_scan_max_count =
 			roam_req->hi_rssi_scan_max_count;
@@ -229,6 +233,14 @@ static QDF_STATUS send_roam_scan_offload_rssi_thresh_cmd_tlv(
 	rssi_threshold_fp->rssi_thresh_offset_5g =
 		roam_req->rssi_thresh_offset_5g;
 	rssi_threshold_fp->flags = roam_req->flags;
+	rssi_threshold_fp->hbr_periodic_roam_scan_enable =
+			roam_req->hbr_periodic_scan_enable;
+	rssi_threshold_fp->hbr_periodic_rssi_delta =
+			roam_req->hbr_periodic_rssi_delta;
+	rssi_threshold_fp->hbr_periodic_2g_scan_interval_sec =
+			roam_req->hbr_periodic_2g_scan_interval;
+	rssi_threshold_fp->hbr_periodic_5g_scan_interval_sec =
+			roam_req->hbr_periodic_5g_scan_interval;
 
 	buf_ptr += sizeof(wmi_roam_scan_rssi_threshold_fixed_param);
 	WMITLV_SET_HDR(buf_ptr,
@@ -960,6 +972,8 @@ wmi_convert_fw_notif_to_cm_notif(uint32_t fw_notif)
 		return CM_ROAM_NOTIF_HO_FAIL;
 	case WMI_ROAM_NOTIF_SCAN_END:
 		return CM_ROAM_NOTIF_SCAN_END;
+	case WMI_ROAM_NOTIF_ROAM_SMD_START:
+		return CM_ROAM_NOTIF_ROAM_SMD_START;
 	default:
 		return CM_ROAM_NOTIF_INVALID;
 	}
@@ -1046,6 +1060,277 @@ wmi_extract_pdev_hw_mode_trans_ind(
 	}
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * wmi_extract_vdev_repurpose_tlvs() - Extract VDEV repurpose TLVs
+ * @wmi_handle: WMI handle
+ * @req_tlv: Pointer to vdev repurpose request TLV array
+ * @num_tlvs: Number of TLVs
+ * @vdev_repurpose_req: Output array to populate
+ * @num_vdev_repurpose_req: Output count
+ *
+ * This function extracts wmi_vdev_repurpose_request_tlv_param TLVs and
+ * populates the vdev_repurpose_req array. Up to 3 TLVs can be present
+ * (for MLO scenarios). This is a common helper used by both roam event
+ * and roam sync event handlers.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+static QDF_STATUS
+wmi_extract_vdev_repurpose_tlvs(wmi_unified_t wmi_handle,
+				wmi_vdev_repurpose_request_tlv_param *req_tlv,
+				uint32_t num_tlvs,
+				struct smd_vdev_repurpose_req *vdev_repurpose_req,
+				uint8_t *num_vdev_repurpose_req)
+{
+	uint32_t i;
+
+	if (!wmi_handle || !vdev_repurpose_req || !num_vdev_repurpose_req) {
+		wmi_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Initialize output */
+	*num_vdev_repurpose_req = 0;
+	qdf_mem_zero(vdev_repurpose_req,
+		     WLAN_MAX_ML_BSS_LINKS * sizeof(struct smd_vdev_repurpose_req));
+
+	/* TLVs are optional, return success if not present */
+	if (!req_tlv || !num_tlvs) {
+		wmi_debug("No VDEV repurpose request TLVs present");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	/* Validate TLV count */
+	if (num_tlvs > WLAN_MAX_ML_BSS_LINKS) {
+		wmi_err("Too many VDEV repurpose TLVs: %u, max: %u",
+			num_tlvs, WLAN_MAX_ML_BSS_LINKS);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Extract each TLV */
+	for (i = 0; i < num_tlvs; i++) {
+		struct smd_vdev_repurpose_req *req = &vdev_repurpose_req[i];
+
+		/* Extract vdev_id */
+		req->vdev_id = req_tlv[i].repurpose_vdev_id;
+
+		/* Parse flag bits using WMI macros */
+		req->inactive_link_pre_stop =
+			WMI_VDEV_REPURPOSE_REQ_TLV_FLAGS_GET_REQUEST_INACTIVE(req_tlv[i].flags);
+		req->cleanup_vdev =
+			WMI_VDEV_REPURPOSE_REQ_TLV_FLAGS_GET_REQUEST_DISCONNECT(req_tlv[i].flags);
+		req->bringup_vdev =
+			WMI_VDEV_REPURPOSE_REQ_TLV_FLAGS_GET_REQUEST_CONNECT(req_tlv[i].flags);
+
+		/* Copy MAC addresses */
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&req_tlv[i].bssid, req->bssid.bytes);
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&req_tlv[i].mld_addr, req->mld_addr.bytes);
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&req_tlv[i].smd_addr, req->smd_addr.bytes);
+
+		/* Mark as valid */
+		req->is_valid = true;
+
+		wmi_debug("VDEV Repurpose TLV[%u]: vdev_id=%u flags=0x%x inactive=%u cleanup=%u bringup=%u",
+			  i, req->vdev_id, req_tlv[i].flags,
+			  req->inactive_link_pre_stop,
+			  req->cleanup_vdev,
+			  req->bringup_vdev);
+		wmi_debug("  BSSID: " QDF_MAC_ADDR_FMT " MLD: " QDF_MAC_ADDR_FMT " SMD: " QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(req->bssid.bytes),
+			  QDF_MAC_ADDR_REF(req->mld_addr.bytes),
+			  QDF_MAC_ADDR_REF(req->smd_addr.bytes));
+	}
+
+	*num_vdev_repurpose_req = num_tlvs;
+	wmi_info("Extracted %u VDEV repurpose request TLVs", num_tlvs);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * wmi_extract_smd_transition_ie() - Extract SMD Transition IE
+ * @wmi_handle: WMI handle
+ * @evt_buf: Event buffer
+ * @smd_ie_info: Output SMD IE structure to fill
+ *
+ * This function extracts the SMD Transition IE from the roam event.
+ * FW populates its capabilities (B0 and B1 set to '0').
+ * Host will later append its capabilities (Listen Interval, SCS List).
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+static QDF_STATUS
+wmi_extract_smd_transition_ie(wmi_unified_t wmi_handle,
+			      void *evt_buf,
+			      struct smd_transition_ie_info *smd_ie_info)
+{
+	WMI_ROAM_EVENTID_param_tlvs *param_buf;
+	uint8_t *smd_ie;
+	uint32_t ie_len;
+
+	if (!wmi_handle || !evt_buf || !smd_ie_info) {
+		wmi_err("Invalid parameters");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	param_buf = (WMI_ROAM_EVENTID_param_tlvs *)evt_buf;
+	smd_ie = param_buf->smd_transition_ie;
+	ie_len = param_buf->num_smd_transition_ie;
+
+	/* Initialize output */
+	qdf_mem_zero(smd_ie_info, sizeof(*smd_ie_info));
+
+	/* IE is optional, return success if not present */
+	if (!smd_ie || !ie_len) {
+		wmi_debug("SMD Transition IE not present");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	/* Validate IE length */
+	if (ie_len > sizeof(smd_ie_info->ie_data)) {
+		wmi_err("SMD IE too large: %u, max: %zu",
+			ie_len, sizeof(smd_ie_info->ie_data));
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Copy IE data */
+	smd_ie_info->ie_len = ie_len;
+	qdf_mem_copy(smd_ie_info->ie_data, smd_ie, ie_len);
+
+	wmi_debug("Extracted SMD Transition IE: len=%u", ie_len);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wmi_fill_smd_roam_info(wmi_unified_t wmi_handle,
+		       WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf,
+		       struct roam_offload_synch_ind *roam_sync_ind)
+{
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	wmi_roam_synch_event_fixed_param *synch_event = NULL;
+
+	if (!param_buf) {
+		wmi_debug("received null buf from target");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	synch_event = param_buf->fixed_param;
+	if (!synch_event) {
+		wmi_debug("received null event data from target");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* Extract vdev repurpose request TLV if SMD BSS transition (bit 16 set) */
+	if (WMI_GET_ROAM_SMD_BSS_TRANSITION(synch_event->roam_reason)) {
+		status = wmi_extract_vdev_repurpose_tlvs(
+				wmi_handle,
+				param_buf->vdev_repurpose_request_tlv,
+				param_buf->num_vdev_repurpose_request_tlv,
+				roam_sync_ind->vdev_repurpose_req,
+				&roam_sync_ind->num_vdev_repurpose_req);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			wmi_err("Failed to extract vdev repurpose TLVs: %d",
+				status);
+			/* Log error but continue - TLVs are optional */
+		} else if (roam_sync_ind->num_vdev_repurpose_req > 0) {
+			wmi_info("SMD BSS Transition: Extracted %u vdev repurpose TLVs",
+				 roam_sync_ind->num_vdev_repurpose_req);
+		}
+	}
+	return status;
+}
+
+static QDF_STATUS
+wmi_fill_smd_roam_ies(wmi_unified_t wmi_handle,
+		      WMI_ROAM_EVENTID_param_tlvs *param_buf,
+		      struct roam_offload_roam_event *roam_event)
+{
+	struct smd_transition_ie_info *smd_transition_ie = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!param_buf) {
+		wmi_debug("received null buf from target");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* Extract VDEV repurpose TLVs (up to 3) if present for SMD roaming events */
+	if (roam_event->notif == CM_ROAM_NOTIF_ROAM_SMD_START ||
+	    roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT) {
+		status = wmi_extract_vdev_repurpose_tlvs(wmi_handle,
+							 param_buf->vdev_repurpose_request_tlv,
+							 param_buf->num_vdev_repurpose_request_tlv,
+							 roam_event->vdev_repurpose_req,
+							 &roam_event->num_vdev_repurpose_req);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			wmi_err("Failed to extract VDEV repurpose TLVs: %d", status);
+			goto end;
+		} else if (roam_event->num_vdev_repurpose_req > 0) {
+			if (roam_event->notif == CM_ROAM_NOTIF_ROAM_SMD_START) {
+				wmi_debug("SMD Roaming Started: Extracted %u vdev repurpose TLVs",
+					 roam_event->num_vdev_repurpose_req);
+			} else {
+				wmi_debug("Roam Abort: Extracted %u vdev repurpose TLVs to restore old AP",
+					 roam_event->num_vdev_repurpose_req);
+			}
+		}
+	}
+
+	if (param_buf->smd_transition_ie) {
+		smd_transition_ie = qdf_mem_malloc(sizeof(*smd_transition_ie));
+		if (!smd_transition_ie) {
+			status = QDF_STATUS_E_NOMEM;
+			goto end;
+		}
+		status = wmi_extract_smd_transition_ie(wmi_handle, param_buf, smd_transition_ie);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			wmi_err("Failed to extract SMD transition IE %d", status);
+			qdf_mem_free(smd_transition_ie);
+			goto end;
+		}
+		roam_event->smd_transition_ie = smd_transition_ie;
+	}
+
+end:
+	return status;
+}
+
+#else
+static inline QDF_STATUS
+wmi_extract_vdev_repurpose_tlvs(wmi_unified_t wmi_handle,
+				wmi_vdev_repurpose_request_tlv_param *req_tlv,
+				uint32_t num_tlvs,
+				struct smd_vdev_repurpose_req *vdev_repurpose_req,
+				uint8_t *num_vdev_repurpose_req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wmi_extract_smd_transition_ie(wmi_unified_t wmi_handle,
+			      void *evt_buf,
+			      struct smd_transition_ie_info *smd_ie_info)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wmi_fill_smd_roam_info(wmi_unified_t wmi_handle,
+		       WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf,
+		       struct roam_offload_synch_ind *roam_sync_ind)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wmi_fill_smd_roam_ies(wmi_unified_t wmi_handle,
+		      WMI_ROAM_EVENTID_param_tlvs *param_buf,
+		      struct roam_offload_roam_event *roam_event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 /**
  * extract_roam_event_tlv() - Extract the roam event
  * @wmi_handle: wmi handle
@@ -1101,7 +1386,11 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 
 	roam_event->reason =
 			wmi_convert_fw_reason_to_cm_reason(wmi_event->reason);
-	roam_event->rssi = wmi_event->rssi;
+	if (!wmi_service_enabled(wmi_handle, wmi_service_hw_db2dbm_support))
+		roam_event->rssi = wmi_event->rssi +
+				   WMI_NOISE_FLOOR_DBM_DEFAULT;
+	else
+		roam_event->rssi = wmi_event->rssi;
 	roam_event->notif = wmi_convert_fw_notif_to_cm_notif(wmi_event->notif);
 	roam_event->notif_params = wmi_event->notif_params;
 	roam_event->notif_params1 = wmi_event->notif_params1;
@@ -1138,7 +1427,14 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 		roam_event->hw_mode_trans_ind = hw_mode_trans_ind;
 	}
 
-	if (wmi_event->notif_params1)
+	status = wmi_fill_smd_roam_ies(wmi_handle, param_buf, roam_event);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to extract SMD Roam IEs: %d", status);
+		goto end;
+	}
+
+	if (wmi_event->notif_params1 &&
+		roam_event->reason == ROAM_REASON_DEAUTH)
 		roam_event->deauth_disassoc_frame =
 			param_buf->deauth_disassoc_frame;
 end:
@@ -1244,6 +1540,8 @@ static QDF_STATUS send_set_ric_req_cmd_tlv(wmi_unified_t wmi_handle,
  * fw.
  * @wmi_handle: wmi handle
  * @vdev_id: vdev id
+ * @num_vdev_repurpose_resp: number of vdev repurpose response entries
+ * @vdev_repurpose_resp: array of vdev repurpose response TLV params
  *
  * This function sends roam synch complete event to fw.
  *
@@ -1251,13 +1549,22 @@ static QDF_STATUS send_set_ric_req_cmd_tlv(wmi_unified_t wmi_handle,
  */
 static QDF_STATUS
 send_process_roam_synch_complete_cmd_tlv(wmi_unified_t wmi_handle,
-					 uint8_t vdev_id)
+				uint8_t vdev_id,
+				uint8_t num_vdev_repurpose_resp,
+				wmi_vdev_repurpose_response_tlv_param
+						*vdev_repurpose_resp)
 {
 	wmi_roam_synch_complete_fixed_param *cmd;
+	wmi_vdev_repurpose_response_tlv_param *repurpose_tlv;
 	wmi_buf_t wmi_buf;
 	uint8_t *buf_ptr;
 	uint16_t len;
-	len = sizeof(wmi_roam_synch_complete_fixed_param);
+	uint8_t i;
+
+	len = sizeof(wmi_roam_synch_complete_fixed_param) +
+	      WMI_TLV_HDR_SIZE +
+	      num_vdev_repurpose_resp *
+			sizeof(wmi_vdev_repurpose_response_tlv_param);
 
 	wmi_buf = wmi_buf_alloc(wmi_handle, len);
 	if (!wmi_buf)
@@ -1270,6 +1577,24 @@ send_process_roam_synch_complete_cmd_tlv(wmi_unified_t wmi_handle,
 		       WMITLV_GET_STRUCT_TLVLEN
 			       (wmi_roam_synch_complete_fixed_param));
 	cmd->vdev_id = vdev_id;
+	buf_ptr += sizeof(*cmd);
+
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       num_vdev_repurpose_resp *
+		       sizeof(wmi_vdev_repurpose_response_tlv_param));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+	repurpose_tlv = (wmi_vdev_repurpose_response_tlv_param *)buf_ptr;
+	for (i = 0; i < num_vdev_repurpose_resp; i++) {
+		WMITLV_SET_HDR(
+		    &repurpose_tlv[i].tlv_header,
+		    WMITLV_TAG_STRUC_wmi_vdev_repurpose_response_tlv_param,
+		    WMITLV_GET_STRUCT_TLVLEN(
+				wmi_vdev_repurpose_response_tlv_param));
+		repurpose_tlv[i].repurpose_vdev_id =
+				vdev_repurpose_resp[i].repurpose_vdev_id;
+		repurpose_tlv[i].status = vdev_repurpose_resp[i].status;
+	}
+
 	wmi_mtrace(WMI_ROAM_SYNCH_COMPLETE, cmd->vdev_id, 0);
 	if (wmi_unified_cmd_send(wmi_handle, wmi_buf, len,
 				 WMI_ROAM_SYNCH_COMPLETE)) {
@@ -1344,8 +1669,10 @@ static QDF_STATUS send_roam_invoke_cmd_tlv(wmi_unified_t wmi_handle,
 		cmd->num_chan = 0;
 		cmd->num_bssid = 0;
 		cmd->roam_scan_mode = WMI_ROAM_INVOKE_SCAN_MODE_CACHE_MAP;
+		if (!roaminvoke->skip_full_scan)
+			cmd->flags |=
+				(1 << WMI_ROAM_INVOKE_FLAG_FULL_SCAN_IF_NO_CANDIDATE);
 		cmd->flags |=
-			(1 << WMI_ROAM_INVOKE_FLAG_FULL_SCAN_IF_NO_CANDIDATE) |
 			(1 << WMI_ROAM_INVOKE_FLAG_SELECT_CANDIDATE_CONSIDER_SCORE);
 		cmd->reason = ROAM_INVOKE_REASON_USER_SPACE;
 	} else {
@@ -1519,6 +1846,8 @@ convert_roam_trigger_scan_mode(enum roam_scan_freq_scheme scan_freq_scheme)
 		return ROAM_TRIGGER_SCAN_MODE_PARTIAL;
 	case ROAM_SCAN_FREQ_SCHEME_FULL_SCAN:
 		return ROAM_TRIGGER_SCAN_MODE_FULL;
+	case ROAM_SCAN_FREQ_SCHEME_NEIGHBOR_REPORT:
+		return ROAM_TRIGGER_SCAN_MODE_PARTIAL;
 	default:
 		return ROAM_TRIGGER_SCAN_MODE_NONE;
 	}
@@ -1923,7 +2252,12 @@ extract_roam_initial_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	dst->present = true;
 	dst->roam_full_scan_count = src_data->roam_full_scan_count;
-	dst->rssi_th = src_data->rssi_th;
+
+	if (!wmi_service_enabled(wmi_handle, wmi_service_hw_db2dbm_support))
+		dst->rssi_th = src_data->rssi_th + WMI_NOISE_FLOOR_DBM_DEFAULT;
+	else
+		dst->rssi_th = src_data->rssi_th;
+
 	dst->cu_th = src_data->cu_th;
 	dst->fw_cancel_timer_bitmap = src_data->timer_canceled;
 
@@ -1980,6 +2314,14 @@ wmi_get_converted_roam_eapol_subtype(
 		return ROAM_FRAME_SUBTYPE_GTK_M1;
 	case WMI_ROAM_FRAME_INFO_FRAME_TYPE_EXT_SUBTYPE_GTK_M2:
 		return ROAM_FRAME_SUBTYPE_GTK_M2;
+	case WMI_ROAM_FRAME_INFO_FRAME_TYPE_EXT_SUBTYPE_ST_PREP_REQ:
+		return ROAM_FRAME_SUBTYPE_ST_PREP_REQ;
+	case WMI_ROAM_FRAME_INFO_FRAME_TYPE_EXT_SUBTYPE_ST_PREP_RESP:
+		return ROAM_FRAME_SUBTYPE_ST_PREP_RESP;
+	case WMI_ROAM_FRAME_INFO_FRAME_TYPE_EXT_SUBTYPE_ST_EXEC_REQ:
+		return ROAM_FRAME_SUBTYPE_ST_EXEC_REQ;
+	case WMI_ROAM_FRAME_INFO_FRAME_TYPE_EXT_SUBTYPE_ST_EXEC_RESP:
+		return ROAM_FRAME_SUBTYPE_ST_EXEC_RESP;
 	default:
 		break;
 	}
@@ -2015,6 +2357,7 @@ extract_roam_frame_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	wmi_roam_frame_info *src_data = NULL;
 	struct roam_frame_info *dst_buf;
 	uint8_t i, subtype, idx;
+	bool db2dbm_enable;
 
 	param_buf = (WMI_ROAM_STATS_EVENTID_param_tlvs *)evt_buf;
 
@@ -2033,6 +2376,10 @@ extract_roam_frame_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	dst->num_frame = num_frames;
 	dst_buf = dst->frame_info;
+
+	db2dbm_enable = wmi_service_enabled(wmi_handle,
+					    wmi_service_hw_db2dbm_support);
+
 	for (i = 0; i < num_frames; i++) {
 		dst_buf->timestamp = src_data->timestamp;
 		WMI_MAC_ADDR_TO_CHAR_ARRAY(&src_data->bssid,
@@ -2103,7 +2450,12 @@ extract_roam_frame_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		}
 
 		dst_buf->retry_count = src_data->retry_count;
-		dst_buf->rssi = (-1) * src_data->rssi_dbm_abs;
+		if (!db2dbm_enable)
+			dst_buf->rssi = src_data->rssi_dbm_abs +
+					WMI_NOISE_FLOOR_DBM_DEFAULT;
+		else
+			dst_buf->rssi = (-1) * src_data->rssi_dbm_abs;
+
 		dst_buf->assoc_id =
 			WMI_GET_ASSOC_ID(src_data->frame_info_ext);
 
@@ -2299,6 +2651,11 @@ wmi_fill_roam_mlo_info(wmi_unified_t wmi_handle,
 
 		for (i = 0; i < roam_sync_ind->num_setup_links; i++) {
 			link = &roam_sync_ind->ml_link[i];
+			if (setup_links->link_id >= MAX_MLO_LINK_ID) {
+				wmi_err("Invalid setup link ID %u",
+					setup_links->link_id);
+				return QDF_STATUS_E_INVAL;
+			}
 			link->link_id = setup_links->link_id;
 
 			/*
@@ -2362,6 +2719,95 @@ wmi_fill_roam_mlo_info(wmi_unified_t wmi_handle,
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+
+#ifdef WLAN_FEATURE_11BI_SECURITY
+/**
+ * wmi_fill_kde_and_auth_algo() - Copy KDE data and set auth algorithm
+ * @roam_sync_ind: roam sync indication to populate
+ * @synch_event: WMI roam sync event fixed params (FW-supplied, untrusted)
+ * @param_buf: WMI TLV parameter buffer
+ * @vdev: vdev object
+ *
+ * Copies the KDE TLV from the roam sync event into @roam_sync_ind and
+ * updates the vdev auth algorithm from the event's auth_algo field.
+ * If KDE data is absent, malformed, or oversized the KDE is skipped
+ * and roam sync continues unaffected; auth_algo is always updated.
+ */
+static void
+wmi_fill_kde_and_auth_algo(struct roam_offload_synch_ind *roam_sync_ind,
+			   wmi_roam_synch_event_fixed_param *synch_event,
+			   WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf,
+			   struct wlan_objmgr_vdev *vdev)
+{
+	roam_sync_ind->kde_data_len = 0;
+
+	if (!synch_event->kde_length)
+		goto set_auth_algo;
+
+	if (!param_buf->kde_data || !param_buf->num_kde_data) {
+		wmi_err("KDE length %d but TLV absent (kde_data %pK num %u)",
+			synch_event->kde_length,
+			param_buf->kde_data, param_buf->num_kde_data);
+		goto set_auth_algo;
+	}
+
+	if (synch_event->kde_length > MAX_KDE_DATA_LEN) {
+		wmi_err("KDE length %d exceeds max %d, skipping KDE",
+			synch_event->kde_length, MAX_KDE_DATA_LEN);
+		goto set_auth_algo;
+	}
+
+	if (synch_event->kde_length > param_buf->num_kde_data) {
+		wmi_err("KDE length %d > TLV bytes %u, skipping KDE",
+			synch_event->kde_length, param_buf->num_kde_data);
+		goto set_auth_algo;
+	}
+
+	roam_sync_ind->kde_data_len = synch_event->kde_length;
+	qdf_mem_copy(roam_sync_ind->kde_data, param_buf->kde_data,
+		     synch_event->kde_length);
+	wmi_debug("KDE data parsed, length: %d", roam_sync_ind->kde_data_len);
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMI, QDF_TRACE_LEVEL_DEBUG,
+			   roam_sync_ind->kde_data,
+			   roam_sync_ind->kde_data_len);
+
+set_auth_algo:
+	wlan_crypto_set_vdev_param(vdev, WLAN_CRYPTO_PARAM_AUTH_ALGO,
+				   synch_event->auth_algo);
+}
+#else
+static inline void
+wmi_fill_kde_and_auth_algo(struct roam_offload_synch_ind *roam_sync_ind,
+			   wmi_roam_synch_event_fixed_param *synch_event,
+			   WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf,
+			   struct wlan_objmgr_vdev *vdev)
+{}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
+
+#ifdef WLAN_FEATURE_11BN_SMD
+static void
+wmi_fill_roam_sync_smd_kdk(struct roam_offload_synch_ind *roam_sync_ind,
+			   wmi_key_material_ext *key_ext)
+{
+	uint32_t smd_kdk_len = key_ext->smd_kdk_len;
+
+	if (smd_kdk_len > 0 && smd_kdk_len <= WMI_MAX_SMD_KDK_LEN) {
+		roam_sync_ind->smd_kdk_len = smd_kdk_len;
+		qdf_mem_copy(roam_sync_ind->smd_kdk,
+			     key_ext->smd_kdk_buffer,
+			     smd_kdk_len);
+		wmi_debug("ROAM_SYNC: Extracted SMD_KDK len=%d", smd_kdk_len);
+	} else {
+		roam_sync_ind->smd_kdk_len = 0;
+	}
+}
+#else
+static inline void
+wmi_fill_roam_sync_smd_kdk(struct roam_offload_synch_ind *roam_sync_ind,
+			   wmi_key_material_ext *key_ext)
+{
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 static QDF_STATUS
 wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
@@ -2448,6 +2894,7 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 		roam_sync_ind->phy_mode =
 			wlan_cm_fw_to_host_phymode(WMI_GET_CHANNEL_MODE(chan));
 		roam_sync_ind->chan = *chan;
+		wmi_debug("BSS phymode: %d", roam_sync_ind->phy_mode);
 	} else {
 		roam_sync_ind->phy_mode = WLAN_PHYMODE_AUTO;
 	}
@@ -2468,6 +2915,14 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 		 * key_ext carries key materials whose size
 		 * is greater than conventional 16bytes.
 		 */
+		if (key_ext->kck_len > MAX_KCK_LEN ||
+		    key_ext->kek_len > MAX_KEK_LENGTH) {
+			wmi_err("Invalid kck_len %d or kek_len %d",
+				key_ext->kck_len, key_ext->kek_len);
+			wlan_cm_free_roam_synch_frame_ind(rso_cfg);
+			return status;
+		}
+
 		kck_len = key_ext->kck_len ?
 				key_ext->kck_len : KCK_192BIT_KEY_LEN;
 		kek_len = key_ext->kek_len ?
@@ -2485,6 +2940,8 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 		qdf_mem_copy(roam_sync_ind->replay_ctr,
 			     (key_ext->key_buffer + kek_len + kck_len),
 			     REPLAY_CTR_LEN);
+
+		wmi_fill_roam_sync_smd_kdk(roam_sync_ind, key_ext);
 	}
 
 	wmi_debug("ROAM_SYNC kek_len %d kck_len %d",
@@ -2552,11 +3009,21 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 			     pmk_cache_info->pmkid, PMKID_LEN);
 	}
 
+	/* Parse KDE data TLV if present */
+	wmi_fill_kde_and_auth_algo(roam_sync_ind, synch_event, param_buf, vdev);
+
 	status = wmi_fill_roam_mlo_info(wmi_handle, param_buf, roam_sync_ind);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		wmi_err("Failed to fill roam mlo info");
 		return status;
 	}
+
+	status = wmi_fill_smd_roam_info(wmi_handle, param_buf, roam_sync_ind);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to fill SMD Roam info");
+		return status;
+	}
+
 	wlan_cm_free_roam_synch_frame_ind(rso_cfg);
 	return QDF_STATUS_SUCCESS;
 }
@@ -4321,6 +4788,12 @@ extract_roam_ml_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			continue;
 		}
 
+		if (dst->num_links >= WLAN_MAX_ML_BSS_LINKS) {
+			wmi_err("num_links %d exceeded max %d, dropping link",
+				dst->num_links, WLAN_MAX_ML_BSS_LINKS);
+			break;
+		}
+
 		dst->present = true;
 
 		/* Self Link ID */
@@ -5239,6 +5712,24 @@ send_roam_scan_mode_cmd:
 	return status;
 }
 
+#ifdef WLAN_FEATURE_11BN
+static void
+send_update_uhr_roam_params(wmi_roam_cnd_scoring_param *score_param,
+			    struct ap_profile_params *ap_profile)
+{
+	score_param->uhr_weightage_pcnt =
+				ap_profile->param.uhr_caps_weightage;
+	wmi_debug("11bn score params weightage: UHR %d",
+		  score_param->uhr_weightage_pcnt);
+}
+#else
+static void
+send_update_uhr_roam_params(wmi_roam_cnd_scoring_param *score_param,
+			    struct ap_profile_params *ap_profile)
+{
+}
+#endif
+
 #ifdef WLAN_FEATURE_11BE_MLO
 static void
 send_update_mlo_roam_params(wmi_roam_cnd_scoring_param *score_param,
@@ -5362,11 +5853,131 @@ send_roam_mlo_config_tlv(wmi_unified_t wmi_handle,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * send_smd_roam_start_status_cmd_tlv() - Send SMD roam start status to FW
+ * @wmi_handle: wmi handle
+ * @params: SMD roam start status parameters
+ *
+ * This function sends the WMI_ROAM_SMD_START_STATUS_CMDID command to fw.
+ *
+ * Return: QDF status
+ */
+#ifdef WLAN_FEATURE_11BN_SMD
+static QDF_STATUS
+send_smd_roam_start_status_cmd_tlv(wmi_unified_t wmi_handle,
+				   struct wlan_roam_smd_start_status_params *params)
+{
+	wmi_roam_smd_start_status_cmd_fixed_param *cmd;
+	wmi_vdev_repurpose_response_tlv_param *repurpose_resp;
+	wmi_prep_resp_status_list *status_list;
+	wmi_buf_t buf;
+	uint32_t len;
+	uint8_t i;
+	uint8_t *buf_ptr;
+
+	len = sizeof(*cmd) +
+	      WMI_TLV_HDR_SIZE +
+	      params->num_vdev_repurpose_resp *
+			sizeof(wmi_vdev_repurpose_response_tlv_param) +
+	      WMI_TLV_HDR_SIZE +
+	      qdf_roundup(params->smd_transition_ie_len, sizeof(uint32_t)) +
+	      WMI_TLV_HDR_SIZE +
+	      params->num_prep_status * sizeof(wmi_prep_resp_status_list) +
+	      WMI_TLV_HDR_SIZE +
+	      qdf_roundup(params->kck_len, sizeof(uint32_t));
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_roam_smd_start_status_cmd_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(
+	    &cmd->tlv_header,
+	    WMITLV_TAG_STRUC_wmi_roam_smd_start_status_cmd_fixed_param,
+	    WMITLV_GET_STRUCT_TLVLEN(wmi_roam_smd_start_status_cmd_fixed_param));
+
+	cmd->vdev_id = params->vdev_id;
+	cmd->status = params->status;
+	cmd->kck_len = params->kck_len;
+
+	wmi_debug("Send SMD ROAM STATUS command to FW: vdev_id:%d status:%d",
+		  cmd->vdev_id, cmd->status);
+
+	buf_ptr += sizeof(*cmd);
+
+	/* vdev repurpose response struct array */
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       params->num_vdev_repurpose_resp *
+		       sizeof(wmi_vdev_repurpose_response_tlv_param));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+	repurpose_resp = (wmi_vdev_repurpose_response_tlv_param *)buf_ptr;
+	for (i = 0; i < params->num_vdev_repurpose_resp; i++) {
+		WMITLV_SET_HDR(
+		    &repurpose_resp[i].tlv_header,
+		    WMITLV_TAG_STRUC_wmi_vdev_repurpose_response_tlv_param,
+		    WMITLV_GET_STRUCT_TLVLEN(
+				wmi_vdev_repurpose_response_tlv_param));
+		repurpose_resp[i].repurpose_vdev_id =
+				params->vdev_repurpose_resp[i].vdev_id;
+		repurpose_resp[i].status =
+				params->vdev_repurpose_resp[i].status;
+	}
+	buf_ptr += params->num_vdev_repurpose_resp *
+		   sizeof(wmi_vdev_repurpose_response_tlv_param);
+
+	/* smd_transition_ie byte array */
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+		       qdf_roundup(params->smd_transition_ie_len,
+				   sizeof(uint32_t)));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+	if (params->smd_transition_ie_len && params->smd_transition_ie)
+		qdf_mem_copy(buf_ptr, params->smd_transition_ie,
+			     params->smd_transition_ie_len);
+	buf_ptr += qdf_roundup(params->smd_transition_ie_len, sizeof(uint32_t));
+
+	/* prep_resp_status_list struct array */
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       params->num_prep_status *
+		       sizeof(wmi_prep_resp_status_list));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+	status_list = (wmi_prep_resp_status_list *)buf_ptr;
+	for (i = 0; i < params->num_prep_status; i++) {
+		WMITLV_SET_HDR(&status_list[i].tlv_header,
+			       WMITLV_TAG_STRUC_wmi_prep_resp_status_list,
+			       WMITLV_GET_STRUCT_TLVLEN(wmi_prep_resp_status_list));
+		status_list[i].ieee_link_id =
+				params->prep_status_list[i].ieee_link_id;
+		status_list[i].status_code = params->prep_status_list[i].status;
+	}
+	buf_ptr += params->num_prep_status * sizeof(wmi_prep_resp_status_list);
+
+	/* kck byte array */
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+		       qdf_roundup(params->kck_len, sizeof(uint32_t)));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+	if (params->kck_len && params->kck)
+		qdf_mem_copy(buf_ptr, params->kck, params->kck_len);
+
+	wmi_mtrace(WMI_ROAM_SMD_START_STATUS_CMDID, cmd->vdev_id, 0);
+	if (wmi_unified_cmd_send(wmi_handle, buf, len,
+				 WMI_ROAM_SMD_START_STATUS_CMDID)) {
+		wmi_err("Failed to send WMI_ROAM_SMD_START_STATUS_CMDID");
+		wmi_buf_free(buf);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 static void wmi_roam_mlo_attach_tlv(struct wmi_unified *wmi_handle)
 {
 	struct wmi_ops *ops = wmi_handle->ops;
 
 	ops->send_roam_mlo_config = send_roam_mlo_config_tlv;
+#ifdef WLAN_FEATURE_11BN_SMD
+	ops->send_smd_roam_start_status_cmd = send_smd_roam_start_status_cmd_tlv;
+#endif
 }
 
 #else
@@ -5377,6 +5988,33 @@ send_update_mlo_roam_params(wmi_roam_cnd_scoring_param *score_param,
 }
 
 static void wmi_roam_mlo_attach_tlv(struct wmi_unified *wmi_handle)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * send_update_smd_roam_params() - Update SMD roam scoring params
+ * @score_param: pointer to wmi_roam_cnd_scoring_param to be filled
+ * @ap_profile: pointer to ap_profile_params containing host config
+ *
+ * Populate uhr_weightage_pcnt and smd_weightage_pcnt fields in the WMI
+ * scoring param TLV from the corresponding host-side ap_profile parameters.
+ *
+ * Return: None
+ */
+static void
+send_update_smd_roam_params(wmi_roam_cnd_scoring_param *score_param,
+			    struct ap_profile_params *ap_profile)
+{
+	score_param->smd_weightage_pcnt = ap_profile->param.smd_weightage;
+	wmi_debug("SMD score params weightage: SMD %d",
+		  score_param->smd_weightage_pcnt);
+}
+#else
+static void
+send_update_smd_roam_params(wmi_roam_cnd_scoring_param *score_param,
+			    struct ap_profile_params *ap_profile)
 {
 }
 #endif
@@ -5558,6 +6196,8 @@ send_roam_scan_offload_ap_profile_cmd_tlv(wmi_unified_t wmi_handle,
 	score_param->mcc_score_factor_pcnt =
 			ap_profile->param.sta_sap_mcc_weightage;
 	send_update_mlo_roam_params(score_param, ap_profile);
+	send_update_uhr_roam_params(score_param, ap_profile);
+	send_update_smd_roam_params(score_param, ap_profile);
 	wmi_debug("Score params weightage: disable_bitmap %x rssi %d ht %d vht %d he %d BW %d band %d NSS %d ESP %d BF %d PCL %d OCE WAN %d APTX %d roam score algo %d subnet id %d sae-pk %d security %d mlo_etp_weight_pct %d sta_sap_mcc_pcnt %d",
 		  score_param->disable_bitmap, score_param->rssi_weightage_pcnt,
 		  score_param->ht_weightage_pcnt,
@@ -5920,14 +6560,21 @@ static QDF_STATUS send_roam_scan_offload_chan_list_cmd_tlv(
 			       (wmi_roam_chan_list_fixed_param));
 	chan_list_fp->vdev_id = rso_ch_info->vdev_id;
 	chan_list_fp->num_chan = chan_count;
-	if (rso_ch_info->chan_cache_type == WMI_CHANNEL_LIST_STATIC)
+
+	if (rso_ch_info->chan_cache_type == WMI_CHANNEL_LIST_NEIGHBOR_REPORT) {
+		/* Use neighbor report channel list type */
+		chan_list_fp->chan_list_type =
+			WMI_ROAM_SCAN_CHAN_LIST_TYPE_NEIGHBOR_REPORT;
+		wmi_debug("Using NEIGHBOUR_REPORT channel list type");
+	} else if (rso_ch_info->chan_cache_type == WMI_CHANNEL_LIST_STATIC) {
 		/* external app is controlling channel list */
 		chan_list_fp->chan_list_type =
 			WMI_ROAM_SCAN_CHAN_LIST_TYPE_STATIC;
-	else
+	} else {
 		/* umac supplied occupied channel list in LFR */
 		chan_list_fp->chan_list_type =
 			WMI_ROAM_SCAN_CHAN_LIST_TYPE_DYNAMIC;
+	}
 
 	buf_ptr += sizeof(wmi_roam_chan_list_fixed_param);
 	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_UINT32,
@@ -6238,6 +6885,150 @@ static QDF_STATUS send_btm_config_cmd_tlv(wmi_unified_t wmi_handle,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * send_roam_smd_config_cmd_tlv() - Send wmi cmd for SMD config
+ * @wmi_handle: wmi handle
+ * @params: pointer to wlan_roam_smd_config
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS send_roam_smd_config_cmd_tlv(
+				wmi_unified_t wmi_handle,
+				struct wlan_roam_smd_config *params)
+{
+	wmi_roam_smd_config_cmd_fixed_param *cmd;
+	wmi_buf_t buf;
+	uint32_t len;
+
+	len = sizeof(*cmd);
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	cmd = (wmi_roam_smd_config_cmd_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_roam_smd_config_cmd_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(
+				wmi_roam_smd_config_cmd_fixed_param));
+	cmd->vdev_id = params->vdev_id;
+	cmd->prefer_mode = params->prefer_mode;
+	cmd->flags = params->flags;
+	cmd->manual_conf = params->manual_conf;
+
+	wmi_debug("RSO_CFG: vdev_id:%u prefer_mode:%u flags:0x%x manual:0x%x",
+		  cmd->vdev_id, cmd->prefer_mode, cmd->flags, cmd->manual_conf);
+
+	wmi_mtrace(WMI_ROAM_SMD_CONFIG_CMDID, cmd->vdev_id, 0);
+	if (wmi_unified_cmd_send(wmi_handle, buf, len,
+				 WMI_ROAM_SMD_CONFIG_CMDID)) {
+		wmi_err("Failed to send WMI_ROAM_SMD_CONFIG_CMDID");
+		wmi_buf_free(buf);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * send_vdev_repurpose_resp_cmd_tlv() - Send vdev repurpose response
+ * @wmi_handle: WMI handle
+ * @vdev_id: VDEV ID
+ * @repurpose_resp: Array of vdev repurpose response TLVs
+ * @num_repurpose_resp: Number of repurpose response TLVs
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+send_vdev_repurpose_resp_cmd_tlv(wmi_unified_t wmi_handle,
+				 uint8_t vdev_id,
+				 struct vdev_repurpose_params *repurpose_resp,
+				 uint8_t num_repurpose_resp)
+{
+	wmi_vdev_repurpose_resp_cmd_fixed_param *cmd;
+	wmi_buf_t buf;
+	uint8_t *buf_ptr;
+	uint32_t len;
+	QDF_STATUS status;
+	uint8_t i;
+
+	/* Calculate buffer length */
+	len = sizeof(wmi_vdev_repurpose_resp_cmd_fixed_param);
+	len += WMI_TLV_HDR_SIZE; /* Array header */
+	len += num_repurpose_resp *
+		sizeof(wmi_vdev_repurpose_response_tlv_param);
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err("Failed to allocate memory for vdev repurpose resp");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+
+	/* Fill fixed param */
+	cmd = (wmi_vdev_repurpose_resp_cmd_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(
+		&cmd->tlv_header,
+		WMITLV_TAG_STRUC_wmi_vdev_repurpose_resp_cmd_fixed_param,
+		WMITLV_GET_STRUCT_TLVLEN(
+			wmi_vdev_repurpose_resp_cmd_fixed_param));
+	cmd->vdev_id = vdev_id;
+
+	buf_ptr += sizeof(wmi_vdev_repurpose_resp_cmd_fixed_param);
+
+	/* Fill TLV array header */
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       num_repurpose_resp *
+		       sizeof(wmi_vdev_repurpose_response_tlv_param));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+
+	/* Fill repurpose response TLVs */
+	for (i = 0; i < num_repurpose_resp; i++) {
+		wmi_vdev_repurpose_response_tlv_param *tlv =
+			(wmi_vdev_repurpose_response_tlv_param *)buf_ptr;
+
+		WMITLV_SET_HDR(
+			&tlv->tlv_header,
+			WMITLV_TAG_STRUC_wmi_vdev_repurpose_response_tlv_param,
+			WMITLV_GET_STRUCT_TLVLEN(
+				wmi_vdev_repurpose_response_tlv_param));
+
+		tlv->repurpose_vdev_id = repurpose_resp[i].repurpose_vdev_id;
+		tlv->status = repurpose_resp[i].status;
+
+		buf_ptr += sizeof(wmi_vdev_repurpose_response_tlv_param);
+	}
+
+	wmi_mtrace(WMI_VDEV_REPURPOSE_RESP_CMDID, vdev_id, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_VDEV_REPURPOSE_RESP_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send vdev repurpose resp cmd: %d", status);
+		wmi_buf_free(buf);
+		return status;
+	}
+
+	wmi_debug("Sent vdev repurpose resp for vdev_id %d with %d TLVs",
+		  vdev_id, num_repurpose_resp);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void wmi_roam_smd_attach_tlv(struct wmi_unified *wmi_handle)
+{
+	struct wmi_ops *ops = wmi_handle->ops;
+
+	ops->send_smd_roam_config = send_roam_smd_config_cmd_tlv;
+	ops->send_vdev_repurpose_resp_cmd = send_vdev_repurpose_resp_cmd_tlv;
+}
+
+#else
+static void wmi_roam_smd_attach_tlv(struct wmi_unified *wmi_handle)
+{
+}
+#endif
 
 /**
  * send_roam_bss_load_config_tlv() - send roam load bss trigger configuration
@@ -6654,6 +7445,7 @@ void wmi_roam_attach_tlv(wmi_unified_t wmi_handle)
 	ops->send_roam_preauth_status = send_roam_preauth_status_tlv;
 	ops->extract_roam_event = extract_roam_event_tlv;
 
+	wmi_roam_smd_attach_tlv(wmi_handle);
 	wmi_roam_mlo_attach_tlv(wmi_handle);
 	wmi_lfr_subnet_detection_attach_tlv(wmi_handle);
 	wmi_rssi_monitor_attach_tlv(wmi_handle);

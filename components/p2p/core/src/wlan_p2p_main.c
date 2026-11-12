@@ -857,6 +857,7 @@ QDF_STATUS p2p_psoc_start(struct wlan_objmgr_psoc *soc,
 	start_param->event_cb_data = req->event_cb_data;
 	start_param->tx_cnf_cb = req->tx_cnf_cb;
 	start_param->tx_cnf_cb_data = req->tx_cnf_cb_data;
+	start_param->tx_expiry_cb = req->tx_expiry_cb;
 	p2p_init_lo_event(start_param, req);
 	p2p_soc_obj->start_param = start_param;
 
@@ -929,6 +930,7 @@ QDF_STATUS p2p_psoc_stop(struct wlan_objmgr_psoc *soc)
 	start_param->event_cb_data = NULL;
 	start_param->tx_cnf_cb = NULL;
 	start_param->tx_cnf_cb_data = NULL;
+	start_param->tx_expiry_cb = NULL;
 	qdf_mem_free(start_param);
 
 	p2p_debug("p2p psoc stop successful");
@@ -2032,7 +2034,8 @@ bool p2p_fw_support_ap_assist_dfs_group(struct wlan_objmgr_psoc *psoc)
 
 QDF_STATUS p2p_validate_ap_assist_dfs_group(struct wlan_objmgr_vdev *vdev)
 {
-	if (!p2p_is_vdev_wfd_r2_mode(vdev))
+	if (!p2p_is_vdev_wfd_r2_mode(vdev) ||
+	    !p2p_fw_support_ap_assist_dfs_group(wlan_vdev_get_psoc(vdev)))
 		return QDF_STATUS_SUCCESS;
 
 	switch (wlan_vdev_mlme_get_opmode(vdev)) {
@@ -2362,6 +2365,12 @@ bool p2p_is_p2p_go_noa_in_progress(struct wlan_objmgr_pdev *pdev,
 	struct p2p_vdev_priv_obj *p2p_vdev_obj;
 	bool noa_in_prog = false;
 	uint8_t index;
+	uint32_t num_desc;
+
+	if (!pdev) {
+		p2p_err("pdev is NULL");
+		return noa_in_prog;
+	}
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(pdev, vdev_id,
 						    WLAN_P2P_ID);
@@ -2378,7 +2387,14 @@ bool p2p_is_p2p_go_noa_in_progress(struct wlan_objmgr_pdev *pdev,
 		goto end;
 	}
 
-	for (index = 0; index < p2p_vdev_obj->noa_info->num_desc; index++) {
+	num_desc = p2p_vdev_obj->noa_info->num_desc;
+	if (num_desc > P2P_MAX_NOA_DESC) {
+		p2p_err("num_desc %u exceeds max %u, clamping",
+			num_desc, P2P_MAX_NOA_DESC);
+		num_desc = P2P_MAX_NOA_DESC;
+	}
+
+	for (index = 0; index < num_desc; index++) {
 		if (p2p_vdev_obj->noa_info->noa_desc[index].type_count ==
 							SINGLE_SHOT_NOA &&
 		    p2p_vdev_obj->noa_info->noa_desc[index].duration >

@@ -681,6 +681,8 @@ struct mlme_ht_info_field_3 {
  * @max_num_amsdu: Max number of AMSDU
  * @tx_ldpc_enable: Enable Tx LDPC
  * @short_slot_time_enabled: Enabled/disable short slot time
+ * @rx_stbc_orig: original(target/ini resolved) HT RX STBC capability,
+ *                not updated by runtime rx_stbc toggles
  */
 struct wlan_mlme_ht_caps {
 	struct mlme_ht_capabilities_info ht_cap_info;
@@ -696,6 +698,7 @@ struct wlan_mlme_ht_caps {
 	uint8_t max_num_amsdu;
 	uint8_t tx_ldpc_enable;
 	bool short_slot_time_enabled;
+	bool rx_stbc_orig;
 };
 
 #define MLME_CFG_WPS_UUID_MAX_LEN    16
@@ -769,6 +772,8 @@ struct wlan_mlme_wps_params {
  * @disable_bcn_prot: disable beacon protection for sap
  * @sap_ps_with_twt_enable: SAP power save with TWT
  * @mlo_sap_support_link_num: sap support link num
+ * @mlo_sap_mcst_ie_support: enable Maximum Channel Switch Time IE
+ *   in per-STA profiles of MLO beacons during DFS CAC
  * @is_dual_sap_sta_enable: Dual SAP + STA support
  * @sap_he_rx_mcs_map_160: SAP HE rx mcs map 160 config
  */
@@ -809,6 +814,9 @@ struct wlan_mlme_cfg_sap {
 	bool disable_bcn_prot;
 	bool sap_ps_with_twt_enable;
 	uint8_t mlo_sap_support_link_num;
+#ifdef WLAN_FEATURE_11BE_MLO
+	bool mlo_sap_mcst_ie_support;
+#endif
 	bool is_dual_sap_sta_enable;
 	uint16_t sap_he_rx_mcs_map_160;
 };
@@ -896,6 +904,7 @@ struct wlan_mlme_powersave {
  * @rx_stbc: Rx STBC cap
  * @su_bformer: SU Beamformer cap
  * @su_bformee: SU Beamformee cap
+ * @su_bformer_cap: WMI SU Beamformer cap
  * @tx_bfee_ant_supp: Tx beamformee anti supp
  * @num_soundingdim: Number of sounding dimensions
  * @mu_bformer: MU Beamformer cap
@@ -947,6 +956,7 @@ struct mlme_vht_capabilities_info {
 	bool rx_stbc;
 	bool su_bformer;
 	bool su_bformee;
+	bool su_bformer_cap;
 	uint8_t tx_bfee_ant_supp;
 	uint8_t num_soundingdim;
 	bool mu_bformer;
@@ -991,9 +1001,12 @@ struct mlme_vht_capabilities_info {
 /**
  * struct wlan_mlme_vht_caps - VHT Capabilities related config items
  * @vht_cap_info: VHT capabilities Info Structure
+ * @rx_stbc_orig: original(target/ini resolved) VHT RX STBC capability,
+ *                not updated by runtime rx_stbc toggles
  */
 struct wlan_mlme_vht_caps {
 	struct mlme_vht_capabilities_info vht_cap_info;
+	bool rx_stbc_orig;
 };
 
 /**
@@ -1109,6 +1122,7 @@ struct wlan_mlme_qos {
  * @he_mcs_12_13_supp_2g:
  * @he_mcs_12_13_supp_5g:
  * @disable_sap_mcs_12_13: Bitmap to disable he mcs 12 13 for SAP
+ * @su_beamformer_cap: WMI HE SU Beamformer cap
  */
 struct wlan_mlme_he_caps {
 	tDot11fIEhe_cap dot11_he_cap;
@@ -1123,6 +1137,7 @@ struct wlan_mlme_he_caps {
 	uint16_t he_mcs_12_13_supp_2g;
 	uint16_t he_mcs_12_13_supp_5g;
 	uint32_t disable_sap_mcs_12_13;
+	bool su_beamformer_cap;
 };
 #endif
 
@@ -1131,16 +1146,18 @@ struct wlan_mlme_he_caps {
  * struct wlan_mlme_eht_caps - EHT Capabilities related config items
  * @dot11_eht_cap: current EHT capabilities
  * @eht_cap_orig: original EHT capabilities
+ * @su_beamformer_cap: WMI EHT SU Beamformer cap
  */
 struct wlan_mlme_eht_caps {
 	tDot11fIEeht_cap dot11_eht_cap;
 	tDot11fIEeht_cap eht_cap_orig;
 	/* Add members to store INI configuration corresponding to 11be */
+	bool su_beamformer_cap;
 };
 #endif
 
 #ifdef WLAN_FEATURE_11BN
-#define WLAN_UHR_CAP_IE_MAX_LEN 16
+#define WLAN_UHR_CAP_IE_MAX_LEN 21
 
 /**
  * struct wlan_mlme_uhr_caps - UHR (Ultra High Reliability) capability info
@@ -1148,7 +1165,7 @@ struct wlan_mlme_eht_caps {
  * @dps_present: Dynamic Power Save support
  * @dps_assist_support: Dynamic Power Save assist support
  * @ap_static_hcm_support: AP static HCM (Host Connection Manager) support
- * @ml_power_mgmt: Multi-link power management
+ * @reserved_mac_b3: Reserved MAC caps (B3)
  * @npca_support: NPCA (Network-based Power Control Algorithm) support
  * @bsr_support: BSR (Buffer Status Report) support
  * @addn_mapped_tid_support: Additional mapped TID support
@@ -1170,16 +1187,11 @@ struct wlan_mlme_eht_caps {
  * @uhr_op_mode_param_update_timeout: UHR operating mode parameter
  *                                    update timeout
  * @param_update_adv_notify: Parameter update advance notification
- * @unused: Unused bits
  * @update_ind_in_tim: Update indication in TIM (Traffic Indication Map)
  * @bounded_ess: Bounded ESS (Extended Service Set)
  * @btm_assurance: BTM (BSS Transition Management) assurance
  * @cobf_support: COBF (Coordinated beamforming) support
- * @reserved: Reserved bits
- * @dbe_param: DBE parameters array
- * @num_data: Length of data
- * @data: UHR capability IE data. Element ID + length + extension element ID +
- *        UHR capability information
+ * @reserved_mac_b37_b47: Reserved MAC caps bits (B37-B47)
  * @max_nss_rx_ndp_sounding_80mhz: Maximum NSS for RX NDP sounding in 80MHz
  * @max_nss_rx_dl_mumimo_80mhz: Maximum NSS for RX downlink MU-MIMO in 80MHz
  * @max_nss_rx_ndp_sounding_160mhz: Maximum NSS for RX NDP sounding in 160MHz
@@ -1188,16 +1200,42 @@ struct wlan_mlme_eht_caps {
  * @max_nss_rx_ndp_sounding_320mhz: Maximum NSS for RX NDP sounding in 320MHz
  * @max_nss_total_rx_dl_mumimo_320mhz: Maximum total NSS for RX downlink
  *                                     MU-MIMO in 320MHz
- * @elr_rx_support: Extended Long Range RX support
- * @elr_tx_support: Extended Long Range TX support
- * @reserved2: Reserved bits
+ * @elr_tx_support: Extended Long Range TX support (B6)
+ * @elr_rx_support: Extended Long Range RX support (B7)
+ * @partial_bw_dl_mumimo_support: Partial BW DL MU-MIMO support (B8)
+ * @partial_bw_ul_mumimo_support: Partial BW UL MU-MIMO support (B9)
+ * @mcs15_support: MCS 15 support (B10)
+ * @two_x_ldpc_tx_support: 2xLDPC Tx support (B11)
+ * @two_x_ldpc_rx_support: 2xLDPC Rx support (B12)
+ * @ueqm_tx_support_max_nss_tx: UEQM Tx support and max Nss Tx (B13-B14)
+ * @ueqm_rx_support_max_nss_rx: UEQM Rx support and max Nss Rx (B15-B16)
+ * @reserved_phy_b17: Reserved (B17)
+ * @cobf_joint_sounding_support: Co-BF joint sounding support (B18)
+ * @im_tx_support: Interference Mitigation Tx support (B19)
+ * @im_rx_support: Interference Mitigation Rx support (B20)
+ * @co_sr_mode1_support: Co-SR Mode 1 support (B21)
+ * @co_sr_mode2_support: Co-SR Mode 2 support (B22)
+ * @dru_dbw20_pbw20_support: DRU DBW=20 in PBW=20 MHz support (B23)
+ * @dru_dbw40_pbw40_support: DRU DBW=40 in PBW=40 MHz support (B24)
+ * @dru_dbw80_pbw80_support: DRU DBW=80 in PBW=80 MHz support (B25)
+ * @dru_dbw80_pbw160_support: DRU DBW=80 in PBW=160 MHz support (B26)
+ * @dru_dbw80_pbw320_support: DRU DBW=80 in PBW=320 MHz support (B27)
+ * @dru_dbw20_pbw_ge80_support: DRU DBW=20 in PBW>=80 MHz support (B28)
+ * @dru_dbw40_pbw_ge80_support: DRU DBW=40 in PBW>=80 MHz support (B29)
+ * @dru_dbw60_pbw_ge80_support: DRU DBW=60 in PBW>=80 MHz support (B30)
+ * @dru_rru_hybrid_support: DRU+RRU hybrid mode support (B31)
+ * @reserved_phy_b32_b39: Reserved PHY bits (B32-B39)
+ * @dbe_param: DBE Capability Parameters (0, 1, 4, or 7 bytes)
+ * @num_data: Length of data
+ * @data: UHR capability IE data. Element ID + length + extension element ID +
+ *        UHR capability information
  */
 struct wlan_mlme_uhr_caps {
 	bool                   present;
 	uint16_t          dps_present:1;
 	uint16_t   dps_assist_support:1;
 	uint16_t ap_static_hcm_support:1;
-	uint16_t        ml_power_mgmt:1;
+	uint16_t      reserved_mac_b3:1;
 	uint16_t         npca_support:1;
 	uint16_t          bsr_support:1;
 	uint16_t addn_mapped_tid_support:1;
@@ -1218,25 +1256,56 @@ struct wlan_mlme_uhr_caps {
 	uint16_t txop_return_support_intxspg:1;
 	uint16_t uhr_op_mode_param_update_timeout:4;
 	uint16_t param_update_adv_notify:3;
-	uint16_t               unused:3;
-
 	uint16_t    update_ind_in_tim:5;
 	uint16_t          bounded_ess:1;
 	uint16_t        btm_assurance:1;
 	uint16_t         cobf_support:1;
-	uint8_t  dbe_param[8];
-
+	uint16_t reserved_mac_b37_b47:11;
 	uint16_t max_nss_rx_ndp_sounding_80mhz:1;
 	uint16_t max_nss_rx_dl_mumimo_80mhz:1;
 	uint16_t max_nss_rx_ndp_sounding_160mhz:1;
 	uint16_t max_nss_total_rx_dl_mumimo_160mhz:1;
 	uint16_t max_nss_rx_ndp_sounding_320mhz:1;
 	uint16_t max_nss_total_rx_dl_mumimo_320mhz:1;
-	uint16_t       elr_rx_support:1;
 	uint16_t       elr_tx_support:1;
-	uint16_t             reserved2:8;
+	uint16_t       elr_rx_support:1;
+	uint8_t  partial_bw_dl_mumimo_support:1;
+	uint8_t  partial_bw_ul_mumimo_support:1;
+	uint8_t  mcs15_support:1;
+	uint8_t  two_x_ldpc_tx_support:1;
+	uint8_t  two_x_ldpc_rx_support:1;
+	uint8_t  ueqm_tx_support_max_nss_tx:2;
+	uint8_t  ueqm_rx_support_max_nss_rx:2;
+	uint8_t  reserved_phy_b17:1;
+	uint8_t  cobf_joint_sounding_support:1;
+	uint8_t  im_tx_support:1;
+	uint8_t  im_rx_support:1;
+	uint8_t  co_sr_mode1_support:1;
+	uint8_t  co_sr_mode2_support:1;
+	uint8_t  dru_dbw20_pbw20_support:1;
+	uint8_t  dru_dbw40_pbw40_support:1;
+	uint8_t  dru_dbw80_pbw80_support:1;
+	uint8_t  dru_dbw80_pbw160_support:1;
+	uint8_t  dru_dbw80_pbw320_support:1;
+	uint8_t  dru_dbw20_pbw_ge80_support:1;
+	uint8_t  dru_dbw40_pbw_ge80_support:1;
+	uint8_t  dru_dbw60_pbw_ge80_support:1;
+	uint8_t  dru_rru_hybrid_support:1;
+	uint8_t  reserved_phy_b32_b39:8;
+	uint8_t  dbe_param[7];
 	uint16_t num_data;
 	uint8_t data[WLAN_UHR_CAP_IE_MAX_LEN];
+} qdf_packed;
+
+/**
+ * struct wlan_mlme_npca_caps - NPCA capability structure
+ * @npca_support: NPCA (Non-Primary Channel Access) support
+ *
+ * This structure holds the NPCA capability information which is used to
+ * indicate whether NPCA is supported or not.
+ */
+struct wlan_mlme_npca_caps {
+	bool npca_support;
 };
 #endif
 
@@ -1931,6 +2000,28 @@ enum dot11p_mode {
 #define WLAN_MAX_VDEV_CHAINS             2
 #endif
 
+#define WLAN_STA_NSS_CHAINS_SHIFT        0
+#define WLAN_SAP_NSS_CHAINS_SHIFT        3
+#define WLAN_P2P_GO_NSS_CHAINS_SHIFT     6
+#define WLAN_P2P_CLI_CHAINS_SHIFT        9
+#define WLAN_TDLS_NSS_CHAINS_SHIFT       12
+#define WLAN_IBSS_NSS_CHAINS_SHIFT       15
+#define WLAN_P2P_DEV_NSS_CHAINS_SHIFT    18
+#define WLAN_OCB_NSS_CHAINS_SHIFT        21
+#define WLAN_NAN_NSS_CHAINS_SHIFT        24
+#define WLAN_NSS_CHAIN_MASK              0x7
+#define WLAN_GET_VDEV_NSS_CHAIN(x, y)    (((x) >> (y)) & WLAN_NSS_CHAIN_MASK)
+
+/**
+ * enum wlan_mlme_cfg_nss_src - source of nss/chain config to be used
+ * @WLAN_MLME_CFG_SRC_GLOBAL: Use global MLME ini cfg
+ * @WLAN_MLME_CFG_SRC_STARTUP: Use startup nss/chain cfg (startup ini knobs)
+ */
+enum wlan_mlme_cfg_nss_src {
+	WLAN_MLME_CFG_SRC_GLOBAL = 0,
+	WLAN_MLME_CFG_SRC_STARTUP,
+};
+
 /**
  * enum wlan_mlme_nss_chains_state - per band request state
  * @BAND_REQ_FORCE: vendor specified numeric non-255 values
@@ -2115,6 +2206,7 @@ struct wlan_mlme_sta_cfg {
  * @stats_link_speed_rssi_med: medium rssi link speed
  * @stats_link_speed_rssi_low: rssi link speed, low
  * @stats_report_max_link_speed_rssi: report speed limit
+ * @stats_chain_signal_in_signal_row: report per-chain RSSI on signal row
  */
 struct wlan_mlme_stats_cfg {
 	uint32_t stats_periodic_display_time;
@@ -2122,6 +2214,7 @@ struct wlan_mlme_stats_cfg {
 	int stats_link_speed_rssi_med;
 	int stats_link_speed_rssi_low;
 	uint32_t stats_report_max_link_speed_rssi;
+	bool stats_chain_signal_in_signal_row;
 };
 
 /**
@@ -2187,6 +2280,9 @@ struct fw_scan_channels {
 	uint8_t num_channels;
 	uint32_t freq[NUM_CHANNELS];
 };
+
+/* Sentinel: roam_high_rssi_delta not yet configured via vendor command */
+#define ROAM_HIGH_RSSI_OFFSET_INVALID   0xFF
 
 /**
  * struct wlan_mlme_lfr_cfg - MLME LMAC fast roaming config
@@ -2289,6 +2385,10 @@ struct fw_scan_channels {
  * @roam_scan_hi_rssi_delta: RSSI Delta for scan trigger
  * @roam_scan_hi_rssi_delay: Minimum delay between 5GHz scans
  * @roam_scan_hi_rssi_ub: Upper bound after which 5GHz scan
+ * @hbr_periodic_scan_enable: Enable periodic High-Band Roaming scan
+ * @hbr_periodic_rssi_delta: RSSI delta for HBR periodic scan trigger
+ * @hbr_periodic_2g_scan_interval: HBR periodic 2G scan interval in seconds
+ * @hbr_periodic_5g_scan_interval: HBR periodic 5G scan interval in seconds
  * @roam_prefer_5ghz: Prefer roaming to 5GHz Bss
  * @roam_intra_band: Prefer roaming within Band
  * @enable_adaptive_11r: Flag to check if adaptive 11r ini is enabled
@@ -2324,6 +2424,8 @@ struct fw_scan_channels {
  * during wakeup.
  * @beaconloss_timeout_onsleep: time in sec to configure FW BMISS event
  * during sleep.
+ * @sta_beacon_loss_config_from_user: user-set bmiss timeout via vendor cmd;
+ * non-zero means user has overridden INI default; preserved across SSR
  * @roam_ho_delay_config: Roam HO delay value
  * @exclude_rm_partial_scan_freq: Exclude the channels in roam full scan that
  * are already scanned as part of partial scan.
@@ -2339,8 +2441,16 @@ struct fw_scan_channels {
  * @roam_periodic_scan_interval: the interval in seconds after which STA
  * performs periodic partial scans till roaming succeeds or RSSI recovers
  * above threshold.
+ * @security_profile_support: support for Security Profile element
  * @reconnect_disallow_period: duration after which STA is allowed
  * to reconnect to the same BSSID sending DEAUTH/DISASSOC frames.
+ * @neighbor_lookup_rssi_threshold_5ghz: lookup rssi threshold for 5GHz band
+ * @neighbor_lookup_rssi_threshold_6ghz: lookup rssi threshold for 6GHz band
+ * @disable_btm_cfg: psoc-level cache of the BTM disable flag set by
+ *                  userspace via vendor command. Persists across vdev
+ *                  delete/create cycles (e.g. MAC address randomization)
+ *                  so that rso_cfg->is_disable_btm can be restored on
+ *                  every vdev init and connect request.
  */
 struct wlan_mlme_lfr_cfg {
 	bool mawc_roam_enabled;
@@ -2435,6 +2545,10 @@ struct wlan_mlme_lfr_cfg {
 	uint32_t roam_scan_hi_rssi_delta;
 	uint32_t roam_scan_hi_rssi_delay;
 	uint32_t roam_scan_hi_rssi_ub;
+	bool hbr_periodic_scan_enable;
+	uint32_t hbr_periodic_rssi_delta;
+	uint32_t hbr_periodic_2g_scan_interval;
+	uint32_t hbr_periodic_5g_scan_interval;
 	bool roam_prefer_5ghz;
 	bool roam_intra_band;
 #ifdef WLAN_ADAPTIVE_11R
@@ -2472,6 +2586,9 @@ struct wlan_mlme_lfr_cfg {
 	bool enable_ft_over_ds;
 	uint8_t beaconloss_timeout_onwakeup;
 	uint8_t beaconloss_timeout_onsleep;
+#ifdef WLAN_FEATURE_STA_BEACON_LOSS_CONFIG
+	uint8_t sta_beacon_loss_config_from_user;
+#endif
 	uint16_t roam_ho_delay_config;
 	uint8_t exclude_rm_partial_scan_freq;
 	uint8_t roam_full_scan_6ghz_on_disc;
@@ -2481,6 +2598,12 @@ struct wlan_mlme_lfr_cfg {
 	uint8_t roam_aggre_threshold;
 	bool mrsno_support;
 	uint32_t roam_periodic_scan_interval;
+	uint32_t neighbor_lookup_rssi_threshold_5ghz;
+	uint32_t neighbor_lookup_rssi_threshold_6ghz;
+	bool disable_btm_cfg;
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	bool security_profile_support;
+#endif
 };
 
 /**
@@ -2776,6 +2899,7 @@ struct mlme_power_usage {
  * @current_tx_power_level: current tx power level
  * @local_power_constraint: local power constraint
  * @skip_tpe: option to not consider TPE values in 2.4G/5G bands
+ * @gvp_op_control: control to enable/disable GVP operation
  */
 struct wlan_mlme_power {
 	struct mlme_max_tx_power_24 max_tx_power_24;
@@ -2788,6 +2912,7 @@ struct wlan_mlme_power {
 	uint8_t current_tx_power_level;
 	uint8_t local_power_constraint;
 	bool skip_tpe;
+	uint8_t gvp_op_control;
 };
 
 /**
@@ -3024,6 +3149,8 @@ enum mlme_reg_srd_master_modes {
  * peer-to-peer connections and from SCC.
  * @sta_dfs_ch_peer_scc: Support STA connected DFS channel for
  * peer-to-peer connections and form SCC.
+ * @enable_social_channels_on_2g_disable: Enable 2.4 GHz social channels
+ * (2412/2437/2462) for P2P/NAN discovery when 2.4 GHz band is disabled.
  */
 struct wlan_mlme_reg {
 	uint32_t self_gen_frm_pwr;
@@ -3060,6 +3187,7 @@ struct wlan_mlme_reg {
 #endif
 	uint8_t sta_indoor_ch_peer_scc;
 	bool sta_dfs_ch_peer_scc;
+	bool enable_social_channels_on_2g_disable;
 };
 
 #define IOT_AGGR_INFO_MAX_NUM 32
@@ -3113,6 +3241,7 @@ struct wlan_mlme_iot {
  * @sap_cfg: sap CFG items
  * @p2p: p2p CFG items
  * @nss_chains_ini_cfg: Per vdev nss, chains related CFG items
+ * @nss_chains_startup_cfg: Per vdev nss, chains related startup CFG items
  * @sta: sta CFG Items
  * @stats: stats CFG Items
  * @roam_scoring: BSS Scoring related CFG Items
@@ -3146,7 +3275,10 @@ struct wlan_mlme_iot {
  *				 dynamic NSS chain support
  * @reduce_pwr_scan_mode : reduce power scan mode enable/disable
  * @passive_chan_discard_mode: discard passive channels
- * @mlme_uhr_caps: UHR related cfg items
+ * @mlme_uhr_caps: UHR aggregate caps (OR of all bands)
+ * @mlme_uhr_caps_2g: UHR caps for 2.4 GHz band
+ * @mlme_uhr_caps_5g: UHR caps for 5/6 GHz band
+ * @mlme_npca_caps: NPCA related cfg items
  */
 struct wlan_mlme_cfg {
 	struct wlan_mlme_chainmask chainmask_cfg;
@@ -3172,6 +3304,7 @@ struct wlan_mlme_cfg {
 	struct wlan_mlme_cfg_sap sap_cfg;
 	struct wlan_mlme_p2p_cfg p2p;
 	struct wlan_mlme_nss_chains nss_chains_ini_cfg;
+	struct wlan_mlme_nss_chains nss_chains_startup_cfg;
 	struct wlan_mlme_sta_cfg sta;
 	struct wlan_mlme_stats_cfg stats;
 	struct wlan_mlme_roam_scoring_cfg roam_scoring;
@@ -3204,6 +3337,9 @@ struct wlan_mlme_cfg {
 	uint8_t passive_chan_discard_mode;
 #ifdef WLAN_FEATURE_11BN
 	struct wlan_mlme_uhr_caps mlme_uhr_caps;
+	struct wlan_mlme_uhr_caps mlme_uhr_caps_2g;
+	struct wlan_mlme_uhr_caps mlme_uhr_caps_5g;
+	struct wlan_mlme_npca_caps mlme_npca_caps;
 #endif
 };
 
@@ -3467,5 +3603,75 @@ enum sap_invalid_chan_reason_code {
 	CHAN_DSRC_NOT_ALLOWED,
 	CHAN_INDOOR_NOT_ALLOWED,
 	CHAN_NOT_IN_ACS_CONFIG,
+};
+
+/**
+ * struct wlan_external_auth_params - Parameters for external authentication
+ * @vdev_id: Vdev identifier
+ * @ssid: SSID of the AP/network. This is used for both authentication
+ * request events (driver to userspace) and authentication responses
+ * (userspace to driver).
+ * @bssid: BSSID (MAC address) of the peer AP/network. This is a mandatory
+ * attribute for authentication requests and responses.
+ * @mld_addr: MLD (Multi-Link Device) address of the peer. This is indicated
+ * by the driver to enable MLO during authentication offload to userspace.
+ * Userspace should use the interface address (on which the authentication
+ * request event reported) as its own MLD address. Driver expects MLD
+ * addresses in RA, TA, and BSSID fields of authentication frames when MLO
+ * is enabled.
+ * @pmkid: PMKID (Pairwise Master Key Identifier) used for authentication.
+ * This is a 16-byte byte array.
+ * @auth_algo: Authentication algorithm to be used, as defined by
+ * %enum nl80211_auth_type
+ * @akm: AKM (Authentication Key Management) suite of the respective
+ * authentication, as defined by WPA_AKM_* macros.
+ * @pairwise_cipher: Pairwise cipher suite of the respective authentication,
+ * as defined by WPA_CIPHER_* macros.
+ * @group_cipher: Bitfield of allowed group ciphers, as defined by WPA_CIPHER_*
+ * macros. If 0, no constraint is used for the cipher.
+ * @group_mgmt_cipher: Bitfield of allowed group management ciphers,
+ * typically WPA_CIPHER_AES_128_CMAC and WPA_CIPHER_BIP_* values.
+ * If 0, no constraint is used for the cipher.
+ * @status_code: Status code for the authentication operation. Userspace
+ * indicates the status to the driver using this attribute. %WLAN_STATUS_SUCCESS
+ * indicates successful authentication; %WLAN_STATUS_UNSPECIFIED_FAILURE
+ * can be used if userspace cannot provide a more specific failure code.
+ * This attribute is typically used only for authentication response commands
+ * (userspace to driver).
+ * @kck: Key Confirmation Key
+ * @kck_len: Length of the Key Confirmation Key
+ * @rsn_capab: RSN capabilities
+ * @rsnxe_len: Length of RSN Extension Element (RSNXE)
+ * @rsnxe_data: RSN Extension Element (RSNXE) data
+ * @smd_enabled: Indicates SMD capable external auth
+ * @smd_identifier: SMD mac addr of AP
+ *
+ * This structure encapsulates the parameters used for the
+ * external authentication vendor command/event.
+ * It serves as a common data carrier for both requests from the driver to
+ * userspace (to initiate or abort authentication) and responses from userspace
+ * to the driver (to indicate authentication status).
+ */
+struct wlan_external_auth_params {
+	uint8_t vdev_id;
+	struct wlan_ssid ssid;
+	struct qdf_mac_addr bssid;
+	struct qdf_mac_addr mld_addr;
+	uint8_t pmkid[PMKID_LEN];
+	uint32_t auth_algo;
+	uint32_t akm;
+	uint32_t pairwise_cipher;
+	uint32_t group_cipher;
+	uint32_t group_mgmt_cipher;
+	uint16_t status_code;
+	uint8_t kck[64];
+	uint8_t kck_len;
+	uint16_t rsn_capab;
+	uint8_t rsnxe_len;
+	uint8_t rsnxe_data[WLAN_MAX_IE_LEN + 2];
+#ifdef WLAN_FEATURE_11BN_SMD
+	bool smd_enabled;
+	struct qdf_mac_addr smd_identifier;
+#endif
 };
 #endif

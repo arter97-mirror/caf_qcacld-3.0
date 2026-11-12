@@ -28,6 +28,7 @@
 #include <linux/skbuff.h>
 #include <linux/etherdevice.h>
 #include "wlan_hdd_includes.h"
+#include "wlan_hdd_n79_coex.h"
 #include "wlan_hdd_p2p.h"
 #include "osif_sync.h"
 #include "wma_api.h"
@@ -713,6 +714,46 @@ wext_unregister:
 	return ret_val;
 }
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+/**
+ * hdd_ndi_start_bss_and_init() - Initialize NDI and start BSS for standard mode
+ * @adapter: adapter context
+ *
+ * This function initializes NAN data mode and starts BSS when NAN standard
+ * mode is supported by firmware. This is called from hdd_start_adapter when
+ * device mode is NDI and firmware supports standard mode.
+ *
+ * Returns: 0 on success, negative error code on error
+ */
+int hdd_ndi_start_bss_and_init(struct hdd_adapter *adapter)
+{
+	int ret;
+
+	hdd_enter();
+
+	/* Initialize NAN data mode - creates vdev and sets up adapter */
+	ret = hdd_init_nan_data_mode(adapter);
+	if (ret) {
+		hdd_err("failed to init nan data intf, err:%d", ret);
+		goto end;
+	}
+
+	/* Start BSS on the NDI */
+	ret = hdd_ndi_start_bss(adapter);
+	if (ret) {
+		hdd_err("NDI start bss failed");
+		/* Clean up on failure */
+		hdd_close_ndi(adapter);
+		goto end;
+	}
+
+	ret = 0;
+end:
+	hdd_exit();
+	return ret;
+}
+#endif /* WLAN_FEATURE_NAN && FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
+
 /**
  * hdd_is_max_ndi_count_reached() - Check the NDI max limit
  * @hdd_ctx: Pointer to HDD context
@@ -1085,6 +1126,9 @@ hdd_ndi_drv_ndi_create_rsp_handler(uint8_t vdev_id,
 		os_if_nan_set_ndi_state(vdev, NAN_DATA_NDI_CREATED_STATE);
 		hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_NAN_ID);
 
+		/* N79 coex: NDI vdev is up — apply 2x2 if on 5 GHz */
+		hdd_n79_coex_nan_update(hdd_ctx->psoc, vdev_id, true);
+
 		wlan_hdd_netif_queue_control(adapter,
 					WLAN_START_ALL_NETIF_QUEUE_N_CARRIER,
 					WLAN_CONTROL_PATH);
@@ -1199,6 +1243,8 @@ void hdd_ndi_drv_ndi_delete_rsp_handler(uint8_t vdev_id)
 	 * indication to the userspace
 	 */
 	if (adapter->device_mode == QDF_NDI_MODE) {
+		/* N79 coex: NDI vdev is going down — clear 2x2 constraint */
+		hdd_n79_coex_nan_update(hdd_ctx->psoc, vdev_id, false);
 		hdd_ndi_ipa_event_deliver(hdd_ctx, adapter,
 					  vdev_id,
 					  WLAN_IPA_AP_DISCONNECT);

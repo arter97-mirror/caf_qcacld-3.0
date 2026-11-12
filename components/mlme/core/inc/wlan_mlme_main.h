@@ -33,7 +33,6 @@
 #include "wlan_wfa_config_public_struct.h"
 #include "wlan_connectivity_logging.h"
 
-#define MAC_MAX_ADD_IE_LENGTH       2048
 /* Join probe request Retry  timer default (200)ms */
 #define JOIN_PROBE_REQ_TIMER_MS              200
 #define MAX_JOIN_PROBE_REQ                   5
@@ -190,10 +189,12 @@ struct wlan_disconnect_info {
 /**
  * struct sae_auth_retry - SAE auth retry Information
  * @sae_auth_max_retry: Max number of sae auth retries
+ * @cookie: cookie value
  * @sae_auth: SAE auth frame information
  */
 struct sae_auth_retry {
 	uint8_t sae_auth_max_retry;
+	uint64_t cookie;
 	struct element_info sae_auth;
 };
 
@@ -878,6 +879,14 @@ struct enhance_roam_info {
 };
 
 /**
+ * struct dar_config - Dynamic Analytics Report (DAR) configuration and state
+ * @dar_feature_bitmap: Bitmap indicating enabled DAR features.
+ */
+struct dar_config {
+	uint32_t dar_feature_bitmap;
+};
+
+/**
  * struct mlme_legacy_priv - VDEV MLME legacy priv object
  * @chan_switch_in_progress: flag to indicate that channel switch is in progress
  * @hidden_ssid_restart_in_progress: flag to indicate hidden ssid restart is
@@ -938,19 +947,16 @@ struct enhance_roam_info {
  * @country_ie_for_all_band: take all band channel info in country ie
  * @mlme_ap: SAP related vdev private configurations
  * @is_single_link_mlo_roam: Single link mlo roam flag
- * @bss_color_change_wakelock: wakelock to complete bss color change
- *				operation on bss color collision detection
- * @bss_color_change_runtime_lock: runtime lock to complete bss color change
  * @disconnect_runtime_lock: runtime lock to complete disconnection
  * @best_6g_power_type: best 6g power type
  * @mac_id: vdev mac_id
  * @ap_nss: AP advertised NSS
  * @keep_alive_period: KEEPALIVE period in seconds
- * @peer_set_key_wakelock: wakelock to protect peer set key op with firmware
- * @peer_set_key_rt_wakelock: runtime pm wakelock for set key
- * @set_key_wakelock_counter: Counter for runtime pm wakelock
  * @is_acs_sap: Sets to true if this is an ACS SAP
  * @uhr_config: UHR capability configuration
+ * @dar_info: DAR feature info, e.g. DAR feature bitmap
+ * @kck: PTK KCK used to compute the MME MIC for 802.1X-in-Auth association
+ * @kck_len: length in bytes of the stored KCK
  */
 struct mlme_legacy_priv {
 	bool chan_switch_in_progress;
@@ -1029,19 +1035,19 @@ struct mlme_legacy_priv {
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_ROAM_OFFLOAD)
 	bool is_single_link_mlo_roam;
 #endif
-	qdf_wake_lock_t bss_color_change_wakelock;
-	qdf_runtime_lock_t bss_color_change_runtime_lock;
 	qdf_runtime_lock_t disconnect_runtime_lock;
 	enum reg_6g_ap_type best_6g_power_type;
 	uint32_t mac_id;
 	uint8_t ap_nss;
 	uint16_t keep_alive_period;
-	qdf_wake_lock_t peer_set_key_wakelock;
-	qdf_runtime_lock_t peer_set_key_rt_wakelock;
-	qdf_atomic_t set_key_wakelock_counter;
 	bool is_acs_sap;
 #ifdef WLAN_FEATURE_11BN
 	struct wlan_mlme_uhr_caps uhr_config;
+#endif
+	struct dar_config dar_info;
+#ifdef WLAN_FEATURE_11BI_SECURITY
+	uint8_t kck[MAX_KCK_LEN];
+	uint16_t kck_len;
 #endif
 };
 
@@ -1144,6 +1150,32 @@ bool mlme_is_nss_chains_force_config(struct wlan_mlme_nss_chains *cfg);
  */
 struct wlan_mlme_nss_chains *mlme_get_ini_vdev_config(
 					struct wlan_objmgr_vdev *vdev);
+
+/**
+ * mlme_get_nss_chain_shift() - API to fetch NSS shift for mode
+ * @device_mode: Mode to fetch shift
+ *
+ * Returns the shift from the LSB for the NSS bits for the given
+ * mode.
+ */
+uint8_t mlme_get_nss_chain_shift(enum QDF_OPMODE device_mode);
+
+/**
+ * mlme_fetch_psoc_nss_chain_params_for_mode() - fill nss/chain params for mode
+ * @psoc: pointer to psoc object
+ * @mode_ini_cfg: output nss/chain config to populate
+ * @device_mode: vdev operating mode
+ * @rf_chains_supported: max rf chains supported by fw/hw
+ * @cfg_src: source config to use, current INI or startup snapshot
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+mlme_fetch_psoc_nss_chain_params_for_mode(struct wlan_objmgr_psoc *psoc,
+					  struct wlan_mlme_nss_chains *mode_ini_cfg,
+					  enum QDF_OPMODE device_mode,
+					  uint8_t rf_chains_supported,
+					  enum wlan_mlme_cfg_nss_src cfg_src);
 
 /**
  * mlme_get_dynamic_vdev_config() - get the vdev dynamic config params
@@ -2182,6 +2214,19 @@ wlan_get_vdev_link_removed_flag_by_vdev_id(struct wlan_objmgr_psoc *psoc,
 					   uint8_t vdev_id);
 
 /**
+ * wlan_get_link_removed_flag_by_link_id() - Get link removed flag by link_id
+ * @vdev: Base link's vdev object
+ * @link_id: Link ID to check
+ *
+ * This function checks if a specific link (identified by link_id) has been
+ * marked for removal. It works for both active links and standby links.
+ *
+ * Return: true if link is marked for removal, false otherwise
+ */
+bool wlan_get_link_removed_flag_by_link_id(struct wlan_objmgr_vdev *vdev,
+					   uint8_t link_id);
+
+/**
  * wlan_drop_mgmt_frame_on_link_removal() - Check mgmt frame
  * allow dropped due to link removal
  * @vdev: pointer to vdev
@@ -2400,9 +2445,32 @@ static inline void mlme_set_eht_mcsset_for_nss(tDot11fIEeht_cap *eht_cap,
 void mlme_set_he_mcsset_for_nss(struct wlan_mlme_cfg *mlme_cfg,
 				tDot11fIEhe_cap *dst_he_cap,
 				uint8_t tx_nss, uint8_t rx_nss);
+
+/**
+ * mlme_sym_he_mcsset_for_nss() - Symmetrize HE MCS-NSS to max of Tx/Rx
+ * @he_cap: Pointer to HE capability structure to update in-place
+ * @tx_nss: Transmit NSS value
+ * @rx_nss: Receive NSS value
+ *
+ * Directly copies the MCS maps of the higher-NSS direction onto the
+ * lower-NSS direction across all bandwidths (lt_80, 160, 80_80), so
+ * the advertised Tx and Rx capabilities are symmetric at max(tx_nss,
+ * rx_nss). Unlike mlme_set_he_mcsset_for_nss(), this does not use
+ * base_he_cap from mlme_cfg, so it works even when the base caps have
+ * already been limited to the lower NSS.
+ *
+ * Return: None
+ */
+void mlme_sym_he_mcsset_for_nss(tDot11fIEhe_cap *he_cap,
+				uint8_t tx_nss, uint8_t rx_nss);
 #else
 static inline void mlme_set_he_mcsset_for_nss(struct wlan_mlme_cfg *mlme_cfg,
 					      tDot11fIEhe_cap *dst_he_cap,
+					      uint8_t tx_nss, uint8_t rx_nss)
+{
+}
+
+static inline void mlme_sym_he_mcsset_for_nss(tDot11fIEhe_cap *he_cap,
 					      uint8_t tx_nss, uint8_t rx_nss)
 {
 }

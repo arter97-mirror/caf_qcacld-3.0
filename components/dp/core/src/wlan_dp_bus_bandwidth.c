@@ -315,6 +315,34 @@ bbm_apply_tput_policy(struct wlan_dp_psoc_context *dp_ctx,
 	bbm_ctx->per_policy_vote[BBM_TPUT_POLICY] = next_vote;
 }
 
+static void bbm_apply_intf_mode_policy(struct bbm_context *bbm_ctx,
+				       enum QDF_OPMODE intf_mode, bool set)
+{
+	enum bus_bw_level *policy_vote = &bbm_ctx->intf_policy_vote[0];
+	enum bus_bw_level level = BUS_BW_LEVEL_NONE;
+	uint8_t i;
+
+	/*
+	 * To keep the API simple, currently it does not support
+	 * application of same policy more than once.
+	 */
+	switch (intf_mode) {
+	case QDF_PASSTHRU_MODE:
+		policy_vote[intf_mode] = set ? BUS_BW_LEVEL_7 :
+					       BUS_BW_LEVEL_NONE;
+		break;
+	default:
+		return;
+	}
+
+	for (i = 0; i < QDF_MAX_NO_OF_MODE; i++) {
+		if (level < policy_vote[i])
+			level = policy_vote[i];
+	}
+
+	bbm_ctx->per_policy_vote[BBM_INTF_MODE_POLICY] = level;
+}
+
 /**
  * bbm_apply_driver_mode_policy() - Apply driver mode BBM policy
  * @bbm_ctx: bus bw mgr context
@@ -494,6 +522,11 @@ void dp_bbm_apply_independent_policy(struct wlan_objmgr_psoc *psoc,
 					       params->policy_info.usr.user_level);
 		if (QDF_IS_STATUS_ERROR(status))
 			goto done;
+		break;
+	case BBM_INTF_MODE_POLICY:
+		bbm_apply_intf_mode_policy(bbm_ctx,
+					   params->policy_info.intf.intf_mode,
+					   params->policy_info.intf.set);
 		break;
 	default:
 		dp_info("BBM policy %d not handled", params->policy);
@@ -1586,6 +1619,18 @@ void dp_set_rx_thread_affinity(struct wlan_dp_psoc_context *dp_ctx,
 	}
 }
 
+#ifdef WLAN_DP_NAPI_IPI_REDIRECT
+static inline bool dp_keep_perf_affinity(void)
+{
+	return true;
+}
+#else
+static inline bool dp_keep_perf_affinity(void)
+{
+	return false;
+}
+#endif
+
 static inline void dp_set_tx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
 					  enum tput_level tput_level,
 					  enum tput_level prev_tput_level)
@@ -1605,13 +1650,82 @@ static inline void dp_set_tx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
 		hif_set_grp_intr_affinity(hif_ctx,
 					  cdp_get_tx_rings_grp_bitmap(soc),
 					  cpumask, true);
+		if (pld_get_napi_ipi_redirect_enabled(dev))
+			hif_set_napi_redirect_cpu(
+					hif_ctx,
+					cdp_get_tx_rings_grp_bitmap(soc),
+					0, true);
 	} else if (tput_level < TPUT_LEVEL_VERY_HIGH &&
 		   prev_tput_level >= TPUT_LEVEL_VERY_HIGH) {
-		hif_set_grp_intr_affinity(hif_ctx,
+		if (!dp_keep_perf_affinity())
+			hif_set_grp_intr_affinity(
+					hif_ctx,
+					cdp_get_tx_rings_grp_bitmap(soc),
+					cpumask, false);
+
+		hif_set_napi_redirect_cpu(hif_ctx,
 					  cdp_get_tx_rings_grp_bitmap(soc),
-					  cpumask, false);
+					  0, false);
 	}
 }
+
+#ifdef FEATURE_DP_RX_IRQ_AFFINITY
+/**
+ * dp_set_rx_irq_affinity() - Set CPU affinity for RX ring IRQ groups
+ * @dp_ctx: DP context handle
+ * @tput_level: current throughput level
+ * @prev_tput_level: previous throughput level
+ *
+ * Pins RX ring interrupt groups to performance CPU cores when throughput
+ * crosses TPUT_LEVEL_VERY_HIGH. Releases affinity when throughput drops.
+ */
+static inline void
+dp_set_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
+		       enum tput_level tput_level,
+		       enum tput_level prev_tput_level)
+{
+	ol_txrx_soc_handle soc = cds_get_context(QDF_MODULE_ID_SOC);
+	void *hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
+	struct device *dev = dp_ctx->qdf_dev->dev;
+	uint32_t cpumask = 0;
+
+	if (tput_level >= TPUT_LEVEL_VERY_HIGH &&
+	    prev_tput_level < TPUT_LEVEL_VERY_HIGH) {
+		if (qdf_unlikely(dp_ctx->dp_cfg.dp_irq_affinity_mask))
+			cpumask = dp_ctx->dp_cfg.dp_irq_affinity_mask;
+		else
+			pld_get_cpumask_for_wlan_tx_comp_interrupts(dev,
+								    &cpumask);
+		hif_set_grp_intr_affinity(hif_ctx,
+					  cdp_get_rx_rings_grp_bitmap(soc),
+					  cpumask, true);
+		if (pld_get_napi_ipi_redirect_enabled(dev))
+			hif_set_napi_redirect_cpu(
+					hif_ctx, 0,
+					cdp_get_rx_rings_grp_bitmap(soc),
+					true);
+
+	} else if (tput_level < TPUT_LEVEL_VERY_HIGH &&
+		   prev_tput_level >= TPUT_LEVEL_VERY_HIGH) {
+		if (!dp_keep_perf_affinity())
+			hif_set_grp_intr_affinity(
+					hif_ctx,
+					cdp_get_rx_rings_grp_bitmap(soc),
+					cpumask, false);
+
+		hif_set_napi_redirect_cpu(hif_ctx, 0,
+					  cdp_get_rx_rings_grp_bitmap(soc),
+					  false);
+	}
+}
+#else
+static inline void
+dp_set_rx_irq_affinity(struct wlan_dp_psoc_context *dp_ctx,
+		       enum tput_level tput_level,
+		       enum tput_level prev_tput_level)
+{
+}
+#endif /* FEATURE_DP_RX_IRQ_AFFINITY */
 
 /**
  * dp_set_affinity_wrapper() - Wrapper function to set affinities
@@ -1633,13 +1747,16 @@ static inline void dp_set_affinity_wrapper(
 	enum tput_level prev_tput_level,
 	enum pld_bus_width_type next_vote_level)
 {
-	if (wlan_dp_cfg_is_affn_override_enabled(&dp_ctx->dp_cfg)) {
+	if (wlan_dp_cfg_is_affn_override_enabled(&dp_ctx->dp_cfg) ||
+	    wlan_dp_cfg_is_static_irq_affinity_enabled(&dp_ctx->dp_cfg)) {
 		wlan_dp_affn_override_handler(dp_ctx, total_packets);
 	} else {
 		if (dp_ctx->cur_vote_level != next_vote_level) {
 			dp_set_rx_thread_affinity(
 				dp_ctx, tput_level, prev_tput_level);
 			dp_set_tx_irq_affinity(
+				dp_ctx, tput_level, prev_tput_level);
+			dp_set_rx_irq_affinity(
 				dp_ctx, tput_level, prev_tput_level);
 		}
 	}
@@ -2092,7 +2209,8 @@ static void dp_pld_request_bus_bandwidth(struct wlan_dp_psoc_context *dp_ctx,
 	 * via affinity manager and load balancer is to be
 	 * avoided.
 	 */
-	if (!wlan_dp_cfg_is_affn_override_enabled(&dp_ctx->dp_cfg)) {
+	if (!(wlan_dp_cfg_is_affn_override_enabled(&dp_ctx->dp_cfg) ||
+	      wlan_dp_cfg_is_static_irq_affinity_enabled(&dp_ctx->dp_cfg))) {
 		hif_affinity_mgr_set_affinity(hif_ctx);
 		wlan_dp_lb_compute_stats_average(dp_ctx, tput_level);
 	}

@@ -27,6 +27,7 @@
 #include "wlan_tdls_peer.h"
 #include "wlan_tdls_ct.h"
 #include "wlan_tdls_mgmt.h"
+#include "wlan_tdls_stats.h"
 #include "wlan_mlo_mgr_sta.h"
 #include "wlan_tdls_cmds_process.h"
 #include "wlan_reg_services_api.h"
@@ -249,8 +250,8 @@ void tdls_discovery_timeout_peer_cb(void *user_data)
 		if (tdls_soc && tdls_soc->tdls_rx_cb)
 			tdls_soc->tdls_rx_cb(tdls_soc->tdls_rx_cb_data,
 					     rx_mgmt);
-		tdls_recv_discovery_resp(tdls_vdev, mac);
 		tdls_set_rssi(tdls_vdev->vdev, mac, rx_mgmt->rx_rssi);
+		tdls_recv_discovery_resp(tdls_vdev, mac);
 
 cleanup:
 		/* cleanup rx_mgmt for all the ML vdevs */
@@ -436,10 +437,10 @@ void tdls_update_rx_pkt_cnt(struct wlan_objmgr_vdev *vdev,
 {
 	struct tdls_vdev_priv_obj *tdls_vdev_obj;
 	struct tdls_soc_priv_obj *tdls_soc_obj;
-	uint8_t mac_cnt;
-	uint8_t valid_mac_entries;
 	struct tdls_conn_tracker_mac_table *mac_table;
 	struct wlan_objmgr_peer *bss_peer;
+	uint8_t mac_cnt;
+	uint8_t valid_mac_entries;
 
 	if (QDF_STATUS_SUCCESS != tdls_get_vdev_objects(vdev, &tdls_vdev_obj,
 							&tdls_soc_obj))
@@ -478,13 +479,21 @@ void tdls_update_rx_pkt_cnt(struct wlan_objmgr_vdev *vdev,
 
 	bss_peer = wlan_objmgr_vdev_try_get_bsspeer(vdev, WLAN_TDLS_NB_ID);
 	if (bss_peer) {
+		uint8_t *peer_mld_addr = wlan_peer_mlme_get_mldaddr(bss_peer);
+
 		if (!qdf_mem_cmp(bss_peer->macaddr, mac_addr,
 				 QDF_MAC_ADDR_SIZE)) {
+			wlan_objmgr_peer_release_ref(bss_peer, WLAN_TDLS_NB_ID);
+			return;
+		} else if (peer_mld_addr &&
+			   !qdf_mem_cmp(peer_mld_addr, mac_addr,
+					QDF_MAC_ADDR_SIZE)) {
 			wlan_objmgr_peer_release_ref(bss_peer, WLAN_TDLS_NB_ID);
 			return;
 		}
 		wlan_objmgr_peer_release_ref(bss_peer, WLAN_TDLS_NB_ID);
 	}
+
 	qdf_spin_lock_bh(&tdls_soc_obj->tdls_ct_spinlock);
 
 	/* when we take the lock we need to get the valid mac entries
@@ -515,10 +524,10 @@ void tdls_update_tx_pkt_cnt(struct wlan_objmgr_vdev *vdev,
 {
 	struct tdls_vdev_priv_obj *tdls_vdev_obj;
 	struct tdls_soc_priv_obj *tdls_soc_obj;
-	uint8_t mac_cnt;
-	uint8_t valid_mac_entries;
 	struct tdls_conn_tracker_mac_table *mac_table;
 	struct wlan_objmgr_peer *bss_peer;
+	uint8_t mac_cnt;
+	uint8_t valid_mac_entries;
 
 	if (QDF_STATUS_SUCCESS != tdls_get_vdev_objects(vdev, &tdls_vdev_obj,
 							&tdls_soc_obj))
@@ -553,8 +562,15 @@ void tdls_update_tx_pkt_cnt(struct wlan_objmgr_vdev *vdev,
 		return;
 	bss_peer = wlan_objmgr_vdev_try_get_bsspeer(vdev, WLAN_TDLS_NB_ID);
 	if (bss_peer) {
+		uint8_t *peer_mld_addr = wlan_peer_mlme_get_mldaddr(bss_peer);
+
 		if (!qdf_mem_cmp(bss_peer->macaddr, mac_addr,
 				 QDF_MAC_ADDR_SIZE)) {
+			wlan_objmgr_peer_release_ref(bss_peer, WLAN_TDLS_NB_ID);
+			return;
+		} else if (peer_mld_addr &&
+			   !qdf_mem_cmp(peer_mld_addr, mac_addr,
+					QDF_MAC_ADDR_SIZE)) {
 			wlan_objmgr_peer_release_ref(bss_peer, WLAN_TDLS_NB_ID);
 			return;
 		}
@@ -720,10 +736,23 @@ int tdls_recv_discovery_resp(struct tdls_vdev_priv_obj *tdls_vdev,
 					  TDLS_LINK_SUCCESS);
 
 	curr_peer->tdls_support = TDLS_CAP_SUPPORTED;
+	tdls_cfg = &tdls_vdev->threshold_config;
+
+	/*
+	 * Record discovery response stats.  Success is determined by whether
+	 * the peer is in DISCOVERING state and the RSSI meets the trigger
+	 * threshold — the same condition that drives the setup request below.
+	 */
+	tdls_stats_record_discovery_resp(tdls_soc, tdls_vdev->vdev, mac,
+					 curr_peer->rssi,
+					 (curr_peer->link_status ==
+					  TDLS_LINK_DISCOVERING) &&
+					 ((int32_t)curr_peer->rssi >
+					  (int32_t)tdls_cfg->rssi_trigger_threshold));
+
 	if (TDLS_LINK_DISCOVERING != curr_peer->link_status)
 		return status;
 
-	tdls_cfg = &tdls_vdev->threshold_config;
 	/*
 	 * Throughput threshold is already met. Make sure RSSI threshold is also
 	 * met before setting up TDLS link.
@@ -796,13 +825,6 @@ QDF_STATUS tdls_indicate_teardown(struct tdls_vdev_priv_obj *tdls_vdev,
 	tdls_notice("vdev:%d Teardown reason %d peer:" QDF_MAC_ADDR_FMT,
 		    wlan_vdev_get_id(tdls_vdev->vdev), reason,
 		    QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes));
-
-	if (tdls_soc->tdls_dp_vdev_update)
-		tdls_soc->tdls_dp_vdev_update(
-				&tdls_soc->soc,
-				wlan_vdev_get_id(tdls_vdev->vdev),
-				tdls_soc->tdls_update_dp_vdev_flags,
-				false);
 
 	indication.reason = reason;
 	indication.vdev = tdls_vdev->vdev;
@@ -891,9 +913,29 @@ tdls_ct_process_idle_handler(struct wlan_objmgr_vdev *vdev,
 			 " back to normal, will stay",
 			  QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes));
 	} else {
+		enum tdls_stats_reason_code reason_code;
+
+		/*
+		 * Determine teardown reason for TDLS stats:
+		 *   - No traffic at all (both tx and rx are zero):
+		 *     TDLS_STATS_REASON_NO_TRAFFIC
+		 *   - Some traffic but below the idle threshold:
+		 *     TDLS_STATS_REASON_INSUFFICIENT_TRAFFIC
+		 */
+		if (!curr_peer->tx_pkt && !curr_peer->rx_pkt)
+			reason_code = TDLS_STATS_REASON_NO_TRAFFIC;
+		else
+			reason_code = TDLS_STATS_REASON_INSUFFICIENT_TRAFFIC;
+
+		/* Record teardown in TDLS stats state machine */
+		tdls_stats_record_peer_teardown(tdls_soc_obj, vdev,
+						curr_peer->peer_mac.bytes,
+						reason_code);
+
 		/* this tdls link needs to get torn down */
-		tdls_notice("trigger tdls link to "QDF_MAC_ADDR_FMT" down",
-			    QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes));
+		tdls_notice("trigger tdls link to "QDF_MAC_ADDR_FMT" down, reason %d",
+			    QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes),
+			    reason_code);
 		tdls_indicate_teardown(tdls_vdev_obj,
 					curr_peer,
 					TDLS_TEARDOWN_PEER_UNSPEC_REASON);
@@ -1105,7 +1147,8 @@ static void tdls_ct_process_cap_unknown(struct tdls_peer *curr_peer,
 	if (curr_peer->is_forced_peer ||
 	    curr_peer->discovery_attempt <
 	    tdls_vdev->threshold_config.discovery_tries_n) {
-		tdls_debug("TDLS initiate discovery is_forced_peer:%d disc_attempts:%d",
+		tdls_debug("vdev_id:%d TDLS initiate discovery is_forced_peer:%d disc_attempts:%d",
+			   wlan_vdev_get_id(tdls_vdev->vdev),
 			   curr_peer->is_forced_peer,
 			   curr_peer->discovery_attempt);
 		tdls_vdev->curr_candidate = curr_peer;

@@ -94,6 +94,7 @@
 #include "wlan_ll_sap_api.h"
 #include "wlan_wfa_tgt_if_tx_api.h"
 #include "wlan_cmn_ieee80211.h"
+#include "lim_utils.h"
 
 static QDF_STATUS init_sme_cmd_list(struct mac_context *mac);
 
@@ -4048,6 +4049,48 @@ uint32_t sme_get_eht_ch_width(void)
 }
 #endif
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * sme_register_hlp_data_rsp_callback() - Register HLP data response callback
+ * @mac_handle: Opaque handle to the global MAC context
+ * @callback: Callback function pointer for HLP frame indication
+ *
+ * Return: None
+ */
+void sme_register_hlp_data_rsp_callback(
+	mac_handle_t mac_handle,
+	void (*callback)(uint8_t vdev_id,
+			 uint8_t *hlp_data,
+			 uint16_t hlp_data_len,
+			 struct qdf_mac_addr *src_mac,
+			 struct qdf_mac_addr *dst_mac))
+{
+	struct mac_context *pmac = MAC_CONTEXT(mac_handle);
+
+	pmac->hlp_frame_ind_cb = callback;
+}
+
+/**
+ * sme_deregister_hlp_data_rsp_callback() - De-register HLP datarsp callback
+ * @mac_handle: Opaque handle to the global MAC context
+ *
+ * Return: None
+ */
+void  sme_deregister_hlp_data_rsp_callback(mac_handle_t mac_handle)
+{
+	struct mac_context *pmac;
+
+	if (!mac_handle) {
+		sme_err("mac_handle is not valid");
+		return;
+	}
+	pmac = MAC_CONTEXT(mac_handle);
+
+	pmac->hlp_frame_ind_cb = NULL;
+}
+
+#endif
+
 #ifdef FEATURE_OEM_DATA_SUPPORT
 /**
  * sme_register_oem_data_rsp_callback() - Register a routine of
@@ -4776,46 +4819,6 @@ void sme_smem_oem_event_deinit(mac_handle_t mac_handle)
 #endif
 #endif
 
-#define STA_NSS_CHAINS_SHIFT               0
-#define SAP_NSS_CHAINS_SHIFT               3
-#define P2P_GO_NSS_CHAINS_SHIFT            6
-#define P2P_CLI_CHAINS_SHIFT               9
-#define TDLS_NSS_CHAINS_SHIFT              12
-#define IBSS_NSS_CHAINS_SHIFT              15
-#define P2P_DEV_NSS_CHAINS_SHIFT           18
-#define OCB_NSS_CHAINS_SHIFT               21
-#define NAN_NSS_CHAIN_SHIFT                24
-#define NSS_CHAIN_MASK                     0x7
-#define GET_VDEV_NSS_CHAIN(x, y)         (((x) >> (y)) & NSS_CHAIN_MASK)
-
-static uint8_t sme_get_nss_chain_shift(enum QDF_OPMODE device_mode)
-{
-	switch (device_mode) {
-	case QDF_STA_MODE:
-		return STA_NSS_CHAINS_SHIFT;
-	case QDF_SAP_MODE:
-		return SAP_NSS_CHAINS_SHIFT;
-	case QDF_P2P_GO_MODE:
-		return P2P_GO_NSS_CHAINS_SHIFT;
-	case QDF_P2P_CLIENT_MODE:
-		return P2P_CLI_CHAINS_SHIFT;
-	case QDF_IBSS_MODE:
-		return IBSS_NSS_CHAINS_SHIFT;
-	case QDF_P2P_DEVICE_MODE:
-		return P2P_DEV_NSS_CHAINS_SHIFT;
-	case QDF_OCB_MODE:
-		return OCB_NSS_CHAINS_SHIFT;
-	case QDF_TDLS_MODE:
-		return TDLS_NSS_CHAINS_SHIFT;
-	case QDF_NAN_DISC_MODE:
-	case QDF_NDI_MODE:
-		return NAN_NSS_CHAIN_SHIFT;
-	default:
-		sme_err("Device mode %d invalid", device_mode);
-		return STA_NSS_CHAINS_SHIFT;
-	}
-}
-
 static void
 sme_fill_vdev_chain_ini_params(struct mac_context *mac_ctx,
 			       struct wlan_mlme_nss_chains *vdev_ini_cfg)
@@ -4835,99 +4838,74 @@ sme_fill_vdev_chain_ini_params(struct mac_context *mac_ctx,
 			nss_chains_ini_cfg->better_chain_rssi_threshold;
 }
 
-static void
-sme_fill_nss_chain_params(struct mac_context *mac_ctx,
-			  struct wlan_mlme_nss_chains *vdev_ini_cfg,
-			  enum QDF_OPMODE device_mode,
-			  enum nss_chains_band_info band,
-			  uint8_t rf_chains_supported)
+static bool sme_nss_chains_cmp_user_cfg(struct wlan_mlme_nss_chains *user_cfg,
+					struct wlan_mlme_nss_chains *dyn_cfg)
 {
-	QDF_STATUS status;
-	uint8_t nss_chain_shift;
-	uint8_t max_supported_nss;
-	enum coex_btc_chain_mode btc_chain_mode;
-	struct wlan_mlme_nss_chains *nss_chains_ini_cfg =
-					&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
+	if (qdf_mem_cmp(user_cfg->num_tx_chains, dyn_cfg->num_tx_chains,
+			sizeof(user_cfg->num_tx_chains)) ||
+	    qdf_mem_cmp(user_cfg->num_rx_chains, dyn_cfg->num_rx_chains,
+			sizeof(user_cfg->num_rx_chains)) ||
+	    qdf_mem_cmp(user_cfg->tx_nss, dyn_cfg->tx_nss,
+			sizeof(user_cfg->tx_nss)) ||
+	    qdf_mem_cmp(user_cfg->rx_nss, dyn_cfg->rx_nss,
+			sizeof(user_cfg->rx_nss)))
+		return true;
 
-	nss_chain_shift = sme_get_nss_chain_shift(device_mode);
-	max_supported_nss =
-		mac_ctx->mlme_cfg->vht_caps.vht_cap_info.enable_mimo + 1;
+	if (user_cfg->num_tx_chains_11b != dyn_cfg->num_tx_chains_11b ||
+	    user_cfg->num_tx_chains_11a != dyn_cfg->num_tx_chains_11a ||
+	    user_cfg->num_tx_chains_11g != dyn_cfg->num_tx_chains_11g)
+		return true;
 
-	status = ucfg_coex_psoc_get_btc_chain_mode(mac_ctx->psoc,
-						   &btc_chain_mode);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		sme_err("Failed to get BT coex chain mode");
-		btc_chain_mode = WLAN_COEX_BTC_CHAIN_MODE_UNSETTLED;
-	}
+	if (mlme_is_nss_chains_force_config(user_cfg) !=
+	    mlme_is_nss_chains_force_config(dyn_cfg))
+		return true;
 
-	if (band == NSS_CHAINS_BAND_2GHZ &&
-	    ((btc_chain_mode == WLAN_COEX_BTC_CHAIN_MODE_FDD ||
-	      btc_chain_mode == WLAN_COEX_BTC_CHAIN_MODE_HYBRID) ||
-	     (device_mode == QDF_NDI_MODE &&
-	      mac_ctx->mlme_cfg->gen.as_enabled)))
-		max_supported_nss = NSS_1x1_MODE;
+	qdf_mem_copy(dyn_cfg->nss_band_state, user_cfg->nss_band_state,
+		     sizeof(dyn_cfg->nss_band_state));
+	qdf_mem_copy(dyn_cfg->chains_band_state, user_cfg->chains_band_state,
+		     sizeof(dyn_cfg->chains_band_state));
 
-	max_supported_nss = QDF_MIN(max_supported_nss, rf_chains_supported);
-
-	/* If the fw doesn't support two chains, num rf chains can max be 1 */
-	vdev_ini_cfg->num_rx_chains[band] =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->num_rx_chains[band],
-				nss_chain_shift), rf_chains_supported);
-
-	vdev_ini_cfg->num_tx_chains[band] =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->num_tx_chains[band],
-				nss_chain_shift), rf_chains_supported);
-
-	/* If 2x2 mode is disabled, then max rx, tx nss can be 1 */
-	vdev_ini_cfg->rx_nss[band] =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->rx_nss[band],
-				nss_chain_shift), max_supported_nss);
-
-	vdev_ini_cfg->tx_nss[band] =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->tx_nss[band],
-				nss_chain_shift), max_supported_nss);
-
-	vdev_ini_cfg->num_tx_chains_11a =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->num_tx_chains_11a,
-				nss_chain_shift), rf_chains_supported);
-
-	/* If the fw doesn't support two chains, num rf chains can max be 1 */
-	vdev_ini_cfg->num_tx_chains_11b =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->num_tx_chains_11b,
-				nss_chain_shift), rf_chains_supported);
-
-	vdev_ini_cfg->num_tx_chains_11g =
-		QDF_MIN(GET_VDEV_NSS_CHAIN(
-				nss_chains_ini_cfg->num_tx_chains_11g,
-				nss_chain_shift), rf_chains_supported);
-
-	vdev_ini_cfg->disable_rx_mrc[band] =
-				nss_chains_ini_cfg->disable_rx_mrc[band];
-
-	vdev_ini_cfg->disable_tx_mrc[band] =
-				nss_chains_ini_cfg->disable_tx_mrc[band];
+	return false;
 }
 
-void sme_populate_nss_chain_params(mac_handle_t mac_handle,
-				   struct wlan_mlme_nss_chains *vdev_ini_cfg,
-				   enum QDF_OPMODE device_mode,
-				   uint8_t rf_chains_supported)
+#define SME_NSS_DUMP_LOG_LEN 200
+static void sme_dump_nss_cfg(struct wlan_mlme_nss_chains *user_cfg)
 {
-	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
-	enum nss_chains_band_info band;
+	uint16_t len = 0;
+	uint8_t log_buf[SME_NSS_DUMP_LOG_LEN] = {0};
 
-	for (band = NSS_CHAINS_BAND_2GHZ; band < NSS_CHAINS_BAND_MAX; band++)
-		sme_fill_nss_chain_params(mac_ctx, vdev_ini_cfg,
-					  device_mode, band,
-					  rf_chains_supported);
-	sme_fill_vdev_chain_ini_params(mac_ctx, vdev_ini_cfg);
+	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
+			     "2.4 GHz - Tx/Rx NSS: %dx%d (%s), Tx/Rx Chains: %dx%d (%s); ",
+			     user_cfg->tx_nss[NSS_CHAINS_BAND_2GHZ],
+			     user_cfg->rx_nss[NSS_CHAINS_BAND_2GHZ],
+			     (user_cfg->nss_band_state[NSS_CHAINS_BAND_2GHZ] ==
+			      BAND_REQ_FORCE) ? "F" : "N",
+			     user_cfg->num_tx_chains[NSS_CHAINS_BAND_2GHZ],
+			     user_cfg->num_rx_chains[NSS_CHAINS_BAND_2GHZ],
+			     (user_cfg->chains_band_state[NSS_CHAINS_BAND_2GHZ] ==
+			      BAND_REQ_FORCE) ? "F" : "N");
+
+	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
+			     "5/6 GHz - Tx/Rx NSS: %dx%d (%s), Tx/Rx Chains: %dx%d (%s); ",
+			     user_cfg->tx_nss[NSS_CHAINS_BAND_5GHZ],
+			     user_cfg->rx_nss[NSS_CHAINS_BAND_5GHZ],
+			     (user_cfg->nss_band_state[NSS_CHAINS_BAND_5GHZ] ==
+			      BAND_REQ_FORCE) ? "F" : "N",
+			     user_cfg->num_tx_chains[NSS_CHAINS_BAND_5GHZ],
+			     user_cfg->num_rx_chains[NSS_CHAINS_BAND_5GHZ],
+			     (user_cfg->chains_band_state[NSS_CHAINS_BAND_5GHZ] ==
+			      BAND_REQ_FORCE) ? "F" : "N");
+
+	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
+			     "Tx Chains 11a: %d, 11b: %d, 11g: %d",
+			     user_cfg->num_tx_chains_11a,
+			     user_cfg->num_tx_chains_11b,
+			     user_cfg->num_tx_chains_11g);
+
+	sme_nofl_debug("%s", log_buf);
 }
+
+#undef SME_NSS_DUMP_LOG_LEN
 
 void
 sme_store_nss_chains_cfg_in_vdev(struct wlan_objmgr_vdev *vdev,
@@ -4949,6 +4927,14 @@ sme_store_nss_chains_cfg_in_vdev(struct wlan_objmgr_vdev *vdev,
 					     vdev->vdev_objmgr.vdev_id);
 		return;
 	}
+
+	sme_debug("New config");
+	sme_dump_nss_cfg(vdev_ini_cfg);
+	sme_debug("Existing config");
+	sme_dump_nss_cfg(dynamic_cfg);
+
+	if (!sme_nss_chains_cmp_user_cfg(vdev_ini_cfg, dynamic_cfg))
+		return;
 
 	*ini_cfg = *vdev_ini_cfg;
 	*dynamic_cfg = *vdev_ini_cfg;
@@ -5124,33 +5110,102 @@ sme_validate_nss_chains_config(struct wlan_objmgr_vdev *vdev,
 	return QDF_STATUS_SUCCESS;
 }
 
+static QDF_STATUS
+sme_validate_psoc_nss_chains_config(mac_handle_t mac_handle,
+				    struct wlan_objmgr_vdev *vdev,
+				    struct wlan_mlme_nss_chains *user_cfg)
+{
+	QDF_STATUS status;
+	enum nss_chains_band_info band;
+	struct wlan_mlme_nss_chains mode_ini_cfg, *vdev_ini_cfg, *dyn_cfg;
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	enum QDF_OPMODE vdev_opmode = wlan_vdev_mlme_get_opmode(vdev);
+
+	vdev_ini_cfg = mlme_get_ini_vdev_config(vdev);
+	if (!vdev_ini_cfg) {
+		sme_err("nss chain dynamic config NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	dyn_cfg = mlme_get_dynamic_vdev_config(vdev);
+	if (!dyn_cfg) {
+		sme_err("nss chain dynamic config NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	wlan_mlme_fetch_psoc_nss_chain_params_for_mode(mac_ctx->psoc,
+						       &mode_ini_cfg,
+						       vdev_opmode,
+						       WLAN_MAX_VDEV_CHAINS,
+						       WLAN_MLME_CFG_SRC_GLOBAL);
+
+	for (band = NSS_CHAINS_BAND_2GHZ; band < NSS_CHAINS_BAND_MAX; band++) {
+		sme_populate_user_config(&mode_ini_cfg, user_cfg,
+					 &mode_ini_cfg, band);
+		status = sme_validate_from_ini_config(user_cfg,
+						      &mode_ini_cfg, band);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			sme_err("Validation from psoc ini config failed");
+			return QDF_STATUS_E_FAILURE;
+		}
+		status = sme_validate_user_nss_chain_params(user_cfg, band);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			sme_err("User cfg validation failed");
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	sme_fill_vdev_chain_ini_params(mac_ctx, user_cfg);
+
+	sme_debug("ini_cfg");
+	sme_dump_nss_cfg(vdev_ini_cfg);
+	sme_debug("user_cfg");
+	sme_dump_nss_cfg(user_cfg);
+
+	if (!sme_nss_chains_cmp_user_cfg(user_cfg, vdev_ini_cfg)) {
+		sme_debug("current vdev ini config same as user config");
+		return QDF_STATUS_E_ALREADY;
+	}
+
+	/* On success, save to VDEV INI and dynamic config */
+	*vdev_ini_cfg = *user_cfg;
+	*dyn_cfg = *user_cfg;
+
+	return QDF_STATUS_SUCCESS;
+}
+
 static void sme_update_legacy_rate_tx_chains(mac_handle_t mac_handle,
-					     enum QDF_OPMODE vdev_op_mode)
+					     enum QDF_OPMODE vdev_op_mode,
+					     enum wlan_mlme_cfg_nss_src cfg_src)
 {
 	uint8_t nss_shift, ini_chains;
 	uint32_t num_nss_bits = 0x3;
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	struct wlan_mlme_chain_cfg *fw_chain_cfg =
 				&mac_ctx->mlme_cfg->fw_chain_cfg;
-	struct wlan_mlme_nss_chains *ini_cfg =
-				&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
+	struct wlan_mlme_nss_chains *ini_cfg;
 
-	nss_shift = sme_get_nss_chain_shift(vdev_op_mode);
+	if (cfg_src == WLAN_MLME_CFG_SRC_STARTUP)
+		ini_cfg = &mac_ctx->mlme_cfg->nss_chains_startup_cfg;
+	else
+		ini_cfg = &mac_ctx->mlme_cfg->nss_chains_ini_cfg;
 
-	ini_chains = QDF_GET_BITS(ini_cfg->num_tx_chains_11b,
-				  nss_shift, num_nss_bits);
+	nss_shift = wlan_mlme_get_nss_chain_shift(vdev_op_mode);
+
+	ini_chains = WLAN_GET_VDEV_NSS_CHAIN(ini_cfg->num_tx_chains_11b,
+					     nss_shift);
 	QDF_SET_BITS(ini_cfg->num_tx_chains_11b, nss_shift, num_nss_bits,
 		     QDF_MIN(QDF_MIN(ini_chains, WLAN_MAX_VDEV_CHAINS),
 			     fw_chain_cfg->max_tx_chains_2g));
 
-	ini_chains = QDF_GET_BITS(ini_cfg->num_tx_chains_11g,
-				  nss_shift, num_nss_bits);
+	ini_chains = WLAN_GET_VDEV_NSS_CHAIN(ini_cfg->num_tx_chains_11g,
+					     nss_shift);
 	QDF_SET_BITS(ini_cfg->num_tx_chains_11g, nss_shift, num_nss_bits,
 		     QDF_MIN(QDF_MIN(ini_chains, WLAN_MAX_VDEV_CHAINS),
 			     fw_chain_cfg->max_tx_chains_2g));
 
-	ini_chains = QDF_GET_BITS(ini_cfg->num_tx_chains_11a,
-				  nss_shift, num_nss_bits);
+	ini_chains = WLAN_GET_VDEV_NSS_CHAIN(ini_cfg->num_tx_chains_11a,
+					     nss_shift);
 	QDF_SET_BITS(ini_cfg->num_tx_chains_11a, nss_shift, num_nss_bits,
 		     QDF_MIN(QDF_MIN(ini_chains, WLAN_MAX_VDEV_CHAINS),
 			     fw_chain_cfg->max_tx_chains_5g));
@@ -5166,7 +5221,7 @@ static void sme_modify_chains_in_mlme_cfg(mac_handle_t mac_handle,
 	uint32_t nss_mask = 0x7;
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 
-	nss_shift = sme_get_nss_chain_shift(vdev_op_mode);
+	nss_shift = wlan_mlme_get_nss_chain_shift(vdev_op_mode);
 
 	mac_ctx->mlme_cfg->nss_chains_ini_cfg.num_rx_chains[band] &=
 						~(nss_mask << nss_shift);
@@ -5181,6 +5236,57 @@ static void sme_modify_chains_in_mlme_cfg(mac_handle_t mac_handle,
 }
 
 static void
+sme_modify_nss_in_mlme_startup_cfg(mac_handle_t mac_handle,
+				   enum QDF_OPMODE vdev_op_mode,
+				   enum nss_chains_band_info band)
+{
+	uint8_t final_tx_nss, final_rx_nss;
+	uint8_t nss_shift, max_tx_nss, max_rx_nss, cfg_tx_nss, cfg_rx_nss;
+	uint32_t nss_mask = 0x7;
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	struct wlan_mlme_nss_chains *psoc_ini_cfg =
+					&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
+	struct wlan_mlme_nss_chains *psoc_startup_cfg =
+				&mac_ctx->mlme_cfg->nss_chains_startup_cfg;
+
+	nss_shift = wlan_mlme_get_nss_chain_shift(vdev_op_mode);
+	max_tx_nss = WLAN_GET_VDEV_NSS_CHAIN(psoc_ini_cfg->tx_nss[band],
+					     nss_shift);
+	max_rx_nss = WLAN_GET_VDEV_NSS_CHAIN(psoc_ini_cfg->rx_nss[band],
+					     nss_shift);
+
+	cfg_tx_nss = WLAN_GET_VDEV_NSS_CHAIN(psoc_startup_cfg->tx_nss[band],
+					     nss_shift);
+	cfg_rx_nss = WLAN_GET_VDEV_NSS_CHAIN(psoc_startup_cfg->rx_nss[band],
+					     nss_shift);
+
+	if (!cfg_tx_nss || (cfg_tx_nss > max_tx_nss))
+		final_tx_nss = max_tx_nss;
+	else
+		final_tx_nss = cfg_tx_nss;
+
+	if (!cfg_rx_nss || (cfg_rx_nss > max_rx_nss))
+		final_rx_nss = max_rx_nss;
+	else
+		final_rx_nss = cfg_rx_nss;
+
+	psoc_startup_cfg->tx_nss[band] &= ~(nss_mask << nss_shift);
+	psoc_startup_cfg->tx_nss[band] |= (final_tx_nss << nss_shift);
+
+	psoc_startup_cfg->rx_nss[band] &= ~(nss_mask << nss_shift);
+	psoc_startup_cfg->rx_nss[band] |= (final_rx_nss << nss_shift);
+
+	psoc_startup_cfg->num_tx_chains[band] &= ~(nss_mask << nss_shift);
+	psoc_startup_cfg->num_tx_chains[band] |= (final_tx_nss << nss_shift);
+
+	psoc_startup_cfg->num_rx_chains[band] &= ~(nss_mask << nss_shift);
+	psoc_startup_cfg->num_rx_chains[band] |= (final_rx_nss << nss_shift);
+
+	sme_debug("Band %d, Mode %d, Tx/Rx %dx%d",
+		  band, vdev_op_mode, final_tx_nss, final_rx_nss);
+}
+
+static void
 sme_modify_nss_in_mlme_cfg(mac_handle_t mac_handle,
 			   uint8_t rx_nss, uint8_t tx_nss,
 			   enum QDF_OPMODE vdev_op_mode,
@@ -5192,16 +5298,18 @@ sme_modify_nss_in_mlme_cfg(mac_handle_t mac_handle,
 	struct wlan_mlme_nss_chains *nss_chains_ini_cfg =
 					&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
 
-	nss_shift = sme_get_nss_chain_shift(vdev_op_mode);
+	nss_shift = wlan_mlme_get_nss_chain_shift(vdev_op_mode);
 
 	max_tx_nss =
 		QDF_MIN(tx_nss,
-			GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->num_tx_chains[band],
-					   nss_shift));
+			WLAN_GET_VDEV_NSS_CHAIN(
+				nss_chains_ini_cfg->num_tx_chains[band],
+				nss_shift));
 	max_rx_nss =
 		QDF_MIN(rx_nss,
-			GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->num_rx_chains[band],
-					   nss_shift));
+			WLAN_GET_VDEV_NSS_CHAIN(
+				nss_chains_ini_cfg->num_rx_chains[band],
+				nss_shift));
 
 	nss_chains_ini_cfg->tx_nss[band] &= ~(nss_mask << nss_shift);
 	nss_chains_ini_cfg->tx_nss[band] |=
@@ -5230,13 +5338,13 @@ sme_modify_nss_chains_tgt_cfg(mac_handle_t mac_handle,
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	struct wlan_mlme_nss_chains *nss_chains_ini_cfg =
 					&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
-	uint8_t nss_shift = sme_get_nss_chain_shift(vdev_op_mode);
+	uint8_t nss_shift = wlan_mlme_get_nss_chain_shift(vdev_op_mode);
 	struct wlan_mlme_chain_cfg chain_cfg = mac_ctx->mlme_cfg->fw_chain_cfg;
 
-	ini_rx_nss = GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->rx_nss[band],
-					nss_shift);
-	ini_tx_nss = GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->tx_nss[band],
-					nss_shift);
+	ini_rx_nss = WLAN_GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->rx_nss[band],
+					     nss_shift);
+	ini_tx_nss = WLAN_GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->tx_nss[band],
+					     nss_shift);
 
 	if (band == NSS_CHAINS_BAND_2GHZ) {
 		max_supported_rx_nss = chain_cfg.max_rx_chains_2g;
@@ -5254,12 +5362,12 @@ sme_modify_nss_chains_tgt_cfg(mac_handle_t mac_handle,
 	if (!max_supported_tx_nss)
 		return;
 
-	ini_rx_chains = GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->
+	ini_rx_chains = WLAN_GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->
 						num_rx_chains[band],
-					   nss_shift);
-	ini_tx_chains = GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->
+						nss_shift);
+	ini_tx_chains = WLAN_GET_VDEV_NSS_CHAIN(nss_chains_ini_cfg->
 						num_tx_chains[band],
-					   nss_shift);
+						nss_shift);
 
 	if (band == NSS_CHAINS_BAND_2GHZ) {
 		max_supported_rx_chains = chain_cfg.max_rx_chains_2g;
@@ -5284,11 +5392,17 @@ sme_modify_nss_chains_tgt_cfg(mac_handle_t mac_handle,
 				      band);
 
 	/* Calling only for 2.4Ghz as all the legacy rates are updated */
-	if (band == NSS_CHAINS_BAND_2GHZ)
-		sme_update_legacy_rate_tx_chains(mac_handle, vdev_op_mode);
+	if (band == NSS_CHAINS_BAND_2GHZ) {
+		sme_update_legacy_rate_tx_chains(mac_handle, vdev_op_mode,
+						 WLAN_MLME_CFG_SRC_GLOBAL);
+		sme_update_legacy_rate_tx_chains(mac_handle, vdev_op_mode,
+						 WLAN_MLME_CFG_SRC_STARTUP);
+	}
 
 	sme_modify_nss_in_mlme_cfg(mac_handle, max_supported_rx_nss,
 				   max_supported_tx_nss, vdev_op_mode, band);
+
+	sme_modify_nss_in_mlme_startup_cfg(mac_handle, vdev_op_mode, band);
 }
 
 void
@@ -5318,80 +5432,12 @@ sme_update_nss_in_mlme_cfg(mac_handle_t mac_handle,
 					   vdev_op_mode, band);
 }
 
-#define SME_NSS_DUMP_LOG_LEN 200
-static void sme_dump_nss_cfg(struct wlan_mlme_nss_chains *user_cfg)
-{
-	uint16_t len = 0;
-	uint8_t log_buf[SME_NSS_DUMP_LOG_LEN] = {0};
-
-	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
-			     "2.4 GHz - Tx/Rx NSS: %dx%d (%s), Tx/Rx Chains: %dx%d (%s); ",
-			     user_cfg->tx_nss[NSS_CHAINS_BAND_2GHZ],
-			     user_cfg->rx_nss[NSS_CHAINS_BAND_2GHZ],
-			     (user_cfg->nss_band_state[NSS_CHAINS_BAND_2GHZ] ==
-			      BAND_REQ_FORCE) ? "F" : "N",
-			     user_cfg->num_tx_chains[NSS_CHAINS_BAND_2GHZ],
-			     user_cfg->num_rx_chains[NSS_CHAINS_BAND_2GHZ],
-			     (user_cfg->chains_band_state[NSS_CHAINS_BAND_2GHZ] ==
-			      BAND_REQ_FORCE) ? "F" : "N");
-
-	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
-			     "5/6 GHz - Tx/Rx NSS: %dx%d (%s), Tx/Rx Chains: %dx%d (%s); ",
-			     user_cfg->tx_nss[NSS_CHAINS_BAND_5GHZ],
-			     user_cfg->rx_nss[NSS_CHAINS_BAND_5GHZ],
-			     (user_cfg->nss_band_state[NSS_CHAINS_BAND_5GHZ] ==
-			      BAND_REQ_FORCE) ? "F" : "N",
-			     user_cfg->num_tx_chains[NSS_CHAINS_BAND_5GHZ],
-			     user_cfg->num_rx_chains[NSS_CHAINS_BAND_5GHZ],
-			     (user_cfg->chains_band_state[NSS_CHAINS_BAND_5GHZ] ==
-			      BAND_REQ_FORCE) ? "F" : "N");
-
-	len += qdf_scnprintf(log_buf + len, SME_NSS_DUMP_LOG_LEN - len,
-			     "Tx Chains 11a: %d, 11b: %d, 11g: %d",
-			     user_cfg->num_tx_chains_11a,
-			     user_cfg->num_tx_chains_11b,
-			     user_cfg->num_tx_chains_11g);
-
-	sme_nofl_debug("%s", log_buf);
-}
-
-#undef SME_NSS_DUMP_LOG_LEN
-
-static bool sme_nss_chains_cmp_user_cfg(struct wlan_mlme_nss_chains *user_cfg,
-					struct wlan_mlme_nss_chains *dyn_cfg)
-{
-	if (qdf_mem_cmp(user_cfg->num_tx_chains, dyn_cfg->num_tx_chains,
-			sizeof(user_cfg->num_tx_chains)) ||
-	    qdf_mem_cmp(user_cfg->num_rx_chains, dyn_cfg->num_rx_chains,
-			sizeof(user_cfg->num_rx_chains)) ||
-	    qdf_mem_cmp(user_cfg->tx_nss, dyn_cfg->tx_nss,
-			sizeof(user_cfg->tx_nss)) ||
-	    qdf_mem_cmp(user_cfg->rx_nss, dyn_cfg->rx_nss,
-			sizeof(user_cfg->rx_nss)))
-		return true;
-
-	if (user_cfg->num_tx_chains_11b != dyn_cfg->num_tx_chains_11b ||
-	    user_cfg->num_tx_chains_11a != dyn_cfg->num_tx_chains_11a ||
-	    user_cfg->num_tx_chains_11g != dyn_cfg->num_tx_chains_11g)
-		return true;
-
-	if (mlme_is_nss_chains_force_config(user_cfg) !=
-	    mlme_is_nss_chains_force_config(dyn_cfg))
-		return true;
-
-	qdf_mem_copy(dyn_cfg->nss_band_state, user_cfg->nss_band_state,
-		     sizeof(dyn_cfg->nss_band_state));
-	qdf_mem_copy(dyn_cfg->chains_band_state, user_cfg->chains_band_state,
-		     sizeof(dyn_cfg->chains_band_state));
-
-	return false;
-}
-
 QDF_STATUS
 sme_nss_chains_update(mac_handle_t mac_handle,
 		      struct wlan_mlme_nss_chains *user_cfg,
 		      uint8_t vdev_id)
 {
+	enum QDF_OPMODE opmode;
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	struct wlan_mlme_nss_chains *dynamic_cfg;
@@ -5450,15 +5496,65 @@ sme_nss_chains_update(mac_handle_t mac_handle,
 	}
 	sme_debug("User params verified, sending to fw vdev id %d", vdev_id);
 
+	/* Update here before call to policy manager API */
+	*dynamic_cfg = *user_cfg;
+
+	opmode = wlan_vdev_mlme_get_opmode(vdev);
+	if (opmode == QDF_SAP_MODE || opmode == QDF_P2P_GO_MODE) {
+		uint8_t tx_nss, rx_nss;
+		qdf_freq_t freq =
+			wlan_get_operation_chan_freq_vdev_id(mac_ctx->pdev,
+							     vdev_id);
+		int band_idx = wlan_reg_is_24ghz_ch_freq(freq) ?
+			       NSS_CHAINS_BAND_2GHZ : NSS_CHAINS_BAND_5GHZ;
+
+		tx_nss = user_cfg->tx_nss[band_idx];
+		rx_nss = user_cfg->rx_nss[band_idx];
+
+		policy_mgr_validate_user_req_tx_rx_nss(mac_ctx->psoc, vdev_id,
+						       tx_nss, rx_nss);
+	}
+
 	status = wma_vdev_nss_chain_params_send(vdev_id, user_cfg);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		sme_err("params sent failed to fw vdev id %d", vdev_id);
 		goto release_lock;
 	}
 
-	*dynamic_cfg = *user_cfg;
-
 release_lock:
+	sme_release_global_lock(&mac_ctx->sme);
+
+release_ref:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+	return status;
+}
+
+QDF_STATUS
+sme_nss_chains_update_no_session(mac_handle_t mac_handle,
+				 struct wlan_mlme_nss_chains *user_cfg,
+				 uint8_t vdev_id)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	struct wlan_objmgr_vdev *vdev =
+		       wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc,
+							    vdev_id,
+							    WLAN_LEGACY_SME_ID);
+
+	if (!vdev) {
+		sme_err("Got NULL vdev obj, returning");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	status = sme_acquire_global_lock(&mac_ctx->sme);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto release_ref;
+
+	status = sme_validate_psoc_nss_chains_config(mac_handle, vdev,
+						     user_cfg);
+	if (QDF_IS_STATUS_ERROR(status) && status != QDF_STATUS_E_ALREADY)
+		sme_err("PSOC NSS chains config validation failed");
+
 	sme_release_global_lock(&mac_ctx->sme);
 
 release_ref:
@@ -5497,8 +5593,8 @@ void sme_update_bfer_caps_as_per_nss_chains(mac_handle_t mac_handle,
 	enum nss_chains_band_info band = NSS_CHAINS_BAND_5GHZ;
 	uint8_t tx_chains;
 
-	tx_chains = GET_VDEV_NSS_CHAIN(ini_cfg->num_tx_chains[band],
-				       SAP_NSS_CHAINS_SHIFT);
+	tx_chains = WLAN_GET_VDEV_NSS_CHAIN(ini_cfg->num_tx_chains[band],
+					    WLAN_SAP_NSS_CHAINS_SHIFT);
 
 	if (tx_chains > NSS_1x1_MODE)
 		return;
@@ -6037,14 +6133,20 @@ QDF_STATUS sme_deregister_mgmt_frame(mac_handle_t mac_handle, uint8_t sessionId,
  */
 static QDF_STATUS sme_prepare_mgmt_tx(mac_handle_t mac_handle,
 				      uint8_t vdev_id,
-				      const uint8_t *buf, uint32_t len)
+				      const uint8_t *buf, uint32_t len,
+				      uint64_t cookie)
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct sir_mgmt_msg *msg;
 	uint16_t msg_len;
 	struct scheduler_msg sch_msg = {0};
 
-	sme_debug("prepares auth frame");
+	sme_debug("prepares auth frame, cookie: 0x%llx", cookie);
+
+	if (!len || len > MAX_MGMT_MPDU_LEN) {
+		sme_err("Invalid mgmt frame len %u", len);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	msg_len = sizeof(*msg) + len;
 	msg = qdf_mem_malloc(msg_len);
@@ -6054,6 +6156,7 @@ static QDF_STATUS sme_prepare_mgmt_tx(mac_handle_t mac_handle,
 		msg->type = eWNI_SME_SEND_MGMT_FRAME_TX;
 		msg->msg_len = msg_len;
 		msg->vdev_id = vdev_id;
+		msg->cookie = cookie;
 		msg->data = (uint8_t *)msg + sizeof(*msg);
 		qdf_mem_copy(msg->data, buf, len);
 
@@ -6067,14 +6170,15 @@ static QDF_STATUS sme_prepare_mgmt_tx(mac_handle_t mac_handle,
 }
 
 QDF_STATUS sme_send_mgmt_tx(mac_handle_t mac_handle, uint8_t session_id,
-			    const uint8_t *buf, uint32_t len)
+			    const uint8_t *buf, uint32_t len, uint64_t cookie)
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct mac_context *mac = MAC_CONTEXT(mac_handle);
 
 	status = sme_acquire_global_lock(&mac->sme);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
-		status = sme_prepare_mgmt_tx(mac_handle, session_id, buf, len);
+		status = sme_prepare_mgmt_tx(mac_handle, session_id,
+					     buf, len, cookie);
 		sme_release_global_lock(&mac->sme);
 	}
 
@@ -7562,6 +7666,36 @@ sme_modify_roam_cand_sel_criteria(mac_handle_t mac_handle,
 					  ENABLE_SCORING_FOR_ROAM, &src_config);
 }
 
+QDF_STATUS sme_set_roam_scan_scheme(mac_handle_t mac_handle, uint8_t vdev_id,
+				    uint32_t roam_scan_scheme)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct cm_roam_values_copy src_config = {};
+	QDF_STATUS status;
+
+	if (!mac->mlme_cfg->lfr.roam_scan_offload_enabled)
+		return QDF_STATUS_E_INVAL;
+
+	status = wlan_cm_roam_cfg_get_value(mac->psoc, vdev_id,
+					    ROAM_CONFIG_ENABLE, &src_config);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		sme_err("Failed to get NCHO mode status: %d", status);
+		return status;
+	}
+
+	if (src_config.bool_value) {
+		sme_err("Neighbor report scan policy not allowed in NCHO mode");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_mem_zero(&src_config, sizeof(src_config));
+	src_config.uint_value = roam_scan_scheme;
+
+	return wlan_cm_roam_cfg_set_value(mac->psoc, vdev_id, ROAM_SCAN_SCHEME,
+					  &src_config);
+}
+
 QDF_STATUS sme_roam_control_restore_default_config(mac_handle_t mac_handle,
 						   uint8_t vdev_id)
 {
@@ -7803,6 +7937,28 @@ sme_update_roam_scan_freq_list(mac_handle_t mac_handle, uint8_t vdev_id,
 {
 	struct mac_context *mac = MAC_CONTEXT(mac_handle);
 	struct cm_roam_values_copy src_config = {};
+	struct wlan_objmgr_vdev *vdev;
+	struct rso_config *rso_cfg;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(mac->pdev, vdev_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		sme_err("vdev object is NULL for vdev %d", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	rso_cfg = wlan_cm_get_rso_config(vdev);
+	if (!rso_cfg) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (rso_cfg->roam_scan_scheme == ROAM_SCAN_FREQ_SCHEME_NEIGHBOR_REPORT) {
+		sme_err("Operation not allowed when roam scan is enabled");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+		return QDF_STATUS_E_INVAL;
+	}
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 
 	if (!sme_validate_freq_list(mac_handle, freq_list, num_chan)) {
 		sme_err("List contains invalid channel(s)");
@@ -7925,6 +8081,62 @@ QDF_STATUS sme_get_roam_scan_channel_list(mac_handle_t mac_handle,
 
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 	sme_release_global_lock(&mac->sme);
+	return status;
+}
+
+QDF_STATUS
+sme_set_neighbor_lookup_rssi_threshold_band(mac_handle_t mac_handle,
+					    uint8_t vdev_id,
+					    uint8_t threshold,
+					    uint8_t band)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct cm_roam_values_copy src_config = {};
+	QDF_STATUS status;
+	uint8_t reason;
+
+	if (vdev_id >= WLAN_MAX_VDEVS) {
+		sme_err("Invalid vdev_id: %u", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	status = wlan_cm_roam_cfg_get_value(mac->psoc, vdev_id,
+					    ROAM_CONFIG_ENABLE, &src_config);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		sme_err("Failed to get NCHO mode status: %d", status);
+		return status;
+	}
+
+	if (src_config.bool_value) {
+		sme_err("Set roam trigger per band not allowed in NCHO mode");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	switch (band) {
+	case NL80211_BAND_2GHZ:
+		reason = REASON_LOOKUP_THRESH_2P4GHZ_CHANGED;
+		break;
+	case NL80211_BAND_5GHZ:
+		reason = REASON_LOOKUP_THRESH_5GHZ_CHANGED;
+		break;
+	case NL80211_BAND_6GHZ:
+		reason = REASON_LOOKUP_THRESH_6GHZ_CHANGED;
+		break;
+	default:
+		sme_err("Invalid band: %u", band);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	status = sme_acquire_global_lock(&mac->sme);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = cm_neighbor_roam_update_config(mac->pdev, vdev_id, threshold,
+						reason);
+
+	sme_release_global_lock(&mac->sme);
+
 	return status;
 }
 
@@ -8585,6 +8797,7 @@ int sme_update_ht_config(mac_handle_t mac_handle, uint8_t vdev_id,
 		break;
 	case WNI_CFG_HT_CAP_INFO_RX_STBC:
 		ht_cap_info.ht_caps.rx_stbc = value;
+		mac->mlme_cfg->ht_caps.ht_cap_info.rx_stbc = value;
 		break;
 	case WNI_CFG_HT_CAP_INFO_SHORT_GI_20MHZ:
 		value = value ? 1 : 0; /* HT SGI can be only 1 or 0 */
@@ -8798,6 +9011,30 @@ int sme_set_auto_rate_he_sgi(mac_handle_t mac_handle, uint8_t session_id,
 	}
 
 	sme_debug("auto rate HE SGI_LTF is set to 0x%08X",
+			mac_ctx->he_sgi_ltf_cfg_bit_mask);
+
+	return 0;
+}
+
+int sme_reset_auto_rate_he_sgi_ltf(mac_handle_t mac_handle,
+				    uint8_t session_id)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	int status;
+
+	if (mac_ctx->he_sgi_ltf_cfg_bit_mask == DEF_HE_AUTO_SGI_LTF)
+		return 0;
+
+	mac_ctx->he_sgi_ltf_cfg_bit_mask = DEF_HE_AUTO_SGI_LTF;
+	status = wma_cli_set_command(session_id,
+				     wmi_vdev_param_autorate_misc_cfg,
+				     DEF_HE_AUTO_SGI_LTF, VDEV_CMD);
+	if (status) {
+		sme_err("failed to reset he_sgi_ltf");
+		return status;
+	}
+
+	sme_debug("auto rate HE SGI_LTF reset to default 0x%08X",
 			mac_ctx->he_sgi_ltf_cfg_bit_mask);
 
 	return 0;
@@ -11491,6 +11728,7 @@ void sme_update_tgt_eht_cap(mac_handle_t mac_handle,
 {
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	uint8_t value = MLME_VHT_CSN_BEAMFORMEE_ANT_SUPPORTED_FW_DEF;
+	bool su_bformer_vht_cap = false;
 
 	ucfg_mlme_cfg_get_vht_tx_bfee_ant_supp(mac_ctx->psoc, &value);
 
@@ -11508,7 +11746,11 @@ void sme_update_tgt_eht_cap(mac_handle_t mac_handle,
 	qdf_mem_copy(&mac_ctx->eht_cap_5g,
 		     &cfg->eht_cap_5g,
 		     sizeof(tDot11fIEeht_cap));
-
+	wlan_mlme_cfg_get_vht_su_bformer(mac_ctx->psoc, &su_bformer_vht_cap);
+	if (!su_bformer_vht_cap) {
+		mac_ctx->eht_cap_2g.su_beamformer = 0;
+		mac_ctx->eht_cap_5g.su_beamformer = 0;
+	}
 	/* modify HE Caps field according to INI setting */
 	mac_ctx->eht_cap_2g.bfee_ss_le_80mhz =
 			QDF_MIN(cfg->eht_cap_2g.bfee_ss_le_80mhz,
@@ -11631,6 +11873,182 @@ void sme_update_tgt_uhr_cap(mac_handle_t mac_handle,
 		     &mac_ctx->uhr_cap_5g,
 		     sizeof(struct wlan_uhr_cap_info));
 }
+
+void sme_set_uhr_testbed_def(mac_handle_t mac_handle, uint8_t vdev_id)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	struct csr_roam_session *session;
+	struct wlan_mlme_uhr_caps *mlme_uhr_cap;
+	struct wlan_objmgr_vdev *vdev;
+
+	session = CSR_GET_SESSION(mac_ctx, vdev_id);
+	if (!session) {
+		sme_err("No session for id %d", vdev_id);
+		return;
+	}
+
+	mlme_uhr_cap = &mac_ctx->mlme_cfg->mlme_uhr_caps;
+	sme_debug("set UHR caps testbed defaults");
+	mlme_uhr_cap->dps_present = 0;
+	mlme_uhr_cap->dps_assist_support = 0;
+	mlme_uhr_cap->ap_static_hcm_support = 0;
+	mlme_uhr_cap->reserved_mac_b3 = 0;
+	mlme_uhr_cap->npca_support = 0;
+	mlme_uhr_cap->bsr_support = 0;
+	mlme_uhr_cap->addn_mapped_tid_support = 0;
+	mlme_uhr_cap->eotsp_support = 0;
+	mlme_uhr_cap->dso_support = 0;
+	mlme_uhr_cap->p_edca_support = 0;
+	mlme_uhr_cap->dbe_support = 0;
+	mlme_uhr_cap->ul_lli_support = 0;
+	mlme_uhr_cap->p2p_lli_support = 0;
+	mlme_uhr_cap->puo_support = 0;
+	mlme_uhr_cap->ap_puo_support = 0;
+	mlme_uhr_cap->duo_support = 0;
+	mlme_uhr_cap->ul_mu_data_disable_rx_support = 0;
+	mlme_uhr_cap->aom_support = 0;
+	mlme_uhr_cap->ifcs_support = 0;
+	mlme_uhr_cap->uhr_trs_support = 0;
+	mlme_uhr_cap->txspg_support = 0;
+	mlme_uhr_cap->txop_return_support_intxspg = 0;
+	mlme_uhr_cap->uhr_op_mode_param_update_timeout = 0;
+	mlme_uhr_cap->param_update_adv_notify = 0;
+	mlme_uhr_cap->update_ind_in_tim = 0;
+	mlme_uhr_cap->bounded_ess = 0;
+	mlme_uhr_cap->btm_assurance = 0;
+	mlme_uhr_cap->cobf_support = 0;
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_80mhz = 0;
+	mlme_uhr_cap->max_nss_rx_dl_mumimo_80mhz = 0;
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_160mhz = 0;
+	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_160mhz = 0;
+	mlme_uhr_cap->max_nss_rx_ndp_sounding_320mhz = 0;
+	mlme_uhr_cap->max_nss_total_rx_dl_mumimo_320mhz = 0;
+	mlme_uhr_cap->elr_rx_support = 0;
+	mlme_uhr_cap->elr_tx_support = 0;
+	mlme_uhr_cap->partial_bw_dl_mumimo_support = 0;
+	mlme_uhr_cap->partial_bw_ul_mumimo_support = 0;
+	mlme_uhr_cap->mcs15_support = 0;
+	mlme_uhr_cap->two_x_ldpc_tx_support = 0;
+	mlme_uhr_cap->two_x_ldpc_rx_support = 0;
+	mlme_uhr_cap->ueqm_tx_support_max_nss_tx = 0;
+	mlme_uhr_cap->ueqm_rx_support_max_nss_rx = 0;
+	mlme_uhr_cap->cobf_joint_sounding_support = 0;
+	mlme_uhr_cap->im_tx_support = 0;
+	mlme_uhr_cap->im_rx_support = 0;
+	mlme_uhr_cap->co_sr_mode1_support = 0;
+	mlme_uhr_cap->co_sr_mode2_support = 0;
+	mlme_uhr_cap->dru_dbw20_pbw20_support = 0;
+	mlme_uhr_cap->dru_dbw40_pbw40_support = 0;
+	mlme_uhr_cap->dru_dbw80_pbw80_support = 0;
+	mlme_uhr_cap->dru_dbw80_pbw160_support = 0;
+	mlme_uhr_cap->dru_dbw80_pbw320_support = 0;
+	mlme_uhr_cap->dru_dbw20_pbw_ge80_support = 0;
+	mlme_uhr_cap->dru_dbw40_pbw_ge80_support = 0;
+	mlme_uhr_cap->dru_dbw60_pbw_ge80_support = 0;
+	mlme_uhr_cap->dru_rru_hybrid_support = 0;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						     WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		sme_err("vdev object is NULL for vdev_id %d", vdev_id);
+		return;
+	}
+	csr_update_session_uhr_cap(mac_ctx, session, vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+
+	qdf_mem_copy(&mac_ctx->uhr_cap_2g, mlme_uhr_cap,
+		     sizeof(struct wlan_uhr_cap_info));
+	qdf_mem_copy(&mac_ctx->uhr_cap_5g, mlme_uhr_cap,
+		     sizeof(struct wlan_uhr_cap_info));
+}
+
+void sme_reset_uhr_caps(mac_handle_t mac_handle, uint8_t vdev_id)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	struct csr_roam_session *session;
+	struct wlan_objmgr_vdev *vdev;
+
+	session = CSR_GET_SESSION(mac_ctx, vdev_id);
+	if (!session) {
+		sme_err("No session for id %d", vdev_id);
+		return;
+	}
+
+	sme_debug("reset UHR caps");
+	qdf_mem_copy(&mac_ctx->uhr_cap_2g,
+		     &mac_ctx->uhr_cap_2g_orig,
+		     sizeof(struct wlan_uhr_cap_info));
+	qdf_mem_copy(&mac_ctx->uhr_cap_5g,
+		     &mac_ctx->uhr_cap_5g_orig,
+		     sizeof(struct wlan_uhr_cap_info));
+
+	qdf_mem_copy(&mac_ctx->mlme_cfg->mlme_uhr_caps,
+		     &mac_ctx->uhr_cap_5g_orig,
+		     sizeof(struct wlan_mlme_uhr_caps));
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						     WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		sme_err("vdev object is NULL for vdev_id %d", vdev_id);
+		return;
+	}
+	csr_update_session_uhr_cap(mac_ctx, session, vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+}
+
+void sme_update_uhr_2x_ldpc(mac_handle_t mac_handle, uint8_t vdev_id,
+			    bool tx_enable, bool rx_enable)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	struct csr_roam_session *session;
+	struct wlan_objmgr_vdev *vdev;
+
+	session = CSR_GET_SESSION(mac_ctx, vdev_id);
+	if (!session) {
+		sme_err("No session for id %d", vdev_id);
+		return;
+	}
+
+	sme_debug("UHR 2xLDPC tx %d rx %d", tx_enable, rx_enable);
+	mac_ctx->uhr_cap_2g.two_x_ldpc_tx_support = tx_enable ? 1 : 0;
+	mac_ctx->uhr_cap_2g.two_x_ldpc_rx_support = rx_enable ? 1 : 0;
+	mac_ctx->uhr_cap_5g.two_x_ldpc_tx_support = tx_enable ? 1 : 0;
+	mac_ctx->uhr_cap_5g.two_x_ldpc_rx_support = rx_enable ? 1 : 0;
+
+	mac_ctx->mlme_cfg->mlme_uhr_caps.two_x_ldpc_tx_support =
+						tx_enable ? 1 : 0;
+	mac_ctx->mlme_cfg->mlme_uhr_caps.two_x_ldpc_rx_support =
+						rx_enable ? 1 : 0;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		sme_err("vdev object is NULL for vdev_id %d", vdev_id);
+		return;
+	}
+	csr_update_session_uhr_cap(mac_ctx, session, vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+}
+
+void sme_update_uhr_2x_ldpc_tx(mac_handle_t mac_handle, uint8_t vdev_id,
+			       uint8_t enable)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	bool rx_cur;
+
+	rx_cur = mac_ctx->uhr_cap_5g.two_x_ldpc_rx_support;
+	sme_update_uhr_2x_ldpc(mac_handle, vdev_id, enable, rx_cur);
+}
+
+void sme_update_uhr_2x_ldpc_rx(mac_handle_t mac_handle, uint8_t vdev_id,
+			       uint8_t enable)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	bool tx_cur;
+
+	tx_cur = mac_ctx->uhr_cap_5g.two_x_ldpc_tx_support;
+	sme_update_uhr_2x_ldpc(mac_handle, vdev_id, tx_cur, enable);
+}
 #endif
 
 void sme_notify_hw_mode_change(void)
@@ -11643,6 +12061,16 @@ void sme_notify_hw_mode_change(void)
 					QDF_MODULE_ID_PE, &msg);
 	if (QDF_IS_STATUS_ERROR(status))
 		sme_debug("Failed to send hw mode change %d", status);
+}
+
+int sme_set_gvp_oper_params(mac_handle_t mac_handle, uint8_t vdev_id,
+			    struct gvp_ctrl_params *gvp_data,
+			    uint8_t gvp_oper_control)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+
+	return lim_set_gvp_oper_params(mac_ctx, vdev_id, gvp_data,
+				       gvp_oper_control);
 }
 
 #ifdef WLAN_FEATURE_11AX
@@ -11694,6 +12122,7 @@ static void sme_update_tgt_he_nss_cap(struct mac_context *mac_ctx,
 void sme_update_tgt_he_cap(mac_handle_t mac_handle, struct wma_tgt_cfg *cfg)
 {
 	uint8_t value;
+	bool su_bformer_vht_cap = false;
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 
 	sme_update_tgt_he_nss_cap(mac_ctx, &cfg->he_cap_2g,
@@ -11738,6 +12167,12 @@ void sme_update_tgt_he_cap(mac_handle_t mac_handle, struct wma_tgt_cfg *cfg)
 				QDF_MIN(cfg->he_cap_5g.bfee_sts_lt_80, value);
 	mac_ctx->he_cap_5g.bfee_sts_gt_80 =
 				QDF_MIN(cfg->he_cap_5g.bfee_sts_gt_80, value);
+
+	wlan_mlme_cfg_get_vht_su_bformer(mac_ctx->psoc, &su_bformer_vht_cap);
+	if (!su_bformer_vht_cap) {
+		mac_ctx->he_cap_2g.su_beamformer = 0;
+		mac_ctx->he_cap_5g.su_beamformer = 0;
+	}
 
 	value = QDF_MIN(mac_ctx->he_cap_2g.fragmentation,
 			mac_ctx->mlme_cfg->he_caps.he_dynamic_fragmentation);
@@ -12467,29 +12902,30 @@ int sme_update_he_tx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
 }
 
 int sme_update_he_rx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
-			      int value)
+			      int lt_80mhz_value, int gt_80mhz_value)
 {
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	struct csr_roam_session *session;
-	uint32_t he_cap_val = 0;
+	uint32_t lt_80mhz_val = 0, gt_80mhz_val = 0;
 
-	he_cap_val = value ? 1 : 0;
+	lt_80mhz_val = lt_80mhz_value ? 1 : 0;
+	gt_80mhz_val = gt_80mhz_value ? 1 : 0;
 	session = CSR_GET_SESSION(mac_ctx, session_id);
 
 	if (!session) {
 		sme_err("No session for id %d", session_id);
 		return -EINVAL;
 	}
-	if (he_cap_val <= 1)
-		mac_ctx->mlme_cfg->he_caps.dot11_he_cap.rx_stbc_lt_80mhz =
-		he_cap_val;
-	else
-		return -EINVAL;
-	if (he_cap_val <= 1)
-		mac_ctx->mlme_cfg->he_caps.dot11_he_cap.rx_stbc_gt_80mhz =
-		he_cap_val;
-	else
-		return -EINVAL;
+	mac_ctx->mlme_cfg->he_caps.dot11_he_cap.rx_stbc_lt_80mhz =
+		lt_80mhz_val;
+	mac_ctx->mlme_cfg->he_caps.dot11_he_cap.rx_stbc_gt_80mhz =
+		gt_80mhz_val;
+
+	mac_ctx->he_cap_2g.rx_stbc_lt_80mhz = lt_80mhz_val;
+	mac_ctx->he_cap_2g.rx_stbc_gt_80mhz = gt_80mhz_val;
+	mac_ctx->he_cap_5g.rx_stbc_lt_80mhz = lt_80mhz_val;
+	mac_ctx->he_cap_5g.rx_stbc_gt_80mhz = gt_80mhz_val;
+
 	csr_update_session_he_cap(mac_ctx, session);
 	return 0;
 }
@@ -13755,6 +14191,41 @@ void sme_set_pdev_ht_vht_ies(mac_handle_t mac_handle, bool enable2x2)
 	}
 }
 
+int sme_update_vht_rx_stbc_cap(mac_handle_t mac_handle, uint8_t session_id,
+			       int value)
+{
+	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
+	struct csr_roam_session *session = CSR_GET_SESSION(mac_ctx, session_id);
+	struct wlan_objmgr_vdev *vdev;
+	struct vdev_mlme_obj *vdev_mlme;
+	struct wlan_vht_config vht_cap_info;
+
+	if (!session) {
+		sme_err("No session for id %d", session_id);
+		return -EINVAL;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, session_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev)
+		return -EIO;
+
+	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(vdev);
+	if (!vdev_mlme) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+		return -EIO;
+	}
+
+	vht_cap_info.caps = vdev_mlme->proto.vht_info.caps;
+	vht_cap_info.rx_stbc = value ? 1 : 0;
+	vdev_mlme->proto.vht_info.caps = vht_cap_info.caps;
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+
+	mac_ctx->mlme_cfg->vht_caps.vht_cap_info.rx_stbc = value ? 1 : 0;
+
+	return 0;
+}
+
 void sme_get_sap_vdev_type_nss(mac_handle_t mac_handle, uint8_t *vdev_nss,
 			       enum band_info band)
 {
@@ -13772,54 +14243,54 @@ void sme_update_vdev_type_nss(mac_handle_t mac_handle, uint8_t max_supp_nss,
 	struct mac_context *mac_ctx = MAC_CONTEXT(mac_handle);
 	struct vdev_type_nss *vdev_nss;
 
-	struct wlan_mlme_nss_chains *nss_chains_ini_cfg =
-					&mac_ctx->mlme_cfg->nss_chains_ini_cfg;
+	struct wlan_mlme_nss_chains *nss_chains_startup_cfg =
+					&mac_ctx->mlme_cfg->nss_chains_startup_cfg;
 
 	if (band == NSS_CHAINS_BAND_5GHZ)
 		vdev_nss = &mac_ctx->vdev_type_nss_5g;
 	else
 		vdev_nss = &mac_ctx->vdev_type_nss_2g;
 
-	vdev_nss->sta = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+	vdev_nss->sta = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						STA_NSS_CHAINS_SHIFT));
-	vdev_nss->sap = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_STA_NSS_CHAINS_SHIFT));
+	vdev_nss->sap = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						SAP_NSS_CHAINS_SHIFT));
-	vdev_nss->p2p_go = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_SAP_NSS_CHAINS_SHIFT));
+	vdev_nss->p2p_go = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						P2P_GO_NSS_CHAINS_SHIFT));
-	vdev_nss->p2p_cli = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_P2P_GO_NSS_CHAINS_SHIFT));
+	vdev_nss->p2p_cli = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						P2P_CLI_CHAINS_SHIFT));
-	vdev_nss->p2p_dev = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_P2P_CLI_CHAINS_SHIFT));
+	vdev_nss->p2p_dev = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						P2P_DEV_NSS_CHAINS_SHIFT));
-	vdev_nss->ibss = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_P2P_DEV_NSS_CHAINS_SHIFT));
+	vdev_nss->ibss = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						IBSS_NSS_CHAINS_SHIFT));
-	vdev_nss->tdls = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_IBSS_NSS_CHAINS_SHIFT));
+	vdev_nss->tdls = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						TDLS_NSS_CHAINS_SHIFT));
-	vdev_nss->ocb = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_TDLS_NSS_CHAINS_SHIFT));
+	vdev_nss->ocb = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						OCB_NSS_CHAINS_SHIFT));
-	vdev_nss->nan = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_OCB_NSS_CHAINS_SHIFT));
+	vdev_nss->nan = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						NAN_NSS_CHAIN_SHIFT));
-	vdev_nss->ndi = QDF_MIN(max_supp_nss, GET_VDEV_NSS_CHAIN(
-						nss_chains_ini_cfg->
+						WLAN_NAN_NSS_CHAINS_SHIFT));
+	vdev_nss->ndi = QDF_MIN(max_supp_nss, WLAN_GET_VDEV_NSS_CHAIN(
+						nss_chains_startup_cfg->
 							rx_nss[band],
-						NAN_NSS_CHAIN_SHIFT));
+						WLAN_NAN_NSS_CHAINS_SHIFT));
 
 	sme_debug("band %d NSS:sta %d sap %d cli %d go %d dev %d ibss %d tdls %d ocb %d nan %d",
 		  band, vdev_nss->sta, vdev_nss->sap, vdev_nss->p2p_cli,
@@ -14313,9 +14784,9 @@ void sme_clear_sae_single_pmk_info(struct wlan_objmgr_psoc *psoc,
 				   uint8_t session_id,
 				   struct wlan_crypto_pmksa *pmk_cache_info)
 {
-	struct wlan_crypto_pmksa *pmksa;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_crypto_pmksa pmk_to_del;
+	QDF_STATUS status;
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, session_id,
 						    WLAN_LEGACY_SME_ID);
@@ -14323,13 +14794,14 @@ void sme_clear_sae_single_pmk_info(struct wlan_objmgr_psoc *psoc,
 		sme_err("Invalid vdev");
 		return;
 	}
-	pmksa = wlan_crypto_get_pmksa(vdev, &pmk_cache_info->bssid);
-	if (!pmksa) {
+
+	status = wlan_crypto_get_pmksa_copy(vdev,
+					    &pmk_cache_info->bssid,
+					    &pmk_to_del);
+	if (QDF_IS_STATUS_ERROR(status)) {
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 		return;
 	}
-	qdf_mem_copy(&pmk_to_del.pmk, pmksa->pmk, pmksa->pmk_len);
-	pmk_to_del.pmk_len = pmksa->pmk_len;
 	csr_clear_sae_single_pmk(psoc, session_id, &pmk_to_del);
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 }
@@ -15344,6 +15816,50 @@ QDF_STATUS sme_set_bmiss_bcnt(uint32_t vdev_id, uint32_t first_cnt,
 	return wma_config_bmiss_bcnt_params(vdev_id, first_cnt, final_cnt);
 }
 
+#ifdef WLAN_FEATURE_STA_BEACON_LOSS_CONFIG
+QDF_STATUS sme_set_bmiss_timeout_sec(uint8_t vdev_id, uint8_t value)
+{
+	QDF_STATUS status;
+	struct mac_context *mac_ctx = sme_get_mac_context();
+	struct wlan_objmgr_vdev *vdev;
+
+	if (!mac_ctx) {
+		sme_err("mac_ctx is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	status = sme_acquire_global_lock(&mac_ctx->sme);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = wlan_mlme_set_bmiss_timeout_in_secs_on_wakeup(mac_ctx->psoc,
+							       value);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto release_lock;
+
+	status = wlan_mlme_set_bmiss_timeout_in_secs_on_sleep(mac_ctx->psoc,
+							      value);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto release_lock;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev) {
+		status = QDF_STATUS_E_INVAL;
+		goto release_lock;
+	}
+
+	if (QDF_IS_STATUS_SUCCESS(wlan_vdev_is_up(vdev)))
+		status = wma_config_bmiss_timeout_params(vdev_id, value);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+
+release_lock:
+	sme_release_global_lock(&mac_ctx->sme);
+	return status;
+}
+#endif
+
 QDF_STATUS sme_send_limit_off_channel_params(mac_handle_t mac_handle,
 					     uint8_t vdev_id,
 					     bool is_tos_active,
@@ -15829,13 +16345,183 @@ error:
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+QDF_STATUS
+sme_process_external_authentication_status(mac_handle_t mac_handle,
+					   uint8_t vdev_id,
+					   struct wlan_external_auth_params *ext_auth_info)
+{
+	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct sir_sae_msg *eppke_msg;
+	struct scheduler_msg sch_msg = {0};
+	struct wmi_roam_auth_status_params *params;
+	struct csr_roam_session *csr_session;
+	enum QDF_OPMODE opmode;
+
+	qdf_status = sme_acquire_global_lock(&mac->sme);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		return qdf_status;
+
+	csr_session = CSR_GET_SESSION(mac, vdev_id);
+	if (!csr_session) {
+		sme_err("session %d not found", vdev_id);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error;
+	}
+
+	/*
+	 * Update the status to SME in below cases:
+	 * 1. SAP mode: Always
+	 * 2. STA mode: When the device is not in joined state
+	 *    If the device is in joined state, send the status to WMA which
+	 *    is meant for roaming.
+	 */
+	opmode = wlan_get_opmode_from_vdev_id(mac->pdev, vdev_id);
+	if (opmode == QDF_SAP_MODE || opmode == QDF_P2P_GO_MODE ||
+	    !CSR_IS_ROAM_JOINED(mac, vdev_id)) {
+		eppke_msg = qdf_mem_malloc(sizeof(*eppke_msg));
+		if (!eppke_msg) {
+			qdf_status = QDF_STATUS_E_NOMEM;
+			goto error;
+		}
+
+		eppke_msg->message_type = WNI_SME_EXTERNAL_AUTH_STATUS_MSG;
+		eppke_msg->length = sizeof(*eppke_msg);
+		eppke_msg->vdev_id = vdev_id;
+		eppke_msg->sae_status = ext_auth_info->status_code;
+		eppke_msg->result_code = (ext_auth_info->status_code == 0) ?
+				       eSIR_SME_SUCCESS : eSIR_SME_AUTH_REFUSED;
+
+		qdf_copy_macaddr((struct qdf_mac_addr *)eppke_msg->peer_mac_addr,
+				 &ext_auth_info->bssid);
+
+		qdf_mem_zero(eppke_msg->pmkid, PMKID_LEN);
+		qdf_mem_copy(eppke_msg->pmkid, ext_auth_info->pmkid, PMKID_LEN);
+
+		sme_debug("EPPKE: vdev_id %d external_auth_status %d Peer: "
+			  QDF_MAC_ADDR_FMT, eppke_msg->vdev_id,
+			  eppke_msg->sae_status,
+			  QDF_MAC_ADDR_REF(eppke_msg->peer_mac_addr));
+
+		sch_msg.type = WNI_SME_EXTERNAL_AUTH_STATUS_MSG;
+		sch_msg.bodyptr = eppke_msg;
+
+		qdf_status = scheduler_post_message(QDF_MODULE_ID_SME,
+						    QDF_MODULE_ID_PE,
+						    QDF_MODULE_ID_PE,
+						    &sch_msg);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			qdf_mem_free(eppke_msg);
+			goto error;
+		}
+	} else {
+		/*
+		 * For EPPKE roaming, external auth offload is enabled. The
+		 * firmware will send preauth start event after candidate
+		 * selection. The supplicant will perform the EPPKE
+		 * authentication and will send the auth status, PMKID in the
+		 * external auth cmd.
+		 *
+		 * csr roam state is CSR_ROAM_STATE_JOINED. So this EPPKE
+		 * external auth event is for wpa3 roam pre-auth offload.
+		 *
+		 * Post the preauth status to WMA.
+		 */
+		params = qdf_mem_malloc(sizeof(*params));
+		if (!params) {
+			qdf_status = QDF_STATUS_E_NOMEM;
+			goto error;
+		}
+
+		params->vdev_id = vdev_id;
+		params->preauth_status = ext_auth_info->status_code;
+		qdf_copy_macaddr(&params->bssid, &ext_auth_info->bssid);
+
+		qdf_mem_zero(params->pmkid, PMKID_LEN);
+		qdf_mem_copy(params->pmkid, ext_auth_info->pmkid, PMKID_LEN);
+
+		sch_msg.type = WMA_ROAM_PRE_AUTH_STATUS;
+		sch_msg.bodyptr = params;
+
+		qdf_status = scheduler_post_message(QDF_MODULE_ID_SME,
+						    QDF_MODULE_ID_WMA,
+						    QDF_MODULE_ID_WMA,
+						    &sch_msg);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			sme_err("WMA_ROAM_PRE_AUTH_STATUS cmd posting failed");
+			qdf_mem_free(params);
+		}
+	}
+error:
+	sme_release_global_lock(&mac->sme);
+
+	return qdf_status;
+}
+#endif
+
 #ifdef WLAN_FEATURE_FILS_SK_SAP
 QDF_STATUS sme_handle_fils_hlp_msg(mac_handle_t mac_handle,
-				   uint8_t session_id,
+				   uint8_t vdev_id,
 				   uint8_t *hlp_rsp,
 				   uint16_t hlp_rsp_len)
 {
-	return QDF_STATUS_SUCCESS;
+	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct sir_fils_hlp_msg *hlp_msg;
+	struct scheduler_msg sch_msg = {0};
+	struct csr_roam_session *csr_session;
+
+	qdf_status = sme_acquire_global_lock(&mac->sme);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		return qdf_status;
+
+	csr_session = CSR_GET_SESSION(mac, vdev_id);
+	if (!csr_session) {
+		sme_err("session %d not found", vdev_id);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error;
+	}
+	hlp_msg = qdf_mem_malloc(sizeof(*hlp_msg));
+	if (!hlp_msg) {
+		qdf_status = QDF_STATUS_E_NOMEM;
+		goto error;
+	}
+
+	hlp_msg->length = sizeof(*hlp_msg);
+	hlp_msg->vdev_id = vdev_id;
+	hlp_msg->hlp_data_len = hlp_rsp_len;
+
+	hlp_msg->hlp_data = qdf_mem_malloc(hlp_msg->hlp_data_len);
+	if (!hlp_msg->hlp_data) {
+		qdf_mem_free(hlp_msg);
+		hlp_msg = NULL;
+		qdf_status = QDF_STATUS_E_NOMEM;
+		goto error;
+	}
+
+	qdf_mem_copy(hlp_msg->hlp_data, hlp_rsp, hlp_rsp_len);
+
+	sme_debug("HLP Data with Length = %d", hlp_rsp_len);
+	sch_msg.type = WNI_SME_HLP_RESPONSE;
+	sch_msg.bodyptr = hlp_msg;
+
+	qdf_status = scheduler_post_message(QDF_MODULE_ID_SME,
+					    QDF_MODULE_ID_PE,
+					    QDF_MODULE_ID_PE,
+					    &sch_msg);
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		qdf_mem_free(hlp_msg->hlp_data);
+		hlp_msg->hlp_data = NULL;
+		qdf_mem_free(hlp_msg);
+		hlp_msg = NULL;
+		goto error;
+	}
+error:
+	sme_release_global_lock(&mac->sme);
+
+	return qdf_status;
+
 }
 #endif
 
@@ -16217,6 +16903,7 @@ void sme_reset_he_caps(mac_handle_t mac_handle, uint8_t vdev_id)
 		sme_err("Failed to set scan mode for 6 GHz, %d", status);
 	/* QCN vendor IE should be excluded for cert cases */
 	wlan_mlme_set_exclude_qcn_ie_support(mac_ctx->psoc, true);
+	ucfg_set_dynamic_bw_switch_value(mac_ctx->psoc, false);
 }
 
 #define BA_BUFF_SIZE_512                 5
@@ -16667,6 +17354,21 @@ void sme_update_eht_cap_mcs(mac_handle_t mac_handle, uint8_t vdev_id,
 		     sizeof(tDot11fIEeht_cap));
 }
 
+#ifdef WLAN_FEATURE_11BN
+void sme_update_uhr_cap_mcs(mac_handle_t mac_handle, uint8_t session_id,
+			    uint8_t mcs)
+{
+	sme_debug("UHR MCS update via EHT caps path, mcs %d", mcs);
+	/*
+	 * UHR does not add new MCS rates in probe/assoc management frames.
+	 * update_peer_flags_tlv_uhrinfo() copies peer_eht_rx/tx_mcs_set[]
+	 * directly into the UHR WMI TLV at association time, so updating the
+	 * EHT MCS fields is the correct mechanism for controlling UHR MCS.
+	 */
+	sme_update_eht_cap_mcs(mac_handle, session_id, mcs);
+}
+#endif
+
 void sme_activate_mlo_links(mac_handle_t mac_handle, uint8_t session_id,
 			    uint8_t num_links,
 			    struct qdf_mac_addr *active_link_addr,
@@ -16887,14 +17589,21 @@ void sme_update_score_config(mac_handle_t mac_handle, eCsrPhyMode phy_mode,
 	QDF_STATUS status;
 	struct psoc_phy_config config = {0};
 	bool eht_cap;
+	bool uhr_cap;
 
 	ucfg_psoc_mlme_get_11be_capab(mac_ctx->psoc, &eht_cap);
 	config.eht_cap = eht_cap;
 
+	wlan_psoc_mlme_get_11bn_capab(mac_ctx->psoc, &uhr_cap);
+	config.uhr_cap = uhr_cap;
+
 	qdf_mem_zero(&vdev_ini_cfg, sizeof(struct wlan_mlme_nss_chains));
 	/* Populate the nss chain params from ini for this vdev type */
-	sme_populate_nss_chain_params(mac_handle, &vdev_ini_cfg,
-				      QDF_STA_MODE, num_rf_chains);
+	wlan_mlme_fetch_psoc_nss_chain_params_for_mode(mac_ctx->psoc,
+						       &vdev_ini_cfg,
+						       QDF_STA_MODE,
+						       num_rf_chains,
+						       WLAN_MLME_CFG_SRC_GLOBAL);
 
 	config.vdev_nss_24g = vdev_ini_cfg.rx_nss[NSS_CHAINS_BAND_2GHZ];
 	config.vdev_nss_5g = vdev_ini_cfg.rx_nss[NSS_CHAINS_BAND_5GHZ];
@@ -18407,3 +19116,104 @@ QDF_STATUS sme_probe_peer_req(mac_handle_t mac_handle, uint8_t vdev_id,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+QDF_STATUS
+sme_passthru_peer_setup(mac_handle_t mac_handle,
+			struct sir_passthru_peer_setup_msg *peer_setup)
+{
+	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct sir_passthru_peer_setup_msg *peer_setup_msg;
+	struct scheduler_msg sch_msg = {0};
+	struct csr_roam_session *csr_session;
+	enum QDF_OPMODE opmode;
+
+	csr_session = CSR_GET_SESSION(mac, peer_setup->vdev_id);
+	if (!csr_session) {
+		sme_err("session %d not found", peer_setup->vdev_id);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error;
+	}
+
+	opmode = wlan_get_opmode_from_vdev_id(mac->pdev, peer_setup->vdev_id);
+	if (opmode != QDF_PASSTHRU_MODE) {
+		sme_err("Not passthru mode, session %d", peer_setup->vdev_id);
+		qdf_status = QDF_STATUS_E_INVAL;
+		goto error;
+	}
+	peer_setup_msg = qdf_mem_malloc(sizeof(*peer_setup_msg));
+	if (!peer_setup_msg) {
+		qdf_status = QDF_STATUS_E_NOMEM;
+		goto error;
+	}
+
+	qdf_mem_copy(peer_setup_msg, peer_setup, sizeof(*peer_setup_msg));
+	peer_setup_msg->message_type = WNI_SME_PASSTHRU_PEER_SETUP;
+	sme_debug("Passthru peer setup, vdev_id %d Peer: " QDF_MAC_ADDR_FMT,
+		  peer_setup_msg->vdev_id,
+		  QDF_MAC_ADDR_REF(peer_setup_msg->peer_mac_addr.bytes));
+
+	sch_msg.type = WNI_SME_PASSTHRU_PEER_SETUP;
+	sch_msg.bodyptr = peer_setup_msg;
+
+	qdf_status = scheduler_post_message(QDF_MODULE_ID_SME,
+					    QDF_MODULE_ID_PE,
+					    QDF_MODULE_ID_PE,
+					    &sch_msg);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		qdf_mem_free(peer_setup_msg);
+error:
+	return qdf_status;
+}
+
+QDF_STATUS
+sme_passthru_peer_del(mac_handle_t mac_handle,
+		      struct sir_passthru_peer_del_msg *peer_del)
+{
+	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct sir_passthru_peer_del_msg *del_msg;
+	struct scheduler_msg sch_msg = {0};
+	struct csr_roam_session *csr_session;
+	enum QDF_OPMODE opmode;
+
+	csr_session = CSR_GET_SESSION(mac, peer_del->vdev_id);
+	if (!csr_session) {
+		sme_err("session %d not found", peer_del->vdev_id);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error;
+	}
+
+	opmode = wlan_get_opmode_from_vdev_id(mac->pdev, peer_del->vdev_id);
+	if (opmode != QDF_PASSTHRU_MODE) {
+		sme_err("Not passthru mode, session %d", peer_del->vdev_id);
+		qdf_status = QDF_STATUS_E_INVAL;
+		goto error;
+	}
+
+	del_msg = qdf_mem_malloc(sizeof(*del_msg));
+	if (!del_msg) {
+		qdf_status = QDF_STATUS_E_NOMEM;
+		goto error;
+	}
+
+	qdf_mem_copy(del_msg, peer_del, sizeof(*del_msg));
+	del_msg->message_type = WNI_SME_PASSTHRU_PEER_DEL;
+	sme_debug("Passthru peer del, vdev_id %d peer: " QDF_MAC_ADDR_FMT,
+		  del_msg->vdev_id,
+		  QDF_MAC_ADDR_REF(del_msg->peer_mac_addr.bytes));
+
+	sch_msg.type = WNI_SME_PASSTHRU_PEER_DEL;
+	sch_msg.bodyptr = del_msg;
+
+	qdf_status = scheduler_post_message(QDF_MODULE_ID_SME,
+					    QDF_MODULE_ID_PE,
+					    QDF_MODULE_ID_PE,
+					    &sch_msg);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		qdf_mem_free(del_msg);
+error:
+	return qdf_status;
+}
+#endif

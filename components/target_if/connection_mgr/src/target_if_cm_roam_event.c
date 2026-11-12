@@ -35,6 +35,11 @@
 #include <target_if_psoc_wake_lock.h>
 #include "wlan_mlo_mgr_peer.h"
 #include "wlan_crypto_global_api.h"
+#ifdef WLAN_STA_SEAMLESS_ROAMING
+#include "wlan_ipa_ucfg_api.h"
+#include "wlan_osif_priv.h"
+#include <net/cfg80211.h>
+#endif
 
 struct wlan_cm_roam_rx_ops *
 target_if_cm_get_roam_rx_ops(struct wlan_objmgr_psoc *psoc)
@@ -88,6 +93,94 @@ target_if_cm_roam_register_rx_ops(struct wlan_cm_roam_rx_ops *rx_ops)
 	target_if_cm_roam_register_vendor_handoff_rx_ops(rx_ops);
 }
 
+#ifdef WLAN_STA_SEAMLESS_ROAMING
+static void target_if_cm_roam_reset_ipa_sw_routing_setting(
+				struct roam_offload_roam_event *roam_event)
+{
+	struct vdev_osif_priv *osif_priv;
+	struct net_device *dev;
+	struct wlan_objmgr_vdev *vdev = NULL;
+	struct wlan_objmgr_pdev *pdev = NULL;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_mlme_psoc_ext_obj *mlme_obj;
+	struct wlan_mlme_cfg *mlme_cfg;
+
+	psoc = roam_event->psoc;
+	if (!psoc) {
+		target_if_err("psoc is null");
+		return;
+	}
+
+	mlme_obj = mlme_get_psoc_ext_obj(psoc);
+	if (!mlme_obj) {
+		target_if_err("Failed to get MLME Obj");
+		return;
+	}
+	mlme_cfg = &mlme_obj->cfg;
+
+	/**
+	 * If seamless roaming is disabled, the ipa will do cleanup and
+	 * re-setup during roaming, so it is meaningless to do ipa sw
+	 * routing switch in this roaming scenario, so do not need to
+	 * do the ipa sw routing reset if seamless roaming is disabled.
+	 */
+	if (!mlme_cfg->lfr.seamless_roaming_enabled) {
+		target_if_info("seamless roaming is disabled!");
+		return;
+	}
+
+	target_if_debug("reset the ipa sw routing setting!");
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, roam_event->vdev_id,
+						    WLAN_PSOC_TARGET_IF_ID);
+	if (!vdev) {
+		target_if_err("vdev_id(%d) not found", roam_event->vdev_id);
+		return;
+	}
+
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev) {
+		target_if_err("Failed to find pdev");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_PSOC_TARGET_IF_ID);
+		return;
+	}
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_PSOC_TARGET_IF_ID);
+	if (osif_priv && osif_priv->wdev) {
+		dev = osif_priv->wdev->netdev;
+	} else {
+		target_if_err("osif_priv is null");
+		return;
+	}
+
+	ucfg_ipa_sw_routing_set(pdev, (qdf_netdev_t)dev, QDF_STA_MODE,
+				roam_event->vdev_id, NULL, false);
+}
+#else
+static inline void
+target_if_cm_roam_reset_ipa_sw_routing_setting(
+				struct roam_offload_roam_event *roam_event)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+static void
+target_if_smd_roam_free_ies(struct roam_offload_roam_event *roam_event)
+{
+	if (roam_event->smd_transition_ie) {
+		roam_event->smd_transition_ie->ie_len = 0;
+		qdf_mem_free(roam_event->smd_transition_ie);
+	}
+}
+#else
+static inline void
+target_if_smd_roam_free_ies(struct roam_offload_roam_event *roam_event)
+{
+}
+#endif
+
+
 int target_if_cm_roam_event(ol_scn_t scn, uint8_t *event, uint32_t len)
 {
 	QDF_STATUS qdf_status;
@@ -131,12 +224,16 @@ int target_if_cm_roam_event(ol_scn_t scn, uint8_t *event, uint32_t len)
 		target_if_stop_rso_stop_timer(roam_event);
 
 	if (roam_event->reason == ROAM_REASON_INVALID) {
-		if (roam_event->notif == CM_ROAM_NOTIF_ROAM_START)
+		if (roam_event->notif == CM_ROAM_NOTIF_ROAM_START ||
+		    roam_event->notif == CM_ROAM_NOTIF_ROAM_SMD_START)
 			target_if_prevent_pm_during_roam(psoc);
 		else if (roam_event->notif == CM_ROAM_NOTIF_ROAM_ABORT)
 			target_if_allow_pm_after_roam(psoc);
 	} else if (roam_event->reason == ROAM_REASON_HO_FAILED) {
 		target_if_allow_pm_after_roam(psoc);
+		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);
+	} else if (roam_event->reason == ROAM_REASON_DEAUTH) {
+		target_if_cm_roam_reset_ipa_sw_routing_setting(roam_event);
 	}
 
 	roam_rx_ops = target_if_cm_get_roam_rx_ops(psoc);
@@ -157,7 +254,14 @@ int target_if_cm_roam_event(ol_scn_t scn, uint8_t *event, uint32_t len)
 	qdf_status = roam_rx_ops->roam_event_rx(roam_event);
 
 done:
-	qdf_mem_free(roam_event);
+	if (roam_event) {
+		/* Free dynamically allocated subfields before freeing the main structure */
+		if (roam_event->hw_mode_trans_ind)
+			qdf_mem_free(roam_event->hw_mode_trans_ind);
+
+		target_if_smd_roam_free_ies(roam_event);
+		qdf_mem_free(roam_event);
+	}
 	return qdf_status_to_os_return(qdf_status);
 }
 
@@ -848,7 +952,7 @@ target_if_roam_synch_key_event_handler(ol_scn_t scn, uint8_t *event,
 		    keys[i].link_id != MLO_INVALID_LINK_IDX &&
 		    ml_ctx->link_ctx) {
 			for (j = 0; j < WLAN_MAX_ML_BSS_LINKS; j++) {
-				link_info = &ml_ctx->link_ctx->links_info[j];
+				link_info = &ml_ctx->sta_ctx->links_info[j];
 				if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 					continue;
 

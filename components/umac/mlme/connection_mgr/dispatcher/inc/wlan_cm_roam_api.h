@@ -265,6 +265,31 @@ wlan_cm_roaming_in_progress(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id);
 QDF_STATUS wlan_cm_roam_stop_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 				 uint8_t reason);
 
+#ifdef WLAN_STA_SEAMLESS_ROAMING
+/**
+ * wlan_cm_roam_set_ipa_sw_routing() - Set the roam ipa sw routing enable/disable
+ * @psoc: psoc pointer
+ * @vdev: Pointer to vdev
+ * @mac_addr: MAC address of the wlan client
+ * @vdev_id: vdev id
+ * @is_enable: enable/disable ipa sw routing
+ *
+ * Return: void
+ */
+void wlan_cm_roam_set_ipa_sw_routing(struct wlan_objmgr_psoc *psoc,
+				     struct wlan_objmgr_vdev *vdev,
+				     uint8_t *mac_addr, uint8_t vdev_id,
+				     bool is_enable);
+#else
+static inline
+void wlan_cm_roam_set_ipa_sw_routing(struct wlan_objmgr_psoc *psoc,
+				     struct wlan_objmgr_vdev *vdev,
+				     uint8_t *mac_addr, uint8_t vdev_id,
+				     bool is_enable)
+{
+}
+#endif
+
 /**
  * wlan_cm_roam_cfg_get_value  - Get RSO config value from mlme vdev private
  * object
@@ -683,6 +708,19 @@ void cm_update_session_assoc_ie(struct wlan_objmgr_psoc *psoc,
 				uint8_t vdev_id,
 				struct element_info *assoc_ie);
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+void cm_update_session_security_profile(struct wlan_objmgr_psoc *psoc,
+					uint8_t vdev_id,
+					int8_t sec_profile_num);
+#else
+static inline void
+cm_update_session_security_profile(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   int8_t sec_profile_num)
+{
+}
+#endif
+
 /**
  * wlan_cm_roam_invoke() - Validate and send Roam invoke req to CM
  * @pdev: Pdev pointer
@@ -1082,13 +1120,14 @@ cm_akm_roam_allowed(struct wlan_objmgr_psoc *psoc,
 
 /**
  * cm_invalid_roam_reason_handler() - Handler for invalid roam reason
- * @vdev_id: vdev id
+ * @roam_event: roam offload event ptr
  * @notif: roam notification of type enum cm_roam_notif
  * @reason: Notif param value from the roam event that carries trigger reason
  *
  * Return: QDF_STATUS
  */
-void cm_invalid_roam_reason_handler(uint32_t vdev_id, enum cm_roam_notif notif,
+void cm_invalid_roam_reason_handler(struct roam_offload_roam_event *roam_event,
+				    enum cm_roam_notif notif,
 				    uint32_t reason);
 
 /**
@@ -1523,6 +1562,7 @@ wlan_cm_roam_btm_block_event(uint8_t vdev_id, uint8_t token,
 			     enum wlan_diag_btm_block_reason reason);
 
 void cm_update_ext_cap_ie_at_source(struct wlan_objmgr_psoc *psoc,
+				    uint8_t vdev_id,
 				    struct element_info *assoc_ie);
 
 void wlan_cm_set_reconnect_disallow_period(struct wlan_objmgr_psoc *psoc,
@@ -1824,6 +1864,7 @@ wlan_cm_roam_btm_block_event(uint8_t vdev_id, uint8_t token,
 
 static inline
 void cm_update_ext_cap_ie_at_source(struct wlan_objmgr_psoc *psoc,
+				    uint8_t vdev_id,
 				    struct element_info *assoc_ie)
 {}
 
@@ -2513,4 +2554,17 @@ static inline void
 wlan_set_log_instance_id(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id)
 {}
 #endif
+
+/**
+ * cm_get_roam_sync_timeout() - Get serialization timeout for FW roam command
+ * @vdev: VDEV object
+ *
+ * Returns FW_SMD_ROAM_SYNC_TIMEOUT when WLAN_FEATURE_11BN_SMD is enabled
+ * and SMD roaming is in progress on the vdev, FW_ROAM_SYNC_TIMEOUT otherwise.
+ *
+ * Return: timeout in milliseconds
+ */
+uint32_t
+cm_get_roam_sync_timeout(struct wlan_objmgr_vdev *vdev);
+
 #endif  /* WLAN_CM_ROAM_API_H__ */

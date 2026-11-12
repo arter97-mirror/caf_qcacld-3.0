@@ -63,6 +63,7 @@
 #include "wma_api.h"
 #include "wlan_hdd_packet_filter_api.h"
 #include "wlan_mlo_mgr_link_switch.h"
+#include "wlan_hdd_n79_coex.h"
 
 #define MAX_ROAM_COUNT_VALUE (999)
 
@@ -169,6 +170,19 @@ bool hdd_cm_is_vdev_roaming(struct wlan_hdd_link_info *link_info)
 	struct wlan_objmgr_vdev *vdev;
 	bool is_vdev_roaming;
 	enum QDF_OPMODE opmode;
+	bool is_host_4way_hs_supported = false;
+	bool key_exchng_in_prog = false;
+	struct hdd_adapter *adapter = link_info->adapter;
+	mac_handle_t mac_handle;
+
+	if (hdd_validate_adapter(adapter))
+		return false;
+
+	mac_handle = hdd_adapter_get_mac_handle(adapter);
+	if (!mac_handle) {
+		hdd_err_rl("null mac_handle pointer");
+		return false;
+	}
 
 	vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_OSIF_CM_ID);
 	if (!vdev)
@@ -180,6 +194,16 @@ bool hdd_cm_is_vdev_roaming(struct wlan_hdd_link_info *link_info)
 		return false;
 	}
 	is_vdev_roaming = ucfg_cm_is_vdev_roaming(vdev);
+	is_host_4way_hs_supported =
+			wlan_psoc_nif_fw_ext2_cap_get(wlan_vdev_get_psoc(vdev),
+						      WLAN_ROAM_4WAY_HS_OFFLOAD_DISABLE);
+	key_exchng_in_prog =
+			sme_is_sta_key_exchange_in_progress(mac_handle,
+							    link_info->vdev_id);
+	if (!is_vdev_roaming &&
+	    is_host_4way_hs_supported &&
+	    key_exchng_in_prog)
+		is_vdev_roaming = true;
 
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_CM_ID);
 
@@ -539,7 +563,7 @@ hdd_update_standard_for_connect(struct hdd_context *hdd_ctx,
 				struct cfg80211_connect_params *req,
 				struct wlan_objmgr_vdev *vdev)
 {
-	WMI_HOST_WIFI_STANDARD std = WMI_HOST_WIFI_STANDARD_7;
+	WMI_HOST_WIFI_STANDARD std = WMI_HOST_WIFI_STANDARD_8;
 	uint8_t vdev_id;
 	int ret;
 
@@ -889,6 +913,11 @@ def_chan:
 		hdd_debug("bw change from %d to %d",
 			  hdd_ap_ctx->sap_config.ch_width_orig,
 			  ch_bw);
+	} else if (WLAN_REG_IS_24GHZ_CH_FREQ(ch_freq) &&
+		   ch_bw >= CH_WIDTH_80MHZ) {
+		hdd_debug("bw change from %d to CH_WIDTH_MAX for 2.4GHz ch",
+			  ch_bw);
+		ch_bw = CH_WIDTH_MAX;
 	}
 
 	hostapd_state = WLAN_HDD_GET_HOSTAP_STATE_PTR(link_info);
@@ -938,6 +967,7 @@ int wlan_hdd_cm_connect(struct wiphy *wiphy,
 	struct hdd_context *hdd_ctx;
 	struct hdd_station_ctx *hdd_sta_ctx;
 	qdf_freq_t ch_freq = 0;
+	uint32_t dar_config = 0;
 
 	hdd_enter();
 
@@ -1012,6 +1042,15 @@ int wlan_hdd_cm_connect(struct wiphy *wiphy,
 
 	hdd_update_scan_ie_for_connect(adapter, &params);
 	hdd_update_standard_for_connect(hdd_ctx, req, vdev);
+	if (hdd_ctx->dar_data.dar_stats_support_by_fw) {
+		dar_config = WFA_CAPA_RADIO_COUNTER_STATS |
+					WFA_CAPA_CONTROL_PLANE_STATS |
+					WFA_CAPA_DATA_PLANE_STATS;
+
+		ucfg_mlme_set_dar_config_bitmap(hdd_ctx->psoc,
+						adapter->deflink->vdev_id,
+						dar_config);
+	}
 
 	status = osif_cm_connect(ndev, vdev, req, &params);
 
@@ -1090,6 +1129,10 @@ hdd_cm_connect_failure_pre_user_update(struct wlan_objmgr_vdev *vdev,
 	hdd_cm_rec_connect_info(rsp);
 	hdd_debug("Invoking packetdump deregistration API");
 	wlan_deregister_txrx_packetdump(OL_TXRX_PDEV_ID);
+	if (adapter->user_nss_ctx) {
+		qdf_mem_free(adapter->user_nss_ctx);
+		adapter->user_nss_ctx = NULL;
+	}
 }
 
 static void
@@ -1295,6 +1338,11 @@ static void hdd_cm_save_bss_info(struct wlan_hdd_link_info *link_info,
 	else
 		hdd_sta_ctx->conn_info.conn_flag.eht_op_present = false;
 
+	if (assoc_resp->uhr_cap.present)
+		hdd_sta_ctx->conn_info.conn_flag.uhr_present = true;
+	else
+		hdd_sta_ctx->conn_info.conn_flag.uhr_present = false;
+
 	/*
 	 * Cache connection info only in case of station
 	 */
@@ -1310,6 +1358,7 @@ static void hdd_cm_save_bss_info(struct wlan_hdd_link_info *link_info,
 
 		hdd_copy_he_operation(hdd_sta_ctx, &assoc_resp->he_op);
 		hdd_copy_eht_caps(hdd_sta_ctx, assoc_resp);
+		hdd_copy_uhr_caps(hdd_sta_ctx, assoc_resp);
 		hdd_cm_update_prev_ap_ie(hdd_sta_ctx, rsp);
 	}
 
@@ -1760,6 +1809,24 @@ hdd_cm_is_seamless_roaming_enabled(struct wlan_objmgr_psoc *psoc)
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static bool hdd_cm_is_11bi_connection(struct hdd_station_ctx *sta_ctx,
+				      struct wlan_objmgr_vdev *vdev)
+{
+	return sta_ctx->conn_info.auth_type == eCSR_AUTH_TYPE_EPPKE ||
+	       wlan_crypto_vdev_has_auth_mode(vdev,
+					      BIT(WLAN_CRYPTO_AUTH_EPPKE)) ||
+	       wlan_crypto_vdev_has_auth_mode(vdev,
+					      BIT(WLAN_CRYPTO_AUTH_8021X_IN_AUTH));
+}
+#else
+static inline bool hdd_cm_is_11bi_connection(struct hdd_station_ctx *sta_ctx,
+					     struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
+
 static void
 hdd_cm_connect_success_pre_user_update(struct wlan_objmgr_vdev *vdev,
 				       struct wlan_cm_connect_resp *rsp)
@@ -1910,6 +1977,7 @@ hdd_cm_connect_success_pre_user_update(struct wlan_objmgr_vdev *vdev,
 	    (sta_ctx->conn_info.auth_type == eCSR_AUTH_TYPE_NONE ||
 	     sta_ctx->conn_info.auth_type == eCSR_AUTH_TYPE_OPEN_SYSTEM ||
 	     sta_ctx->conn_info.auth_type == eCSR_AUTH_TYPE_SHARED_KEY ||
+	     hdd_cm_is_11bi_connection(sta_ctx, vdev) ||
 	     hdd_cm_is_fils_connection(rsp))))
 		is_auth_required = false;
 
@@ -1961,7 +2029,15 @@ hdd_cm_connect_success_pre_user_update(struct wlan_objmgr_vdev *vdev,
 			adapter->device_mode);
 	}
 
-	if (ucfg_ipa_is_enabled() && !is_auth_required) {
+	/*
+	 * For MLO STA, only fire WLAN_IPA_STA_CONNECT on the assoc link.
+	 * Non-assoc (partner) links share the same net_device and would
+	 * trigger a spurious WLAN_STA_DISCONNECT + WAN teardown in IPACM.
+	 * Exception: link switch repurpose (is_vdev_repurpose) must always
+	 * fire so IPACM can update WAN rules for the new assoc link vdev.
+	 */
+	if (ucfg_ipa_is_enabled() && !is_auth_required &&
+	    (!wlan_vdev_mlme_is_mlo_link_vdev(vdev) || is_vdev_repurpose)) {
 		status = hdd_ipa_get_tx_pipe(hdd_ctx, link_info, &alt_pipe);
 		if (!QDF_IS_STATUS_SUCCESS(status)) {
 			hdd_debug("Failed to get alternate pipe for vdev %d",
@@ -1993,6 +2069,9 @@ hdd_cm_connect_success_pre_user_update(struct wlan_objmgr_vdev *vdev,
 
 	if (adapter->enable_active_apf_mode)
 		hdd_enable_active_apf_mode(link_info);
+
+	hdd_send_gvp_oper_ctrl_event(hdd_ctx, sta_ctx->conn_info.chan_freq,
+				     adapter->device_mode, true);
 }
 
 #if defined(WLAN_FEATURE_11BE_MLO)
@@ -2159,11 +2238,19 @@ hdd_cm_connect_success_post_user_update(struct wlan_objmgr_vdev *vdev,
 	ucfg_dp_periodic_sta_stats_start(vdev);
 	wlan_twt_concurrency_update(hdd_ctx);
 
-	if (wlan_vdev_mlme_is_mlo_link_switch_in_progress(vdev) &&
-	    !mlo_mgr_optimized_link_switch_in_progress(hdd_ctx->psoc, vdev))
-		hdd_send_ps_config_to_fw(adapter);
+	/* Set MLO power save configuration after connection complete */
+	if (wlan_hdd_is_mlo_connection(link_info) &&
+	    !wlan_vdev_mlme_is_mlo_link_vdev(vdev) &&
+	    !mlo_mgr_optimized_link_switch_in_progress(hdd_ctx->psoc, vdev)) {
+		hdd_debug("MLO assoc link connected, setting power save to %d",
+			  adapter->allow_power_save);
+		wlan_hdd_set_mlo_ps(adapter, adapter->allow_power_save,
+				    0, -1);
+	}
+
 	hdd_configure_wow_commands(vdev, hdd_ctx);
 	hdd_clear_disconnect_receive(adapter);
+	hdd_n79_coex_sta_connect(hdd_ctx, vdev);
 }
 
 static void hdd_cm_connect_success(struct wlan_objmgr_vdev *vdev,
@@ -2236,6 +2323,37 @@ QDF_STATUS hdd_cm_send_vdev_keys(struct wlan_objmgr_vdev *vdev,
 	return wlan_hdd_send_key_vdev(vdev, key_index, pairwise, cipher_type);
 }
 
+QDF_STATUS hdd_cm_mgmt_tx_status(struct wlan_objmgr_vdev *vdev, u64 cookie,
+				 const u8 *buf, uint32_t len, bool ack)
+{
+	struct vdev_osif_priv *osif_priv;
+	struct wireless_dev *wdev;
+	gfp_t gfp = cds_get_gfp_flags();
+
+	if (!cookie || !buf || !len) {
+		hdd_debug("invalid params: cookie:%llu buf:%pK len:%u",
+			  cookie, buf, len);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	if (!osif_priv) {
+		hdd_err("Invalid vdev osif priv");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wdev = osif_priv->wdev;
+	if (!wdev) {
+		hdd_err("wdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	hdd_debug("indicate TX auth status, cookie:0x%llx", cookie);
+	wlan_hdd_cfg80211_mgmt_tx_status(wdev, cookie, buf, len, ack, gfp);
+
+	return QDF_STATUS_SUCCESS;
+}
+
 #ifdef WLAN_VENDOR_HANDOFF_CONTROL
 #define WLAN_WAIT_TIME_HANDOFF_PARAMS 1000
 QDF_STATUS hdd_cm_get_handoff_param(struct wlan_objmgr_psoc *psoc,
@@ -2264,6 +2382,17 @@ QDF_STATUS hdd_cm_get_handoff_param(struct wlan_objmgr_psoc *psoc,
 	status = ucfg_cm_roam_send_vendor_handoff_param_req(psoc, vdev_id,
 							param_id,
 							vendor_handoff_context);
+	if (status == QDF_STATUS_E_AGAIN) {
+		/*
+		 * RSO is not enabled; fetch was deferred by the core layer
+		 * (pending_fetch flag set). Return success so the caller
+		 * (NCHO enable path) does not fail — the fetch will be
+		 * triggered automatically when RSO is re-enabled.
+		 */
+		hdd_debug("vendor handoff fetch deferred, RSO not enabled");
+		status = QDF_STATUS_SUCCESS;
+		goto error;
+	}
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("Unable to get vendor handoff param");
 		goto error;

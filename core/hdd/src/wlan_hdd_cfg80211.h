@@ -57,6 +57,7 @@ struct wlan_hdd_link_info;
 #define RATE_TYPE_LEGACY 0
 #define RATE_TYPE_MCS 1
 #define RATE_MCS13 13
+#define RATE_MCS15 15
 
 /* 2GHz band legacy rates */
 #define RATE_1 1
@@ -153,7 +154,7 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 #define GAS_COMEBACK_RSP "\x04\x0d"
 #define GAS_COMEBACK_RSP_SIZE 2
 
-#define P2P_PUBLIC_ACTION_FRAME "\x04\x09\x50\x6f\x9a\x09"
+#define P2P_PUBLIC_ACTION_FRAME_TYPE "\x04\x09\x50\x6f\x9a\x09"
 #define P2P_PUBLIC_ACTION_FRAME_SIZE 6
 
 #define P2P_ACTION_FRAME "\x7f\x50\x6f\x9a\x09"
@@ -193,6 +194,14 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 #ifndef NL80211_AUTHTYPE_FILS_PK
 #define NL80211_AUTHTYPE_FILS_PK 7
 #endif
+#ifndef NL80211_AUTHTYPE_EPPKE
+#define NL80211_AUTHTYPE_EPPKE 8
+#endif
+#ifndef NL80211_AUTHTYPE_IEEE8021X
+#define NL80211_AUTHTYPE_IEEE8021X 9
+#endif
+
+/* AKM Suites */
 #ifndef WLAN_AKM_SUITE_FILS_SHA256
 #define WLAN_AKM_SUITE_FILS_SHA256 0x000FAC0E
 #endif
@@ -239,6 +248,10 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 
 #ifndef WLAN_AKM_SUITE_FT_SAE_EXT_KEY
 #define WLAN_AKM_SUITE_FT_SAE_EXT_KEY 0x000FAC19
+#endif
+
+#ifndef WLAN_AKM_SUITE_EPPKE
+#define WLAN_AKM_SUITE_EPPKE 0x000FAC1D
 #endif
 
 #ifdef FEATURE_WLAN_TDLS
@@ -455,6 +468,10 @@ extern const struct nla_policy
 #define CHAN_USAGE_REQ_MAX       QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_MAX
 #define CHAN_USAGE_REQ_MODE      QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_MODE
 #define CHAN_USAGE_REQ_CHAN_LIST QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_CHAN_LIST
+#define CHAN_USAGE_REQ_UNAVAIL_CONFIG \
+	QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_UNAVAILABILITY_CONFIG_PARAMS
+
+#define TWT_SETUP_ATTR_MAX       QCA_WLAN_VENDOR_ATTR_TWT_SETUP_MAX
 
 extern const struct nla_policy
 qca_wlan_vendor_p2p_chan_switch_params[CHAN_USAGE_REQ_CHAN_LIST_MAX + 1];
@@ -573,9 +590,17 @@ bool wlan_hdd_is_ap_supports_immediate_power_save(uint8_t *ies, int length);
 int wlan_hdd_del_station(struct hdd_adapter *adapter, const uint8_t *mac);
 
 #if defined(USE_CFG80211_DEL_STA_V2)
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21) && \
+	LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0))
+int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  struct station_del_parameters *param);
+#else
 int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
 				  struct net_device *dev,
 				  struct station_del_parameters *param);
+#endif
 #else
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
 int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
@@ -700,6 +725,28 @@ int wlan_hdd_change_hw_mode_for_given_chnl(struct hdd_adapter *adapter,
 					   uint32_t chan_freq,
 					   enum policy_mgr_conn_update_reason reason);
 
+#if defined(WLAN_FEATURE_11BI_SECURITY) || \
+	defined(WLAN_FEATURE_11BN_SMD)
+/**
+ * wlan_hdd_external_auth_callback() - Callback to initiate external
+ * authentication
+ * @link_info: Link Info pointer
+ * @params: External authentication parameters pointer
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_hdd_external_auth_callback(struct wlan_hdd_link_info *link_info,
+				struct wlan_external_auth_params *params);
+#else
+static inline QDF_STATUS
+wlan_hdd_external_auth_callback(struct wlan_hdd_link_info *link_info,
+				struct wlan_external_auth_params *params)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY || WLAN_FEATURE_11BN_SMD */
+
 /**
  * enum hdd_rate_info_bw: an HDD internal rate bandwidth representation
  * @HDD_RATE_BW_5: 5MHz
@@ -755,10 +802,14 @@ enum wlan_vendor_nss_chains_req_type {
  * enum wlan_vendor_nss_chains_parse_type - Type of vendor params to parse
  * @WLAN_VENDOR_PARSE_TYPE_NSS: Parse NSS attributes
  * @WLAN_VENDOR_PARSE_TYPE_CHAINS: Parse Chains attributes
+ * @WLAN_VENDOR_PARSE_TYPE_PER_BAND_NSS: Parse Per-Band NSS attributes
+ * @WLAN_VENDOR_PARSE_TYPE_PER_BAND_CHAINS: Parse Per-Band Chains attributes
  */
 enum wlan_vendor_nss_chains_parse_type {
 	WLAN_VENDOR_PARSE_TYPE_NSS,
 	WLAN_VENDOR_PARSE_TYPE_CHAINS,
+	WLAN_VENDOR_PARSE_TYPE_PER_BAND_NSS,
+	WLAN_VENDOR_PARSE_TYPE_PER_BAND_CHAINS,
 };
 
 /**
@@ -819,6 +870,22 @@ uint8_t hdd_get_sap_operating_band(struct hdd_context *hdd_ctx);
 int wlan_hdd_merge_avoid_freqs(struct ch_avoid_ind_type *destFreqList,
 		struct ch_avoid_ind_type *srcFreqList);
 
+/**
+ * hdd_send_gvp_oper_ctrl_event() - Send GVP operation control event
+ * @hdd_ctx: HDD context
+ * @chan_freq: channel frequency
+ * @device_mode: device operating mode
+ * @gvp_op_start: true for start, false for stop
+ *
+ * Checks if GVP operation control is enabled and the channel is 6 GHz,
+ * then sends the vendor event to userspace.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int hdd_send_gvp_oper_ctrl_event(struct hdd_context *hdd_ctx,
+				 uint32_t chan_freq,
+				 enum QDF_OPMODE device_mode,
+				 bool gvp_op_start);
 
 /**
  * hdd_bt_activity_cb() - callback function to receive bt activity
@@ -1130,6 +1197,21 @@ bool wlan_hdd_cfg80211_rx_control_port(struct net_device *dev,
 				       struct sk_buff *skb,
 				       bool unencrypted);
 
+/**
+ * wlan_hdd_cfg80211_mgmt_tx_status() - mgmt tx status
+ * @wdev: Wireless device structure pointer
+ * @cookie: Cookie
+ * @buf: Buffer
+ * @len: Length
+ * @ack: Ack
+ * @gfp: GFP flags
+ *
+ * Return: None
+ */
+void wlan_hdd_cfg80211_mgmt_tx_status(struct wireless_dev *wdev, u64 cookie,
+				      const u8 *buf, size_t len, bool ack,
+				      gfp_t gfp);
+
 #ifdef WLAN_FEATURE_DBAM_CONFIG
 /**
  * hdd_send_dbam_config() - send DBAM config
@@ -1361,4 +1443,59 @@ bool wlan_hdd_link_removal_is_in_progress(struct hdd_adapter *adapter)
 	return false;
 }
 #endif
-#endif
+
+/**
+ * hdd_apply_nss_chains_vdev_init_req() - Apply NSS/chains config in disconnected state
+ * @link_info: Link info pointer in HDD adapter
+ * @req: requested NSS/chains config (resolved in place against hw limits)
+ *
+ * Common helper for the disconnect-state NSS update path shared by
+ * hdd_config_vendor_nss_chains() and hdd_update_sta_nss_in_disconnect().
+ * Validates the request against psoc limits, writes to vdev ini_cfg and
+ * dynamic_cfg, and refreshes user_nss_ctx so that hdd_store_nss_chains_cfg_in_vdev()
+ * at the next connect-start uses the correct value instead of startup_cfg.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+hdd_apply_nss_chains_vdev_init_req(struct wlan_hdd_link_info *link_info,
+				   struct wlan_mlme_nss_chains *req);
+
+/**
+ * hdd_fill_vdev_init_nss_chains_limits() - Fetch per-mode NSS/chains limits
+ * @link_info: Link info pointer in HDD adapter
+ * @nss_chains_limits: output struct to fill
+ * @src: config source (global or startup)
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+hdd_fill_vdev_init_nss_chains_limits(
+				struct wlan_hdd_link_info *link_info,
+				struct wlan_mlme_nss_chains *nss_chains_limits,
+				enum wlan_mlme_cfg_nss_src src);
+
+/**
+ * hdd_resolve_non_force_nss_chains_fields() - Resolve unset NSS/chain fields
+ * @link_info: Link info pointer in HDD adapter
+ * @req: user request struct (updated in place)
+ * @limits: per-mode limits struct
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+hdd_resolve_non_force_nss_chains_fields(struct wlan_hdd_link_info *link_info,
+					struct wlan_mlme_nss_chains *req,
+					struct wlan_mlme_nss_chains *limits);
+
+/**
+ * hdd_update_vdev_nss_chains_config() - Propagate NSS/chains config to vdev
+ * @link_info: Link info pointer in HDD adapter
+ * @set_ies: whether to update per-band IEs
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+hdd_update_vdev_nss_chains_config(struct wlan_hdd_link_info *link_info,
+				  bool set_ies);
+#endif /* end of file */

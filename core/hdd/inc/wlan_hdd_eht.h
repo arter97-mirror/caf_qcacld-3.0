@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023,2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -70,6 +70,29 @@ void wlan_hdd_check_11be_support(struct hdd_beacon_data *beacon,
  */
 void hdd_update_wiphy_eht_cap(struct hdd_context *hdd_ctx);
 
+#if defined(WLAN_FEATURE_MULTI_LINK_SAP) && \
+    defined(CFG80211_IFTYPE_EXT_CAPAB_MLO_CAPS)
+/**
+ * hdd_update_wiphy_mlo_sap_cap() - set MLO SAP EML/MLD caps in wiphy
+ * @hdd_ctx: HDD context
+ *
+ * Populate wiphy->iftype_ext_capab for NL80211_IFTYPE_AP with the correct
+ * mld_capa_and_ops so hostapd can advertise max simultaneous links in the
+ * Multi-Link Element.  If wifi_pos (RTT/11AZ) already registered an AP
+ * entry, the EML/MLD fields are patched into that entry instead of
+ * replacing the pointer, so both capability sets coexist.
+ *
+ * Must be called after wlan_wifi_pos_cfg80211_set_wiphy_ext_feature().
+ *
+ * Return: None
+ */
+void hdd_update_wiphy_mlo_sap_cap(struct hdd_context *hdd_ctx);
+#else
+static inline void hdd_update_wiphy_mlo_sap_cap(struct hdd_context *hdd_ctx)
+{
+}
+#endif
+
 /**
  * wlan_hdd_get_mlo_link_id() - get link id and number of links
  * @beacon: beacon IE buffer
@@ -120,6 +143,10 @@ void hdd_update_wiphy_eht_cap(struct hdd_context *hdd_ctx)
 {
 }
 
+static inline void hdd_update_wiphy_mlo_sap_cap(struct hdd_context *hdd_ctx)
+{
+}
+
 static inline int
 hdd_set_11be_rate_code(struct hdd_adapter *adapter, uint16_t rate_code)
 {
@@ -148,9 +175,9 @@ void wlan_hdd_fill_os_eht_rateflags(struct rate_info *os_rate,
  *
  * Fill out os ETH MCS rate flag according to preamble.
  *
- * Return: none
+ * Return: true if preamble is EHT, false otherwise
  */
-void
+bool
 wlan_hdd_refill_os_eht_rateflags(struct rate_info *os_rate, uint8_t preamble);
 
 /**
@@ -165,9 +192,10 @@ wlan_hdd_refill_os_eht_rateflags(struct rate_info *os_rate, uint8_t preamble);
 void
 wlan_hdd_refill_os_eht_bw(struct rate_info *os_rate, enum rx_tlv_bw bw);
 #else
-static inline void
+static inline bool
 wlan_hdd_refill_os_eht_rateflags(struct rate_info *os_rate, uint8_t preamble)
 {
+	return false;
 }
 
 static inline void

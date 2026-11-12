@@ -494,6 +494,12 @@ static void pmo_core_disable_runtime_pm_offloads(struct wlan_objmgr_psoc *psoc)
 	uint8_t vdev_id;
 	struct wlan_objmgr_vdev *vdev;
 
+	/* Enable path skips SET; skip RESET to keep paths symmetric. */
+	if (pmo_core_is_wow_optimization_enabled(psoc)) {
+		pmo_debug_rl("wow enhanced cap enabled- skip runtime action frame reset");
+		return;
+	}
+
 	/* Iterate through VDEV list */
 	for (vdev_id = 0; vdev_id < WLAN_UMAC_PSOC_MAX_VDEVS; vdev_id++) {
 		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
@@ -764,6 +770,47 @@ out:
 }
 
 /**
+ * pmo_core_set_tbtt_nack_rtpm_delay() - Set TBTT nack flag on WoW nack
+ * @psoc: objmgr psoc handle
+ *
+ * When FW nacks WoW suspend due to proximity to a TBTT event, iterate
+ * through all up STA vdevs and, if a qualifying vdev is found, set a
+ * flag so the RTPM autosuspend delay can be shortened by the caller
+ * once this suspend attempt (and any WMI traffic it generates) has
+ * fully unwound.
+ *
+ * Return: none
+ */
+static void
+pmo_core_set_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc)
+{
+	uint8_t vdev_id;
+	struct wlan_objmgr_vdev *vdev;
+	struct pmo_psoc_priv_obj *psoc_ctx = pmo_psoc_get_priv(psoc);
+
+	for (vdev_id = 0; vdev_id < WLAN_UMAC_PSOC_MAX_VDEVS; vdev_id++) {
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+							     WLAN_PMO_ID);
+		if (!vdev)
+			continue;
+
+		if (QDF_IS_STATUS_ERROR(wlan_vdev_is_up(vdev))) {
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+			continue;
+		}
+
+		if (PMO_VDEV_IN_STA_MODE(pmo_core_get_vdev_op_mode(vdev)) &&
+		    pmo_core_get_vdev_beacon_interval(vdev) >= 100) {
+			pmo_core_set_tbtt_nack(psoc_ctx, true);
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+			break;
+		}
+
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+	}
+}
+
+/**
  * pmo_core_enable_wow_in_fw() - enable wow in fw
  * @psoc: objmgr psoc handle
  * @psoc_ctx: pmo psoc private ctx
@@ -788,6 +835,7 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 	hif_ctx = pmo_core_psoc_get_hif_handle(psoc);
 	qdf_event_reset(&psoc_ctx->wow.target_suspend);
 	pmo_core_set_wow_nack(psoc_ctx, false, 0);
+	pmo_core_set_tbtt_nack(psoc_ctx, false);
 	host_credits = pmo_tgt_psoc_get_host_credits(psoc);
 	wmi_pending_cmds = pmo_tgt_psoc_get_pending_cmnds(psoc);
 	pmo_debug("Credits:%d; Pending_Cmds: %d",
@@ -916,9 +964,11 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 
 	if (pmo_core_get_wow_nack(psoc_ctx)) {
 		reason_code = pmo_core_get_wow_reason_code(psoc_ctx);
-		pmo_err("FW not ready to WOW reason code: %d", reason_code);
+		pmo_info("FW not ready to WOW reason code: %d", reason_code);
 		pmo_tgt_update_target_suspend_flag(psoc, false);
 		status = QDF_STATUS_E_AGAIN;
+		if (reason_code == WMI_WOW_NON_ACK_REASON_CLOSE_TO_TBTT)
+			pmo_core_set_tbtt_nack_rtpm_delay(psoc);
 		goto out;
 	}
 
@@ -1319,6 +1369,25 @@ out:
 	return status;
 }
 
+void pmo_core_psoc_apply_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc)
+{
+	struct pmo_psoc_priv_obj *psoc_ctx;
+
+	if (!psoc) {
+		pmo_err("psoc is NULL");
+		return;
+	}
+
+	psoc_ctx = pmo_psoc_get_priv(psoc);
+	if (!psoc_ctx) {
+		pmo_err("psoc_ctx is NULL");
+		return;
+	}
+
+	if (pmo_core_get_tbtt_nack(psoc_ctx))
+		hif_rtpm_set_wow_tbtt_nack_delay(WOW_TBTT_NACK_RETRY_RTPM_DELAY);
+}
+
 QDF_STATUS pmo_core_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 					    pmo_pld_auto_resume_cb pld_cb)
 {
@@ -1486,6 +1555,8 @@ QDF_STATUS pmo_core_psoc_send_host_wakeup_ind_to_fw(
 		hif_set_ep_vote_access(hif_ctx,
 				       HIF_EP_VOTE_DP_ACCESS,
 				       HIF_EP_VOTE_ACCESS_ENABLE);
+		if (psoc_ctx->wow_deferred_wakeup_cb)
+			psoc_ctx->wow_deferred_wakeup_cb(psoc);
 	}
 out:
 	return status;

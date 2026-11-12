@@ -195,10 +195,14 @@ struct dp_affn_override_params {
  * @is_direct_link_enabled: indicates whether direct link is enabled or not
  * @wlm_rx_aggr_control: Control Rx aggregation based on WLM state
  * @is_load_balance_enabled: indicates whether load balance is enabled or not
+ * @lb_cpumask_override: load balance CPU mask override bitmask
  * @is_flow_balance_enabled: indicates whether flow balance is enabled or not
- * @stc_enable: indicates whether STC feature is enabled or not
+ * @stc_enable: STC enable bitmask (bit0=feature enable, bit7=skip prealloc)
  * @stc_rtpm_control: Indicates whether STC should control RTPM suspend
  * @dp_irq_affinity_mask: DP IRQ affinity mask (0 for disable)
+ * @dp_rx_intr_cpumask: CPU mask for static RX interrupt affinity
+ * @dp_tx_comp_intr_cpumask: CPU mask for static TX completion interrupt
+ * affinity
  * @dp_rx_thread_affinity_mask: DP rx thread affinity mask (o for disable)
  * @is_ndp_bw_flow_ctrl_enabled: Indicates whether NDP bw flow ctrl is enabled
  * @haps_config: Store the HAPS power save config
@@ -292,15 +296,20 @@ struct wlan_dp_psoc_cfg {
 	bool wlm_rx_aggr_control;
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
 	bool is_load_balance_enabled;
+	uint32_t lb_cpumask_override;
 #endif
 #ifdef WLAN_DP_FLOW_BALANCE_SUPPORT
 	bool is_flow_balance_enabled;
 #endif
 #ifdef WLAN_DP_FEATURE_STC
-	bool stc_enable;
+	uint8_t stc_enable;
 	bool stc_rtpm_control;
 #endif
 	uint32_t dp_irq_affinity_mask;
+#ifdef FEATURE_STATIC_IRQ_AFFINITY
+	uint32_t dp_rx_intr_cpumask;
+	uint32_t dp_tx_comp_intr_cpumask;
+#endif
 	uint32_t dp_rx_thread_affinity_mask;
 #ifdef NDP_TX_BW_FLOW_CTRL
 	bool is_ndp_bw_flow_ctrl_enabled;
@@ -703,6 +712,7 @@ struct fse_cache_flush_history {
  * @add_tcp_flow_to_fst: Add tcp flow to the FST table
  * @fisa_initialized: flag to check FISA initialization status
  * @is_fisa_aggr_enabled: flag to check FISA aggregation enable/disable
+ * @rr_ring_id: Round-robin REO ring cursor for new flow assignment
  */
 struct dp_rx_fst {
 	uint8_t *base;
@@ -744,6 +754,7 @@ struct dp_rx_fst {
 	bool add_tcp_flow_to_fst;
 	bool fisa_initialized;
 	bool is_fisa_aggr_enabled;
+	uint8_t rr_ring_id;
 };
 
 /**
@@ -815,6 +826,7 @@ struct dp_rx_fst {
  * @ipv4_addr: IPv4 address
  * @haps_ctx: HAPS context
  * @tdls_link_up: Is tdls link up
+ * @dhcp_ltxid: Last DHCP tx packet transaction id
  */
 struct wlan_dp_intf {
 	struct wlan_dp_psoc_context *dp_ctx;
@@ -912,6 +924,7 @@ struct wlan_dp_intf {
 	struct dp_haps haps_ctx;
 #endif
 	int tdls_link_up;
+	uint32_t dhcp_ltxid;
 };
 
 #define WLAN_DP_LINK_MAGIC 0x5F44505F4C494E4B	/* "_DP_LINK" in ASCII */
@@ -980,6 +993,38 @@ struct dp_direct_link_context {
 
 #ifdef WLAN_DP_FEATURE_STC
 struct wlan_dp_stc;
+
+/**
+ * enum wlan_dp_stc_state - STC runtime state machine states
+ * @DP_STC_STATE_STOPPED:  STC fully stopped; pdev up, waiting for START cmd
+ * @DP_STC_STATE_STARTED:  STC fully running
+ * @DP_STC_STATE_STARTING: Start work is scheduled or executing
+ * @DP_STC_STATE_STOPPING: Stop work is scheduled or executing
+ */
+enum wlan_dp_stc_state {
+	DP_STC_STATE_STOPPED  = 0,
+	DP_STC_STATE_STARTED  = 1,
+	DP_STC_STATE_STARTING = 2,
+	DP_STC_STATE_STOPPING = 3,
+};
+
+/**
+ * struct wlan_dp_stc_ctx - STC runtime context, always present in dp_ctx
+ * @state: atomic state machine, see enum wlan_dp_stc_state
+ * @stc_allowed: 2-bit vote field; bit0=known caller vote,
+ *               bit1=other caller vote.
+ *               STC runs only when both bits are set.
+ *               Initialised with bit1 set at psoc create (other caller
+ *               pre-approved). Preserved across pdev detach and SSR.
+ * @stc_state_work: deferred work item for start/stop operations
+ * @dp_stc: STC module context; NULL when STC is stopped
+ */
+struct wlan_dp_stc_ctx {
+	qdf_atomic_t state;
+	uint8_t stc_allowed;
+	qdf_work_t stc_state_work;
+	struct wlan_dp_stc *dp_stc;
+};
 #endif
 
 /**
@@ -1063,7 +1108,7 @@ struct wlan_dp_stc;
  * @svc_ctx: service class context
  * @lb_data: wlan load balance data structure
  * @cpuhp_event_handle: event handle for cpu hotplug
- * @dp_stc: STC context
+ * @stc_ctx: STC runtime state context
  * @spm_ctx: Servicy policy manager context
  * @gl_flow_recs: Global Tx flow table for all dp_interfaces
  * @o_flow_rec_freelist: Flow records freelist
@@ -1194,7 +1239,7 @@ struct wlan_dp_psoc_context {
 	struct qdf_cpuhp_handler *cpuhp_event_handle;
 #endif
 #ifdef WLAN_DP_FEATURE_STC
-	struct wlan_dp_stc *dp_stc;
+	struct wlan_dp_stc_ctx stc_ctx;
 #endif
 #if defined(WLAN_FEATURE_SAWFISH) || defined(WLAN_DP_FEATURE_STC)
 	struct wlan_dp_spm_context *spm_ctx;
@@ -1207,8 +1252,8 @@ struct wlan_dp_psoc_context {
 	uint32_t monitor_flag;
 	qdf_cpu_mask rx_thread_cpu_mask;
 
-	struct cpufreq_policy *cpufreq_pol[NR_CPUS];
-	struct freq_qos_request freq_qos_max_req[NR_CPUS];
+	struct cpufreq_policy *cpufreq_pol[QDF_MAX_AVAILABLE_CPU];
+	struct freq_qos_request freq_qos_max_req[QDF_MAX_AVAILABLE_CPU];
 };
 
 /**

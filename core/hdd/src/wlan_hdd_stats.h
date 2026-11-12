@@ -503,6 +503,23 @@ int wlan_hdd_cfg80211_connected_chan_stats_req(struct wiphy *wiphy,
 					       const void *data,
 					       int data_len);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21) && \
+	LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0))
+/**
+ * wlan_hdd_cfg80211_get_station() - get station statistics
+ * @wiphy: Pointer to wiphy
+ * @wdev: Pointer to wireless device
+ * @mac: Pointer to mac
+ * @sinfo: Pointer to station info
+ *
+ * Return: 0 for success, non-zero for failure
+ */
+int wlan_hdd_cfg80211_get_station(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  const uint8_t *mac,
+				  struct station_info *sinfo);
+#else
 /**
  * wlan_hdd_cfg80211_get_station() - get station statistics
  * @wiphy: Pointer to wiphy
@@ -521,7 +538,26 @@ int wlan_hdd_cfg80211_get_station(struct wiphy *wiphy,
 				  struct net_device *dev, uint8_t *mac,
 				  struct station_info *sinfo);
 #endif
+#endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21) && \
+	LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0))
+/**
+ * wlan_hdd_cfg80211_dump_station() - dump station statistics
+ * @wiphy: Pointer to wiphy
+ * @wdev: Pointer to wireless device
+ * @idx: variable to determine whether to get stats or not
+ * @mac: Pointer to mac
+ * @sinfo: Pointer to station info
+ *
+ * Return: 0 for success, non-zero for failure
+ */
+int wlan_hdd_cfg80211_dump_station(struct wiphy *wiphy,
+				   struct wireless_dev *wdev,
+				   int idx, u8 *mac,
+				   struct station_info *sinfo);
+#else
 /**
  * wlan_hdd_cfg80211_dump_station() - dump station statistics
  * @wiphy: Pointer to wiphy
@@ -533,9 +569,10 @@ int wlan_hdd_cfg80211_get_station(struct wiphy *wiphy,
  * Return: 0 for success, non-zero for failure
  */
 int wlan_hdd_cfg80211_dump_station(struct wiphy *wiphy,
-				struct net_device *dev,
-				int idx, u8 *mac,
-				struct station_info *sinfo);
+				   struct net_device *dev,
+				   int idx, u8 *mac,
+				   struct station_info *sinfo);
+#endif
 
 struct net_device_stats *hdd_get_stats(struct net_device *dev);
 
@@ -1104,4 +1141,14 @@ hdd_cstats_log_ndi_create_req_evt(struct wlan_objmgr_vdev *vdev,
  */
 void wlan_hdd_fill_rate_info(struct hdd_fw_txrx_stats *txrx_stats,
 			     struct peer_stats_info_ext_event *peer_info);
+
+/**
+ * hdd_is_sta_key_exchange_in_progress() - Check if STA/P2P CLI 4-way handshake
+ *   is in progress on the given link
+ * @link_info: HDD link info pointer
+ *
+ * Return: true if key exchange is in progress, false otherwise
+ */
+bool hdd_is_sta_key_exchange_in_progress(struct wlan_hdd_link_info *link_info);
+
 #endif /* end #if !defined(WLAN_HDD_STATS_H) */

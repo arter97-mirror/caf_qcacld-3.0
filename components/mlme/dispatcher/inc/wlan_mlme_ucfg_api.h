@@ -232,6 +232,40 @@ QDF_STATUS ucfg_mlme_set_ht_cap_info(struct wlan_objmgr_psoc *psoc,
 	return wlan_mlme_set_ht_cap_info(psoc, ht_cap_info);
 }
 
+/**
+ * ucfg_mlme_get_ht_rx_stbc_orig() - Get the original(target/ini resolved)
+ * HT RX STBC capability, unaffected by runtime rx_stbc toggles
+ * @psoc: pointer to psoc object
+ * @value: pointer to the value which will be filled for the caller
+ *
+ * Inline UCFG API to be used by HDD/OSIF callers
+ *
+ * Return: QDF Status
+ */
+static inline
+QDF_STATUS ucfg_mlme_get_ht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc,
+					 bool *value)
+{
+	return wlan_mlme_get_ht_rx_stbc_orig(psoc, value);
+}
+
+/**
+ * ucfg_mlme_set_ht_rx_stbc_orig() - Set the original(target/ini resolved)
+ * HT RX STBC capability
+ * @psoc: pointer to psoc object
+ * @value: data to be set
+ *
+ * Inline UCFG API to be used by HDD/OSIF callers
+ *
+ * Return: QDF Status
+ */
+static inline
+QDF_STATUS ucfg_mlme_set_ht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc,
+					 bool value)
+{
+	return wlan_mlme_set_ht_rx_stbc_orig(psoc, value);
+}
+
 static inline
 QDF_STATUS ucfg_disable_dynamic_smps(struct wlan_objmgr_psoc *psoc)
 {
@@ -2544,6 +2578,22 @@ ucfg_mlme_cfg_get_vht_rx_stbc(struct wlan_objmgr_psoc *psoc, bool *value)
 }
 
 /**
+ * ucfg_mlme_cfg_get_vht_rx_stbc_orig() - gets the original(target/ini
+ * resolved) vht rx stbc capability, unaffected by runtime rx_stbc toggles
+ * @psoc: psoc context
+ * @value: pointer to get required data
+ *
+ * Inline UCFG API to be used by HDD/OSIF callers
+ *
+ * Return: QDF_STATUS_SUCCESS or QDF_STATUS_FAILURE
+ */
+static inline QDF_STATUS
+ucfg_mlme_cfg_get_vht_rx_stbc_orig(struct wlan_objmgr_psoc *psoc, bool *value)
+{
+	return wlan_mlme_cfg_get_vht_rx_stbc_orig(psoc, value);
+}
+
+/**
  * ucfg_mlme_cfg_set_vht_tx_bfee_ant_supp() - sets vht Beamformee antenna
  * support cap into cfg item
  * @psoc: psoc context
@@ -2970,6 +3020,31 @@ ucfg_mlme_update_dynamic_nss_chains_support(struct wlan_objmgr_psoc *psoc,
 					    bool val)
 {
 	return wlan_mlme_cfg_set_dynamic_nss_chains_support(psoc, val);
+}
+
+/**
+ * ucfg_mlme_fetch_psoc_nss_chain_params_for_mode() - fill nss/chains config
+ * for mode
+ * @psoc: psoc context
+ * @mode_ini_cfg: output nss/chains config
+ * @device_mode: vdev operating mode
+ * @rf_chains_supported: max rf chains supported by fw/hw
+ * @cfg_src: source config to use
+ *
+ * Return: QDF_STATUS_SUCCESS or QDF_STATUS_FAILURE
+ */
+static inline QDF_STATUS
+ucfg_mlme_fetch_psoc_nss_chain_params_for_mode(struct wlan_objmgr_psoc *psoc,
+					       struct wlan_mlme_nss_chains *mode_ini_cfg,
+					       enum QDF_OPMODE device_mode,
+					       uint8_t rf_chains_supported,
+					       enum wlan_mlme_cfg_nss_src cfg_src)
+{
+	return wlan_mlme_fetch_psoc_nss_chain_params_for_mode(psoc,
+							      mode_ini_cfg,
+							      device_mode,
+							      rf_chains_supported,
+							      cfg_src);
 }
 
 /**
@@ -4113,6 +4188,13 @@ QDF_STATUS ucfg_mlme_cfg_get_enable_ul_ofdm(struct wlan_objmgr_psoc *psoc,
 {
 	return wlan_mlme_cfg_get_enable_ul_ofdm(psoc, value);
 }
+#else
+static inline
+QDF_STATUS ucfg_mlme_cfg_get_he_caps(struct wlan_objmgr_psoc *psoc,
+				     tDot11fIEhe_cap *he_cap)
+{
+	return QDF_STATUS_SUCCESS;
+}
 #endif
 
 #ifdef WLAN_FEATURE_11BE
@@ -4228,6 +4310,34 @@ QDF_STATUS ucfg_mlme_cfg_get_uhr_caps(struct wlan_objmgr_psoc *psoc,
 				      struct wlan_mlme_uhr_caps *uhr_cap)
 {
 	return mlme_cfg_get_uhr_caps(psoc, uhr_cap);
+}
+
+/**
+ * ucfg_mlme_cfg_get_uhr_caps_2g() - Get 2.4 GHz UHR capability info
+ * @psoc: pointer to psoc object
+ * @uhr_cap: Caps that needs to be filled.
+ *
+ * Return: QDF Status
+ */
+static inline
+QDF_STATUS ucfg_mlme_cfg_get_uhr_caps_2g(struct wlan_objmgr_psoc *psoc,
+					 struct wlan_mlme_uhr_caps *uhr_cap)
+{
+	return mlme_cfg_get_uhr_caps_2g(psoc, uhr_cap);
+}
+
+/**
+ * ucfg_mlme_cfg_get_uhr_caps_5g() - Get 5/6 GHz UHR capability info
+ * @psoc: pointer to psoc object
+ * @uhr_cap: Caps that needs to be filled.
+ *
+ * Return: QDF Status
+ */
+static inline
+QDF_STATUS ucfg_mlme_cfg_get_uhr_caps_5g(struct wlan_objmgr_psoc *psoc,
+					 struct wlan_mlme_uhr_caps *uhr_cap)
+{
+	return mlme_cfg_get_uhr_caps_5g(psoc, uhr_cap);
 }
 #endif
 
@@ -6132,5 +6242,85 @@ ucfg_mlme_set_p2p_gc_keep_awake_during_noa(struct wlan_objmgr_psoc *psoc,
 {
 	return wlan_mlme_set_p2p_gc_keep_awake_during_noa(psoc, value);
 }
+/*
+ * ucfg_mlme_set_dar_config_bitmap() - ucfg wrapper for mlme API
+ * @psoc: pointer to psoc object
+ * @vdev_id: Vdev id on which the DAR is configured
+ * @bitmap: DAR feature bitmap
+ *
+ * Return: QDF Status
+ */
+static inline QDF_STATUS
+ucfg_mlme_set_dar_config_bitmap(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+				uint32_t bitmap)
+{
+	return wlan_mlme_set_dar_config_bitmap(psoc, vdev_id, bitmap);
+}
+
+/*
+ * ucfg_mlme_get_dar_config_bitmap() - ucfg wrapper for mlme API
+ * @psoc: pointer to psoc object
+ * @vdev_id: Vdev id on which the DAR is configured
+ * @bitmap: Buffer to get DAR feature bitmap
+ *
+ * Return: QDF Status
+ */
+static inline QDF_STATUS
+ucfg_mlme_get_dar_config_bitmap(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+				uint32_t *bitmap)
+{
+	return wlan_mlme_get_dar_config_bitmap(psoc, vdev_id, bitmap);
+}
+
+/**
+ * ucfg_mlme_get_enable_social_channels_on_2g_disable() - get social
+ * channels on 2 GHz band disable support info
+ * @psoc: pointer to psoc object
+ * @value: social channels on 2 GHz band disable flag pointer
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+ucfg_mlme_get_enable_social_channels_on_2g_disable(
+		struct wlan_objmgr_psoc *psoc, bool *value);
+
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/*
+ * ucfg_mlme_set_security_profile_support() - Set Security Profile support
+ * @psoc: psoc object
+ * @val: Security Profile element support
+ *
+ * Return: QDF STATUS
+ */
+QDF_STATUS
+ucfg_mlme_set_security_profile_support(struct wlan_objmgr_psoc *psoc,
+				       bool val);
+
+/*
+ * ucfg_mlme_get_security_profile_support() - Get Security Profile support
+ * @psoc: psoc object
+ * @val: pointer to uhr security profile support
+ *
+ * Return: QDF STATUS
+ */
+QDF_STATUS
+ucfg_mlme_get_security_profile_support(struct wlan_objmgr_psoc *psoc,
+				       bool *val);
+#else
+static inline QDF_STATUS
+ucfg_mlme_set_security_profile_support(struct wlan_objmgr_psoc *psoc,
+				       bool val)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+ucfg_mlme_get_security_profile_support(struct wlan_objmgr_psoc *psoc,
+				       bool *val)
+{
+	*val = false;
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_SECURITY_PROFILE */
 
 #endif /* _WLAN_MLME_UCFG_API_H_ */

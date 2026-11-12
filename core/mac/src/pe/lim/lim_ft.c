@@ -343,7 +343,15 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
  */
 static uint8_t lim_convert_phymode_to_dot11mode(enum wlan_phymode phymode)
 {
+#ifdef WLAN_FEATURE_11BN
+	if (IS_WLAN_PHYMODE_UHR(phymode))
+		return MLME_DOT11_MODE_11BN;
+#endif
 
+#ifdef WLAN_FEATURE_11BE
+	if (IS_WLAN_PHYMODE_EHT(phymode))
+		return MLME_DOT11_MODE_11BE;
+#endif
 	if (IS_WLAN_PHYMODE_HE(phymode))
 		return MLME_DOT11_MODE_11AX;
 
@@ -352,11 +360,6 @@ static uint8_t lim_convert_phymode_to_dot11mode(enum wlan_phymode phymode)
 
 	if (IS_WLAN_PHYMODE_HT(phymode))
 		return MLME_DOT11_MODE_11N;
-
-#ifdef WLAN_FEATURE_11BE
-	if (IS_WLAN_PHYMODE_EHT(phymode))
-		return MLME_DOT11_MODE_11BE;
-#endif
 
 	if (phymode == WLAN_PHYMODE_11G)
 		return MLME_DOT11_MODE_11G;
@@ -398,6 +401,16 @@ static uint8_t lim_calculate_dot11_mode(struct mac_context *mac_ctx,
 		new_dot11_mode = MLME_DOT11_MODE_11A;
 
 	switch (self_dot11_mode) {
+	case MLME_DOT11_MODE_11BN:
+	case MLME_DOT11_MODE_11BN_ONLY:
+		if (bcn->uhr_op.present)
+			return MLME_DOT11_MODE_11BN;
+		fallthrough;
+	case MLME_DOT11_MODE_11BE:
+	case MLME_DOT11_MODE_11BE_ONLY:
+		if (bcn->eht_cap.present)
+			return MLME_DOT11_MODE_11BE;
+		fallthrough;
 	case MLME_DOT11_MODE_11AX:
 	case MLME_DOT11_MODE_11AX_ONLY:
 	case MLME_DOT11_MODE_ALL:
@@ -535,7 +548,8 @@ static QDF_STATUS lim_fill_session_power_info(
 						mac,
 						ft_session,
 						pbssDescription->chan_freq,
-						&power_type_6g);
+						&power_type_6g,
+						false);
 		if (QDF_IS_STATUS_ERROR(status))
 			return status;
 
@@ -601,6 +615,7 @@ QDF_STATUS lim_fill_ft_session(struct mac_context *mac,
 	uint8_t cb_mode;
 	QDF_STATUS status;
 	tDot11fBeaconIEs *bcn_ies = &bss_desc->bcn_ies;
+	struct cm_roam_values_copy config = {};
 
 	/* Retrieve the session that was already created and update the entry */
 	ft_session->limWmeEnabled = pe_session->limWmeEnabled;
@@ -791,6 +806,14 @@ QDF_STATUS lim_fill_ft_session(struct mac_context *mac,
 		mac->mlme_cfg->ht_caps.enable_smps,
 		mac->mlme_cfg->ht_caps.smps,
 		ft_session->supported_nss_1x1);
+
+	if (bss_desc->adaptive_11r_ap)
+		ft_session->is_adaptive_11r_connection =
+			wlan_get_adaptive_11r_enabled(&mac->mlme_cfg->lfr);
+
+	config.bool_value = ft_session->is_adaptive_11r_connection;
+	wlan_cm_roam_cfg_set_value(mac->psoc, ft_session->vdev_id,
+				   ADAPTIVE_11R_CONNECTION, &config);
 
 	return QDF_STATUS_SUCCESS;
 }

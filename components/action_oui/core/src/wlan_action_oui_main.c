@@ -46,6 +46,11 @@ action_oui_allocate(struct action_oui_psoc_priv *psoc_priv)
 	uint32_t j;
 
 	for (i = 0; i < ACTION_OUI_MAXIMUM_ID; i++) {
+		if (!wlan_action_oui_id_valid(i)) {
+			psoc_priv->oui_priv[i] = NULL;
+			continue;
+		}
+
 		oui_priv = qdf_mem_malloc(sizeof(*oui_priv));
 		if (!oui_priv) {
 			action_oui_err("Mem alloc failed for oui_priv id: %u",
@@ -59,6 +64,7 @@ action_oui_allocate(struct action_oui_psoc_priv *psoc_priv)
 		psoc_priv->oui_priv[i] = oui_priv;
 	}
 
+	psoc_priv->state = ACTION_OUI_INIT;
 	return QDF_STATUS_SUCCESS;
 
 free_mem:
@@ -72,6 +78,7 @@ free_mem:
 		psoc_priv->oui_priv[j] = NULL;
 	}
 
+	psoc_priv->state = ACTION_OUI_DEINIT;
 	return QDF_STATUS_E_NOMEM;
 }
 
@@ -99,6 +106,10 @@ action_oui_destroy(struct action_oui_psoc_priv *psoc_priv)
 	psoc_priv->host_only_extensions = 0;
 
 	for (i = 0; i < ACTION_OUI_MAXIMUM_ID; i++) {
+		/* Only destroy if it's a valid action OUI ID */
+		if (!wlan_action_oui_id_valid(i))
+			continue;
+
 		oui_priv = psoc_priv->oui_priv[i];
 		psoc_priv->oui_priv[i] = NULL;
 		if (!oui_priv)
@@ -126,14 +137,42 @@ action_oui_destroy(struct action_oui_psoc_priv *psoc_priv)
 		qdf_mem_free(oui_priv);
 		oui_priv = NULL;
 	}
+
+	psoc_priv->state = ACTION_OUI_DEINIT;
+}
+
+/**
+ * action_oui_get_nss_action_id() - Get NSS action ID based on list type
+ *
+ * This function reads the NSS list type configuration and returns the
+ * appropriate action ID (ALLOW or DISALLOW).
+ *
+ * Return: enum action_oui_id
+ */
+static enum action_oui_id action_oui_get_nss_action_id(void)
+{
+	uint32_t nss_list_type;
+
+	nss_list_type = cfg_default(CFG_ACTION_OUI_DEFAULT_NSS_LIST_TYPE);
+	if (nss_list_type == ACTION_OUI_NSS_LIST_ALLOWLIST)
+		return ACTION_OUI_ALLOW_NSS_GREATER_THAN_2;
+	else if (nss_list_type == ACTION_OUI_NSS_LIST_DENYLIST)
+		return ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2;
+
+	/* Default to allow if invalid */
+	return ACTION_OUI_ALLOW_NSS_GREATER_THAN_2;
 }
 
 static void action_oui_load_config(struct action_oui_psoc_priv *psoc_priv)
 {
 	struct wlan_objmgr_psoc *psoc = psoc_priv->psoc;
+	enum action_oui_id nss_action_id;
 
 	psoc_priv->is_action_oui_v2_enabled =
 		wlan_action_oui_v2_enabled(psoc_priv->psoc);
+
+	/* Get NSS action ID based on list type configuration */
+	nss_action_id = action_oui_get_nss_action_id();
 
 	qdf_str_lcopy(psoc_priv->action_oui_str[ACTION_OUI_CONNECT_1X1],
 		      cfg_get(psoc, CFG_ACTION_OUI_CONNECT_1X1),
@@ -206,10 +245,22 @@ static void action_oui_load_config(struct action_oui_psoc_priv *psoc_priv)
 			[ACTION_OUI_RESTRICT_SLO],
 		      cfg_get(psoc, CFG_ACTION_OUI_RESTRICT_SLO),
 		      ACTION_OUI_MAX_STR_LEN);
-	qdf_str_lcopy(psoc_priv->action_oui_str
-			[ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ],
-		      cfg_get(psoc, CFG_ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ),
-		      ACTION_OUI_MAX_STR_LEN);
+	if (psoc_priv->is_action_oui_v2_enabled) {
+		qdf_str_lcopy(psoc_priv->action_oui_str
+			        [ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ],
+			      cfg_get(psoc,
+				      CFG_ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ_V2),
+			      ACTION_OUI_MAX_STR_LEN);
+		psoc_priv->is_action_oui_v2_used
+			[ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ] = true;
+	} else {
+		qdf_str_lcopy(psoc_priv->action_oui_str
+			        [ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ],
+			      cfg_get(psoc,
+				      CFG_ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ),
+			      ACTION_OUI_MAX_STR_LEN);
+	}
+
 	qdf_str_lcopy(psoc_priv->action_oui_str[ACTION_OUI_DISABLE_BFORMEE],
 		      cfg_get(psoc, CFG_ACTION_OUI_DISABLE_BFORMEE),
 			      ACTION_OUI_MAX_STR_LEN);
@@ -239,7 +290,13 @@ static void action_oui_load_config(struct action_oui_psoc_priv *psoc_priv)
 		      [ACTION_OUI_EARLY_RX],
 		      cfg_get(psoc, CFG_ACTION_OUI_EARLY_RX),
 		      ACTION_OUI_MAX_STR_LEN);
-
+	qdf_str_lcopy(psoc_priv->action_oui_str
+		      [ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE],
+		      cfg_get(psoc, CFG_ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE),
+		      ACTION_OUI_MAX_STR_LEN);
+	qdf_str_lcopy(psoc_priv->action_oui_str[nss_action_id],
+		      cfg_default(CFG_ACTION_OUI_DEFAULT_NSS_LIST),
+		      ACTION_OUI_MAX_STR_LEN);
 	if (psoc_priv->is_action_oui_v2_enabled) {
 		qdf_str_lcopy(psoc_priv->action_oui_str
 			      [ACTION_OUI_DISABLE_DYNAMIC_SMPS],
@@ -276,6 +333,10 @@ static void action_oui_parse_config(struct wlan_objmgr_psoc *psoc)
 		return;
 	}
 	for (id = 0; id < ACTION_OUI_MAXIMUM_ID; id++) {
+		/* Only parse for valid action OUI IDs */
+		if (!wlan_action_oui_id_valid(id))
+			continue;
+
 		str = psoc_priv->action_oui_str[id];
 		if (!qdf_str_len(str))
 			continue;
@@ -321,6 +382,9 @@ static QDF_STATUS action_oui_send_config(struct wlan_objmgr_psoc *psoc)
 	}
 
 	for (id = 0; id < ACTION_OUI_MAXIMUM_ID; id++) {
+		if (!wlan_action_oui_id_valid(id))
+			continue;
+
 		if (id >= ACTION_OUI_HOST_ONLY)
 			continue;
 		if (id == ACTION_OUI_CONNECT_1X1 &&
@@ -329,7 +393,7 @@ static QDF_STATUS action_oui_send_config(struct wlan_objmgr_psoc *psoc)
 		}
 		status = action_oui_send(psoc_priv, id);
 		if (!QDF_IS_STATUS_SUCCESS(status))
-			action_oui_err("Failed to send: %u", id);
+			action_oui_debug("Failed to send: %u", id);
 	}
 
 exit:
@@ -361,6 +425,7 @@ action_oui_psoc_create_notification(struct wlan_objmgr_psoc *psoc, void *arg)
 	target_if_action_oui_register_tx_ops(&psoc_priv->tx_ops);
 	psoc_priv->psoc = psoc;
 	psoc_priv->action_oui_enable = cfg_get(psoc, CFG_ENABLE_ACTION_OUI);
+	psoc_priv->state = ACTION_OUI_DEINIT;
 	action_oui_debug("psoc priv attached");
 	goto exit;
 free_psoc_priv:
@@ -398,30 +463,40 @@ exit:
 	return status;
 }
 
-void action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc)
+QDF_STATUS action_oui_psoc_enable(struct wlan_objmgr_psoc *psoc,
+				  bool load_default_config)
 {
 	struct action_oui_psoc_priv *psoc_priv;
-	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	ACTION_OUI_ENTER();
 
 	psoc_priv = action_oui_psoc_get_priv(psoc);
 	if (!psoc_priv) {
 		action_oui_err("psoc priv is NULL");
+		status = QDF_STATUS_E_INVAL;
 		goto exit;
 	}
 
-	action_oui_load_config(psoc_priv);
-
-	status = action_oui_allocate(psoc_priv);
-	if (!QDF_IS_STATUS_SUCCESS(status)) {
-		action_oui_err("Failed to alloc action_oui");
+	if (!psoc_priv->action_oui_enable) {
+		action_oui_debug("action_oui is not enable");
 		goto exit;
 	}
-	action_oui_parse_config(psoc);
+
+	if (load_default_config || psoc_priv->state == ACTION_OUI_DEINIT) {
+		action_oui_load_config(psoc_priv);
+
+		status = action_oui_allocate(psoc_priv);
+		if (!QDF_IS_STATUS_SUCCESS(status)) {
+			action_oui_err("Failed to alloc action_oui");
+			goto exit;
+		}
+		action_oui_parse_config(psoc);
+	}
 	action_oui_send_config(psoc);
 exit:
 	ACTION_OUI_EXIT();
+	return status;
 }
 
 void action_oui_psoc_disable(struct wlan_objmgr_psoc *psoc)
@@ -453,7 +528,7 @@ bool wlan_action_oui_search(struct wlan_objmgr_psoc *psoc,
 		goto exit;
 	}
 
-	if (action_id >= ACTION_OUI_MAXIMUM_ID) {
+	if (!wlan_action_oui_id_valid(action_id)) {
 		action_oui_err("Invalid action_oui id: %u", action_id);
 		goto exit;
 	}
@@ -470,9 +545,9 @@ exit:
 	return found;
 }
 
-QDF_STATUS
-wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
-			enum action_oui_id action_id)
+static QDF_STATUS
+__wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
+			  enum action_oui_id action_id)
 {
 	struct action_oui_priv *oui_priv;
 	struct action_oui_extension_priv *ext_priv;
@@ -480,13 +555,7 @@ wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
 	QDF_STATUS status;
 	qdf_list_node_t *node = NULL;
 
-	if (action_id >= ACTION_OUI_MAXIMUM_ID)
-		return QDF_STATUS_E_INVAL;
-
 	oui_priv = psoc_priv->oui_priv[action_id];
-	if (!oui_priv)
-		return QDF_STATUS_SUCCESS;
-
 	ext_list = &oui_priv->extension_list;
 	qdf_mutex_acquire(&oui_priv->extension_lock);
 	while (!qdf_list_empty(ext_list)) {
@@ -494,7 +563,8 @@ wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
 		if (!QDF_IS_STATUS_SUCCESS(status)) {
 			action_oui_err("Invalid delete in action: %u",
 				       oui_priv->id);
-			break;
+			qdf_mutex_release(&oui_priv->extension_lock);
+			return QDF_STATUS_E_FAILURE;
 		}
 		ext_priv = qdf_container_of(
 				node,
@@ -502,10 +572,13 @@ wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
 				item);
 		qdf_mem_free(ext_priv);
 		ext_priv = NULL;
-		if (psoc_priv->total_extensions)
-			psoc_priv->total_extensions--;
-		else
-			action_oui_err("unexpected total_extensions 0");
+
+		if (!wlan_action_oui_is_dynamic(oui_priv->id)) {
+			if (psoc_priv->total_extensions)
+				psoc_priv->total_extensions--;
+			else
+				action_oui_err("unexpected total_extensions 0");
+		}
 
 		if (action_id >= ACTION_OUI_HOST_ONLY) {
 			if (!psoc_priv->host_only_extensions)
@@ -519,6 +592,108 @@ wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
 	return QDF_STATUS_SUCCESS;
 }
 
+QDF_STATUS
+wlan_action_oui_cleanup(struct action_oui_psoc_priv *psoc_priv,
+			enum action_oui_id action_id)
+{
+	QDF_STATUS status;
+
+	if (!psoc_priv)
+		return QDF_STATUS_E_INVAL;
+
+	if (!wlan_action_oui_id_valid(action_id))
+		return QDF_STATUS_E_INVAL;
+
+	switch (action_id) {
+	case ACTION_OUI_ALLOW_NSS_GREATER_THAN_2:
+	case ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2:
+		/* Clear NSS allowlist*/
+		status = __wlan_action_oui_cleanup(
+					psoc_priv,
+					ACTION_OUI_ALLOW_NSS_GREATER_THAN_2);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			action_oui_debug("action oui cleanup failure for NSS allowlist");
+			return status;
+		}
+
+		/* Clear NSS denylist*/
+		status = __wlan_action_oui_cleanup(
+				     psoc_priv,
+				     ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			action_oui_debug("action oui cleanup failure for NSS denylist");
+			return status;
+		}
+		break;
+
+	default:
+		/* For other action OUI IDs, cleanup directly */
+		status = __wlan_action_oui_cleanup(psoc_priv, action_id);
+		break;
+	}
+
+	return status;
+}
+
+QDF_STATUS
+wlan_action_oui_restore_default_and_send(struct action_oui_psoc_priv *psoc_priv,
+					 enum action_oui_id action_id)
+{
+	QDF_STATUS status;
+
+	ACTION_OUI_ENTER();
+
+	if (!psoc_priv) {
+		action_oui_err("psoc_priv is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto exit;
+	}
+
+	if (!wlan_action_oui_id_valid(action_id)) {
+		action_oui_err("Invalid action_oui id: %u", action_id);
+		status = QDF_STATUS_E_INVAL;
+		goto exit;
+	}
+
+	/* First cleanup the action OUI configuration */
+	status = wlan_action_oui_cleanup(psoc_priv, action_id);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		action_oui_err("Failed to cleanup action_oui id: %u",
+			       action_id);
+		goto exit;
+	}
+
+	/* Parse the default list if it's not empty */
+	if (qdf_str_len(psoc_priv->action_oui_str[action_id]) > 0) {
+		status = action_oui_parse_string(
+					psoc_priv->psoc,
+					psoc_priv->action_oui_str[action_id],
+					action_id);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			action_oui_err("Failed to parse default list for action_oui id: %u",
+				       action_id);
+			goto exit;
+		}
+		action_oui_debug("Parsed default list for action_oui id: %u",
+				 action_id);
+	}
+
+	/* Then send the configuration to firmware */
+	if (action_id < ACTION_OUI_HOST_ONLY) {
+		status = action_oui_send(psoc_priv, action_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			action_oui_err("Failed to send action_oui id: %u",
+				       action_id);
+	} else {
+		action_oui_debug("action_oui id %u is host only, skip send",
+				 action_id);
+	}
+
+exit:
+	ACTION_OUI_EXIT();
+	return status;
+}
+
 bool wlan_action_oui_is_empty(struct wlan_objmgr_psoc *psoc,
 			      enum action_oui_id action_id)
 {
@@ -530,7 +705,7 @@ bool wlan_action_oui_is_empty(struct wlan_objmgr_psoc *psoc,
 		goto exit;
 	}
 
-	if (action_id >= ACTION_OUI_MAXIMUM_ID) {
+	if (!wlan_action_oui_id_valid(action_id)) {
 		action_oui_err("Invalid action_oui id: %u", action_id);
 		goto exit;
 	}
@@ -567,6 +742,28 @@ bool wlan_action_oui_v2_enabled(struct wlan_objmgr_psoc *psoc)
 		     target_if_get_action_oui_v2_cap(psoc_priv->psoc);
 
 	return v2_enabled;
+}
+
+bool
+wlan_is_nss_allowlist_denylist_config_supported(struct wlan_objmgr_psoc *psoc)
+{
+	if (!psoc) {
+		action_oui_err("Invalid psoc");
+		return false;
+	}
+
+	return target_if_get_nss_allowlist_denylist_cap(psoc);
+}
+
+bool
+wlan_is_ul_tx_beamformer_config_supported(struct wlan_objmgr_psoc *psoc)
+{
+	if (!psoc) {
+		action_oui_err("Invalid psoc");
+		return false;
+	}
+
+	return target_if_get_ul_tx_beamformer_cap(psoc);
 }
 
 /**
@@ -793,7 +990,7 @@ wlan_action_oui_extension_store(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	if (action_id >= ACTION_OUI_MAXIMUM_ID) {
+	if (!wlan_action_oui_id_valid(action_id)) {
 		action_oui_err("Invalid action_oui id: %u", action_id);
 		return QDF_STATUS_E_INVAL;
 	}
@@ -868,4 +1065,147 @@ void wlan_action_oui_extension_dump(struct action_oui_extension *oui_ext)
 				   &oui_ext->mac_exclusion.mac_addr_mask,
 				   1);
 	}
+}
+
+bool wlan_action_oui_is_dynamic(enum action_oui_id action_id)
+{
+	if (action_id >= ACTION_OUI_HOST_FW_EXT_START &&
+	    action_id < ACTION_OUI_HOST_ONLY)
+		return true;
+
+	return false;
+}
+
+enum action_oui_id
+action_oui_get_active_action_id(
+			 struct wlan_objmgr_psoc *psoc,
+			 enum action_oui_arbitrator_type arbitrator_type)
+{
+	struct action_oui_psoc_priv *psoc_priv;
+	struct action_oui_priv *oui_priv;
+
+	if (!psoc) {
+		action_oui_err("psoc is NULL");
+		return ACTION_OUI_MAXIMUM_ID;
+	}
+
+	if (arbitrator_type >= ACTION_OUI_ARBITRATOR_TYPE_MAX) {
+		action_oui_err("Invalid arbitrator type: %d", arbitrator_type);
+		return ACTION_OUI_MAXIMUM_ID;
+	}
+
+	psoc_priv = action_oui_psoc_get_priv(psoc);
+	if (!psoc_priv) {
+		action_oui_err("psoc_priv is NULL");
+		return ACTION_OUI_MAXIMUM_ID;
+	}
+
+	switch (arbitrator_type) {
+	case ACTION_OUI_ARBITRATOR_TYPE_NSS:
+
+		/* Check if allow list is non-empty */
+		oui_priv = psoc_priv->oui_priv[ACTION_OUI_ALLOW_NSS_GREATER_THAN_2];
+		qdf_mutex_acquire(&oui_priv->extension_lock);
+		if (!qdf_list_empty(&oui_priv->extension_list)) {
+			qdf_mutex_release(&oui_priv->extension_lock);
+			action_oui_debug("NSS allow list is active");
+			return ACTION_OUI_ALLOW_NSS_GREATER_THAN_2;
+		}
+		qdf_mutex_release(&oui_priv->extension_lock);
+
+		/* Check if disallow list is non-empty */
+		oui_priv = psoc_priv->oui_priv[ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2];
+		qdf_mutex_acquire(&oui_priv->extension_lock);
+		if (!qdf_list_empty(&oui_priv->extension_list)) {
+			qdf_mutex_release(&oui_priv->extension_lock);
+			action_oui_debug("NSS disallow list is active");
+			return ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2;
+		}
+		qdf_mutex_release(&oui_priv->extension_lock);
+		break;
+
+	default:
+		action_oui_debug("Unknown arbitrator type: %d",
+				 arbitrator_type);
+		break;
+	}
+
+	action_oui_debug("No active list found for arbitrator type: %d",
+			 arbitrator_type);
+	return ACTION_OUI_MAXIMUM_ID;
+}
+
+void
+action_oui_get_nss_policy(struct wlan_objmgr_psoc *psoc,
+			  struct action_oui_search_attr *attr,
+			  bool *found_in_list,
+			  uint32_t *list_type)
+{
+	enum action_oui_id active_action_id;
+
+	ACTION_OUI_ENTER();
+
+	if (!psoc) {
+		action_oui_err("psoc is NULL");
+		return;
+	}
+
+	if (!attr) {
+		action_oui_err("attr is NULL");
+		return;
+	}
+
+	if (!found_in_list || !list_type) {
+		action_oui_err("found_in_list or list_type pointer is NULL");
+		return;
+	}
+
+	*found_in_list = false;
+	*list_type = ACTION_OUI_MAXIMUM_ID;
+
+	active_action_id = action_oui_get_active_action_id(
+					psoc,
+					ACTION_OUI_ARBITRATOR_TYPE_NSS);
+	if (active_action_id == ACTION_OUI_MAXIMUM_ID) {
+		action_oui_debug("No active NSS arbitrator list");
+		return;
+	}
+
+	*list_type = active_action_id;
+
+	*found_in_list = wlan_action_oui_search(psoc, attr, active_action_id);
+
+	action_oui_debug("NSS arbitrator result - list_type: %u found_in_list: %u",
+			 *list_type, *found_in_list);
+
+	ACTION_OUI_EXIT();
+}
+
+uint32_t
+wlan_action_oui_max_ext_num(enum action_oui_id action_id)
+{
+	if (wlan_action_oui_is_dynamic(action_id)) {
+		switch (action_id) {
+		case ACTION_OUI_ALLOW_NSS_GREATER_THAN_2:
+		case ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2:
+			return TOTAL_NO_OUI_EXT;
+		case ACTION_OUI_ALLOW_UL_TX_BEAMFORMER:
+			return TOTAL_NO_BFORMER_OUI_EXT;
+		default:
+			return ACTION_OUI_MAX_HOST_FW_EXT;
+		}
+	}
+	return  action_id < ACTION_OUI_HOST_ONLY ?
+		ACTION_OUI_MAX_EXT_TO_FW : ACTION_OUI_MAX_EXT_HOST_ONLY;
+}
+
+bool wlan_action_oui_id_valid(enum action_oui_id action_id)
+{
+	if ((action_id >= ACTION_OUI_CONNECT_1X1 &&
+	     action_id < ACTION_OUI_MAXIMUM_STATIC_ID) ||
+	    (action_id >= ACTION_OUI_HOST_FW_EXT_START &&
+	     action_id < ACTION_OUI_MAXIMUM_ID))
+		return true;
+
+	return false;
 }

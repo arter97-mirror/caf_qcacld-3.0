@@ -442,19 +442,25 @@ wlansap_scan_complete_event_handler(struct wlan_objmgr_vdev *vdev,
 		return;
 
 	sap_ctx = (struct sap_context *)arg;
-	if (!sap_ctx || sap_ctx->fsm_state != SAP_STARTED ||
-	    !sap_ctx->acs_cfg || !sap_ctx->acs_cfg->acs_mode)
+	if (!sap_ctx)
 		return;
+
+	if (QDF_IS_STATUS_ERROR(wlansap_context_get(sap_ctx)))
+		return;
+
+	if (sap_ctx->fsm_state != SAP_STARTED ||
+	    !sap_ctx->acs_cfg || !sap_ctx->acs_cfg->acs_mode)
+		goto put_ctx;
 
 	if (!util_is_scan_completed(event, &success))
-		return;
+		goto put_ctx;
 
 	if (!success)
-		return;
+		goto put_ctx;
 
 	/* check if all 2 GHz channel scan got completed */
 	if (!wlansap_is_all_2ghz_channel_scanned(event))
-		return;
+		goto put_ctx;
 
 	/* Take sap vdev as a ref there may be a scenario where in sap is
 	 * not present while sta scan got completed.
@@ -523,6 +529,9 @@ cleanup:
 
 	if (list)
 		wlan_scan_purge_results(list);
+
+put_ctx:
+	wlansap_context_put(sap_ctx);
 }
 
 QDF_STATUS sap_init_ctx(struct sap_context *sap_ctx,
@@ -929,7 +938,7 @@ enum phy_ch_width wlan_sap_get_concurrent_bw(struct wlan_objmgr_pdev *pdev,
 
 			sap_debug("Standalone SAP/GO: set BW coming in start req");
 			return channel_width;
-		case PM_STA_SAP_ON_DFS_MASTER_MODE_DISABLED:
+		case PM_STA_SAP_ON_DFS_MASTER_MODE_ENABLED:
 			if (scc_sta_present) {
 				sap_debug("STA present: Limit the SAP channel width");
 				channel_width = QDF_MIN(sta_chan_width,
@@ -1678,8 +1687,10 @@ wlansap_get_csa_chanwidth_from_phymode(struct sap_context *sap_context,
 						 sap_context->vdev_id) ||
 		    (WLAN_REG_IS_5GHZ_CH_FREQ(chan_freq) &&
 		     !channel_bonding_mode) ||
-		    (policy_mgr_get_sap_force_20mhz_for_country_id(mac->psoc,
-								   (qdf_freq_t)chan_freq)))
+		    (policy_mgr_get_sap_force_20mhz_for_country_id(
+						mac->psoc,
+						sap_context->vdev,
+						(qdf_freq_t)chan_freq)))
 			ch_width = CH_WIDTH_20MHZ;
 		else
 			ch_width = wlansap_get_max_bw_by_phymode(sap_context);

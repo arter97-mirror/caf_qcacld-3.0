@@ -41,6 +41,7 @@
 #include "wlan_reg_services_api.h"
 #include "lim_process_fils.h"
 #include "wlan_mlme_public_struct.h"
+#include "wlan_scan_utils_api.h"
 #include "../../core/src/vdev_mgr_ops.h"
 #include "wlan_pmo_ucfg_api.h"
 #include "wlan_cp_stats_utils_api.h"
@@ -174,7 +175,7 @@ void lim_process_sae_auth_timeout(struct mac_context *mac_ctx)
 	enum wlan_status_code proto_status_code;
 
 	session = pe_find_session_by_session_id(mac_ctx,
-			mac_ctx->lim.lim_timers.sae_auth_timer.sessionId);
+			mac_ctx->lim.lim_timers.external_auth_timer.sessionId);
 	if (!session) {
 		pe_err("Session does not exist for given session id");
 		return;
@@ -185,7 +186,7 @@ void lim_process_sae_auth_timeout(struct mac_context *mac_ctx)
 		session->limSmeState);
 
 	switch (session->limMlmState) {
-	case eLIM_MLM_WT_SAE_AUTH_STATE:
+	case eLIM_MLM_WT_EXTERNAL_AUTH_STATE:
 		lim_fill_status_code(SIR_MAC_MGMT_AUTH,
 				     mac_ctx->auth_ack_status,
 				     &proto_status_code);
@@ -688,7 +689,7 @@ QDF_STATUS lim_trigger_auth_req_sae(struct mac_context *mac_ctx,
 				    struct qdf_mac_addr *peer_bssid)
 {
 	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
-	struct sir_sae_info *sae_info;
+	struct external_auth_info *sae_info;
 	struct scheduler_msg msg = {0};
 	uint32_t keymgmt;
 
@@ -751,18 +752,18 @@ static QDF_STATUS lim_process_mlm_auth_req_sae(struct mac_context *mac_ctx,
 	if (QDF_IS_STATUS_ERROR(qdf_status))
 		return qdf_status;
 
-	session->limMlmState = eLIM_MLM_WT_SAE_AUTH_STATE;
+	session->limMlmState = eLIM_MLM_WT_EXTERNAL_AUTH_STATE;
 
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_MLM_STATE, session->peSessionId,
 		       session->limMlmState));
 
-	mac_ctx->lim.lim_timers.sae_auth_timer.sessionId =
+	mac_ctx->lim.lim_timers.external_auth_timer.sessionId =
 					session->peSessionId;
 
 	/* Activate SAE auth timer */
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_TIMER_ACTIVATE,
-			 session->peSessionId, eLIM_AUTH_SAE_TIMER));
-	if (tx_timer_activate(&mac_ctx->lim.lim_timers.sae_auth_timer)
+			 session->peSessionId, eLIM_EXTERNAL_AUTH_TIMER));
+	if (tx_timer_activate(&mac_ctx->lim.lim_timers.external_auth_timer)
 		    != TX_SUCCESS) {
 		pe_err("could not start Auth SAE timer");
 	}
@@ -819,13 +820,41 @@ QDF_STATUS lim_initiate_external_auth_req(struct mac_context *mac_ctx,
 	if (QDF_IS_STATUS_ERROR(status))
 		pe_err("Failed to fetch peer mld address");
 
-	pe_debug("vdev_id %d ssid " QDF_SSID_FMT " " QDF_MAC_ADDR_FMT " akm:0x%x algo:%d pairwise:0x%x grp:0x%x grp_mgmt:0x%x",
+	if (session->lim_join_req) {
+		uint8_t *rsnxe_ie;
+
+		rsnxe_ie = (uint8_t *)wlan_get_ie_ptr_from_eid(
+				WLAN_ELEMID_RSNXE,
+				session->lim_join_req->addIEAssoc.addIEdata,
+				session->lim_join_req->addIEAssoc.length);
+		if (rsnxe_ie) {
+			ext_auth->rsnxe_len = rsnxe_ie[1] +
+					      SIR_MAC_IE_TYPE_LEN_SIZE;
+			qdf_mem_copy(ext_auth->rsnxe_data, rsnxe_ie,
+				     ext_auth->rsnxe_len);
+			pe_debug("RSNXE len:%d", ext_auth->rsnxe_len);
+		}
+	}
+
+	if (session->lim_join_req && session->lim_join_req->rsnIE.length) {
+		QDF_STATUS cap_status;
+
+		cap_status = util_scan_get_rsn_cap(
+				session->lim_join_req->rsnIE.rsnIEdata,
+				session->lim_join_req->rsnIE.length,
+				&ext_auth->rsn_capab);
+		if (QDF_IS_STATUS_ERROR(cap_status))
+			pe_debug("vdev_id %d Failed to extract RSN cap",
+				 session->vdev_id);
+	}
+
+	pe_debug("vdev_id %d ssid " QDF_SSID_FMT " " QDF_MAC_ADDR_FMT " akm:0x%x algo:%d pairwise:0x%x grp:0x%x grp_mgmt:0x%x rsn_capab:0x%x",
 		 ext_auth->vdev_id,
 		 QDF_SSID_REF(ext_auth->ssid.length, ext_auth->ssid.ssId),
 		 QDF_MAC_ADDR_REF(ext_auth->peer_mac_addr.bytes),
 		 ext_auth->akm, ext_auth->auth_algo,
 		 ext_auth->pairwise_cipher, ext_auth->group_cipher,
-		 ext_auth->group_mgmt_cipher);
+		 ext_auth->group_mgmt_cipher, ext_auth->rsn_capab);
 
 	msg.type = WNI_SME_TRIGGER_EXTERNAL_AUTH;
 	msg.bodyptr = ext_auth;
@@ -873,7 +902,7 @@ lim_process_mlm_external_auth_req(struct mac_context *mac_ctx,
 
 	/* Activate External auth timer */
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_TIMER_ACTIVATE,
-			 session->peSessionId, eLIM_AUTH_EXTERNAL_AUTH_TIMER));
+			 session->peSessionId, eLIM_EXTERNAL_AUTH_TIMER));
 	if (tx_timer_activate(&lim_timers->external_auth_timer) != TX_SUCCESS)
 		pe_err("could not start External Auth timer");
 
@@ -982,25 +1011,24 @@ static void lim_process_mlm_auth_req(struct mac_context *mac_ctx, uint32_t *msg)
 	}
 
 	if ((mac_ctx->lim.gpLimMlmAuthReq->authType == eSIR_AUTH_TYPE_SAE) &&
-	     !session->sae_pmk_cached) {
+	    !session->sae_pmk_cached) {
 		if (lim_process_mlm_auth_req_sae(mac_ctx, session) !=
-					QDF_STATUS_SUCCESS) {
+		    QDF_STATUS_SUCCESS) {
 			mlm_auth_cnf.resultCode = eSIR_SME_INVALID_PARAMETERS;
 			qdf_mem_free(auth_frame_body);
 			goto end;
-		} else {
-			pe_debug("lim_process_mlm_auth_req_sae is successful");
-			auth_frame_body->authAlgoNumber = eSIR_AUTH_TYPE_SAE;
-			auth_frame_body->authTransactionSeqNumber =
-							SIR_MAC_AUTH_FRAME_1;
-			auth_frame_body->authStatusCode = 0;
-			host_log_wlan_auth_info(auth_frame_body->authAlgoNumber,
-				auth_frame_body->authTransactionSeqNumber,
-				auth_frame_body->authStatusCode);
-
-			qdf_mem_free(auth_frame_body);
-			return;
 		}
+		pe_debug("lim_process_mlm_auth_req_sae is successful");
+		auth_frame_body->authAlgoNumber = eSIR_AUTH_TYPE_SAE;
+		auth_frame_body->authTransactionSeqNumber =
+						SIR_MAC_AUTH_FRAME_1;
+		auth_frame_body->authStatusCode = 0;
+		host_log_wlan_auth_info(auth_frame_body->authAlgoNumber,
+					auth_frame_body->authTransactionSeqNumber,
+					auth_frame_body->authStatusCode);
+
+		qdf_mem_free(auth_frame_body);
+		return;
 	} else if (mac_ctx->lim.gpLimMlmAuthReq->authType ==
 		   eSIR_AUTH_TYPE_EPPKE ||
 		   mac_ctx->lim.gpLimMlmAuthReq->authType ==
@@ -1009,14 +1037,14 @@ static void lim_process_mlm_auth_req(struct mac_context *mac_ctx, uint32_t *msg)
 
 		status = lim_process_mlm_external_auth_req(mac_ctx, session);
 		if (QDF_IS_STATUS_ERROR(status)) {
-			pe_err("vdev:%d EDPKE External Authentication request failed",
+			pe_err("vdev:%d EPPKE External Authentication request failed",
 			       session->vdev_id);
 			mlm_auth_cnf.resultCode = eSIR_SME_INVALID_PARAMETERS;
 			qdf_mem_free(auth_frame_body);
 			goto end;
 		}
 
-		pe_debug("vdev:%d EDPKE External Authentication request is successful",
+		pe_debug("vdev:%d EPPKE External Authentication request is successful",
 			 session->vdev_id);
 		auth_frame_body->authAlgoNumber =
 				mac_ctx->lim.gpLimMlmAuthReq->authType;
@@ -1034,11 +1062,11 @@ static void lim_process_mlm_auth_req(struct mac_context *mac_ctx, uint32_t *msg)
 	session->limMlmState = eLIM_MLM_WT_AUTH_FRAME2_STATE;
 
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_MLM_STATE, session->peSessionId,
-		       session->limMlmState));
+			 session->limMlmState));
 
 	/* Mark auth algo as open when auth type is SAE and PMK is cached */
 	if ((mac_ctx->lim.gpLimMlmAuthReq->authType == eSIR_AUTH_TYPE_SAE) &&
-	   session->sae_pmk_cached) {
+	    session->sae_pmk_cached) {
 		auth_frame_body->authAlgoNumber = eSIR_OPEN_SYSTEM;
 	} else {
 		auth_frame_body->authAlgoNumber =

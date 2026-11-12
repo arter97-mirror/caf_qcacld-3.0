@@ -40,6 +40,8 @@
 #include "wlan_hdd_main.h"
 #include "wlan_hdd_p2p.h"
 #include "wma_api.h"
+#include "wlan_hdd_wifi_pos_pasn.h"
+#include "wlan_p2p_api.h"
 
 #define MAX_NO_OF_2_4_CHANNELS 14
 #define MAX_OFFCHAN_TIME_FOR_DNBS 150
@@ -97,6 +99,10 @@ p2p_usd_attr_policy[QCA_WLAN_VENDOR_ATTR_USD_MAX + 1] = {
 	[QCA_WLAN_VENDOR_ATTR_USD_STATUS] = {
 		.type = NLA_U8,
 	},
+	[QCA_WLAN_VENDOR_ATTR_USD_NETWORK_ID] = {
+		.type = NLA_BINARY,
+		.len = QDF_MAC_ADDR_SIZE
+	},
 };
 
 #ifdef FEATURE_WLAN_SUPPORT_P2P_R2
@@ -120,6 +126,28 @@ p2p_noa_attr_policy[QCA_WLAN_VENDOR_ATTR_P2P_SET_NOA_MAX + 1] = {
 
 #define DST_MAC_ADDRESS_OFFSET 4
 #define MGMT_FRAME_MATCH_LEN 6
+
+static struct osif_p2p_legacy_ops *osif_p2p_legacy_ops;
+
+static struct wireless_dev *
+osif_p2p_get_pd_wdev_by_mac(const uint8_t *mac_addr)
+{
+	if (!osif_p2p_legacy_ops ||
+	    !osif_p2p_legacy_ops->osif_get_pd_wdev_by_mac_addr_cb)
+		return NULL;
+
+	return osif_p2p_legacy_ops->osif_get_pd_wdev_by_mac_addr_cb(mac_addr);
+}
+
+void osif_p2p_set_legacy_cb(struct osif_p2p_legacy_ops *osif_legacy_ops)
+{
+	osif_p2p_legacy_ops = osif_legacy_ops;
+}
+
+void osif_p2p_reset_legacy_cb(void)
+{
+	osif_p2p_legacy_ops = NULL;
+}
 
 /**
  * wlan_p2p_rx_callback() - Callback for rx mgmt frame
@@ -204,15 +232,15 @@ static void wlan_p2p_rx_callback(void *user_data,
 		   match[0], match[1], match[2], match[3], match[4], match[5]);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
-	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi * 100,
+	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi,
 			       rx_frame->buf, rx_frame->frame_len,
 			       NL80211_RXMGMT_FLAG_ANSWERED);
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 12, 0))
-	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi * 100,
+	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi,
 			       rx_frame->buf, rx_frame->frame_len,
 			       NL80211_RXMGMT_FLAG_ANSWERED, GFP_ATOMIC);
 #else
-	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi * 100,
+	ret = cfg80211_rx_mgmt(wdev, rx_frame->rx_freq, rx_frame->rx_rssi,
 			       rx_frame->buf, rx_frame->frame_len, GFP_ATOMIC);
 #endif /* LINUX_VERSION_CODE */
 	osif_debug("indicated frame to userspace: %s",
@@ -238,7 +266,7 @@ static void wlan_p2p_action_tx_cnf_callback(void *user_data,
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_objmgr_vdev *vdev = NULL;
 	struct vdev_osif_priv *osif_priv;
-	struct wireless_dev *wdev;
+	struct wireless_dev *wdev, *pd_wdev = NULL;
 	bool is_success;
 	uint8_t *src_macaddr;
 	struct qdf_mac_addr p2p_mac_addr = {0};
@@ -259,12 +287,16 @@ static void wlan_p2p_action_tx_cnf_callback(void *user_data,
 
 	wlan_mlme_get_p2p_device_mac_addr(vdev, &p2p_mac_addr);
 	src_macaddr = &(tx_cnf->buf[SRC_MAC_ADDRESS_OFFSET]);
+	if (src_macaddr)
+		pd_wdev = osif_p2p_get_pd_wdev_by_mac(src_macaddr);
 
 	if (ucfg_p2p_is_sta_vdev_usage_allowed_for_p2p_dev(psoc) &&
 	    src_macaddr &&
 	    (qdf_mem_cmp(src_macaddr, p2p_mac_addr.bytes,
 			 QDF_MAC_ADDR_SIZE) == 0)) {
 		wdev = osif_vdev_mgr_get_p2p_wdev();
+	} else if (pd_wdev) {
+		wdev = pd_wdev;
 	} else {
 		osif_priv = wlan_vdev_get_ospriv(vdev);
 		if (!osif_priv) {
@@ -281,11 +313,72 @@ static void wlan_p2p_action_tx_cnf_callback(void *user_data,
 
 	osif_debug("send indication to %s interface", wdev->netdev->name);
 	is_success = tx_cnf->status ? false : true;
-	cfg80211_mgmt_tx_status(
+	wlan_hdd_cfg80211_mgmt_tx_status(
 		wdev,
 		tx_cnf->action_cookie,
 		tx_cnf->buf, tx_cnf->buf_len,
 		is_success, GFP_KERNEL);
+fail:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_P2P_ID);
+}
+
+/**
+ * wlan_p2p_tx_expiry_callback() - Callback for mgmt tx expiry
+ * @psoc: psoc object
+ * @vdev_id: vdev id on which the mgmt tx was requested
+ * @cookie: mgmt tx cookie that expired without a tx status
+ * @chan_freq: channel frequency on which the mgmt tx was requested
+ *
+ * This callback will be used to notify cfg80211 that a mgmt frame tx
+ * request has expired without receiving a tx status.
+ *
+ * Return: None
+ */
+static void wlan_p2p_tx_expiry_callback(struct wlan_objmgr_psoc *psoc,
+					uint32_t vdev_id, uint64_t cookie,
+					qdf_freq_t chan_freq)
+{
+	struct wlan_objmgr_vdev *vdev = NULL;
+	struct vdev_osif_priv *osif_priv;
+	struct wireless_dev *wdev;
+	struct ieee80211_channel *chan;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc,
+						    vdev_id,
+						    WLAN_P2P_ID);
+	if (!vdev) {
+		osif_err("vdev is null");
+		return;
+	}
+
+	osif_priv = wlan_vdev_get_ospriv(vdev);
+	if (!osif_priv) {
+		osif_err("osif_priv is null");
+		goto fail;
+	}
+
+	wdev = osif_priv->wdev;
+	if (!wdev) {
+		osif_err("wireless dev is null");
+		goto fail;
+	}
+
+	if (!wdev->wiphy) {
+		osif_err("wiphy is null");
+		goto fail;
+	}
+
+	chan = ieee80211_get_channel(wdev->wiphy, chan_freq);
+	if (!chan) {
+		osif_err("channel conversion failed, freq:%d", chan_freq);
+		goto fail;
+	}
+
+	osif_debug("vdev_id:%d, cookie:%llx, freq:%d",
+		   vdev_id, cookie, chan_freq);
+
+	cfg80211_tx_mgmt_expired(wdev, cookie, chan, GFP_KERNEL);
+
 fail:
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_P2P_ID);
 }
@@ -481,6 +574,7 @@ QDF_STATUS p2p_psoc_enable(struct wlan_objmgr_psoc *psoc)
 	start_param.event_cb_data = psoc;
 	start_param.tx_cnf_cb = wlan_p2p_action_tx_cnf_callback;
 	start_param.tx_cnf_cb_data = psoc;
+	start_param.tx_expiry_cb = wlan_p2p_tx_expiry_callback;
 	wlan_p2p_init_lo_event(&start_param, psoc);
 
 	return ucfg_p2p_psoc_start(psoc, &start_param);
@@ -791,6 +885,10 @@ int osif_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 				   usd_param->ssi.data, usd_param->ssi.len);
 	}
 
+	if (qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_CANCEL_SUBSCRIBE ||
+	    qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_CANCEL_PUBLISH)
+		wlan_p2p_del_random_mac(psoc, vdev_id, usd_param->instance_id);
+
 	/**
 	 * no need to parse other attributes for the OP type other than
 	 * Publish and Subscribe
@@ -865,6 +963,12 @@ int osif_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	}
 
 	usd_param->freq_config.default_freq = nla_get_u32(tb2[freq_config]);
+	if (qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_PUBLISH ||
+	    qca_op_type == QCA_WLAN_VENDOR_USD_OP_TYPE_SUBSCRIBE)
+		wlan_p2p_add_random_mac(psoc, vdev_id,
+					usd_param->p2p_mac_addr.bytes,
+					usd_param->freq_config.default_freq,
+					usd_param->instance_id);
 
 	freq_config = QCA_WLAN_VENDOR_ATTR_USD_CHAN_CONFIG_FREQ_LIST;
 
@@ -914,6 +1018,14 @@ int osif_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	}
 
 	usd_param->ttl = nla_get_u16(tb[QCA_WLAN_VENDOR_ATTR_USD_TTL]);
+
+	if (tb[QCA_WLAN_VENDOR_ATTR_USD_NETWORK_ID]) {
+		qdf_mem_copy(usd_param->multicast_mac_addr.bytes,
+			     nla_data(tb[QCA_WLAN_VENDOR_ATTR_USD_NETWORK_ID]),
+			     QDF_MAC_ADDR_SIZE);
+	} else {
+		osif_debug("Network ID is not present");
+	}
 
 end:
 	usd_param->vdev_id = vdev_id;

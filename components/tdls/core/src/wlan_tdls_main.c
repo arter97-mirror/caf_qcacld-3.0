@@ -29,6 +29,8 @@
 #include "wlan_tdls_mgmt.h"
 #include "wlan_tdls_api.h"
 #include "wlan_tdls_tgt_api.h"
+#include "wlan_tdls_stats.h"
+#include <wlan_tdls_stats_api.h>
 #include "wlan_policy_mgr_public_struct.h"
 #include "wlan_policy_mgr_api.h"
 #include "wlan_scan_ucfg_api.h"
@@ -82,6 +84,7 @@ static char *tdls_get_cmd_type_str(enum tdls_command_type cmd_type)
 	CASE_RETURN_STRING(TDLS_DELETE_ALL_PEERS_INDICATION);
 	CASE_RETURN_STRING(TDLS_CMD_START_BSS);
 	CASE_RETURN_STRING(TDLS_CMD_SET_LINK_UNFORCE);
+	CASE_RETURN_STRING(TDLS_STATS_ENABLE);
 	default:
 		return "Invalid TDLS command";
 	}
@@ -145,6 +148,8 @@ QDF_STATUS tdls_psoc_obj_create_notification(struct wlan_objmgr_psoc *psoc,
 		qdf_mem_free(tdls_soc_obj);
 		return status;
 	}
+
+	tdls_soc_obj->stats_ctx = NULL;
 
 	tdls_soc_global = tdls_soc_obj;
 	tdls_notice("TDLS obj attach to psoc successfully");
@@ -254,7 +259,7 @@ QDF_STATUS tdls_vdev_obj_create_notification(struct wlan_objmgr_vdev *vdev,
 	tdls_feature_flags = tdls_soc_obj->tdls_configs.tdls_feature_flags;
 	if (!TDLS_IS_ENABLED(tdls_feature_flags)) {
 		tdls_debug("disabled in ini");
-		return QDF_STATUS_E_NOSUPPORT;
+		return QDF_STATUS_SUCCESS;
 	}
 
 	if (tdls_soc_obj->tdls_osif_init_cb) {
@@ -343,7 +348,7 @@ QDF_STATUS tdls_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev,
 	tdls_feature_flags = tdls_soc_obj->tdls_configs.tdls_feature_flags;
 	if (!TDLS_IS_ENABLED(tdls_feature_flags)) {
 		tdls_debug("disabled in ini");
-		return QDF_STATUS_E_NOSUPPORT;
+		return QDF_STATUS_SUCCESS;
 	}
 
 	tdls_vdev_obj = wlan_objmgr_vdev_get_comp_private_obj(vdev,
@@ -381,24 +386,125 @@ QDF_STATUS tdls_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev,
 	return status;
 }
 
+static void
+__tdls_dump_peers_for_tdls_vdev(struct tdls_vdev_priv_obj *tdls_vdev,
+				char **buf, uint32_t *buf_len)
+{
+	int i, len;
+	QDF_STATUS status;
+	qdf_list_t *head;
+	qdf_list_node_t *p_node;
+	struct tdls_peer *curr_peer;
+
+	if (!tdls_vdev || !buf || !*buf || !buf_len)
+		return;
+
+	for (i = 0; i < WLAN_TDLS_PEER_LIST_SIZE; i++) {
+		head = &tdls_vdev->peer_list[i];
+		status = qdf_list_peek_front(head, &p_node);
+		while (QDF_IS_STATUS_SUCCESS(status)) {
+			curr_peer = qdf_container_of(p_node,
+						     struct tdls_peer, node);
+			if (*buf_len < 32 + 1)
+				return;
+
+			len = qdf_scnprintf(*buf, *buf_len,
+					    QDF_MAC_ADDR_FMT "%4s%3s%5d\n",
+					    QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes),
+					    (curr_peer->tdls_support ==
+					     TDLS_CAP_SUPPORTED) ? "Y" : "N",
+					    TDLS_IS_LINK_CONNECTED(curr_peer) ? "Y" : "N",
+					    curr_peer->rssi);
+			*buf += len;
+			*buf_len -= len;
+
+			status = qdf_list_peek_next(head, p_node, &p_node);
+		}
+	}
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * tdls_dump_peers_for_mlo_vdev() - dump TDLS peers for MLO vdev
+ * @vdev: vdev object
+ * @tdls_vdev: tdls vdev object
+ * @buf: buffer pointer
+ * @buf_len: buffer length pointer
+ *
+ * This function iterates through all link vdevs in the MLO context
+ * and dumps TDLS peers for each link.
+ *
+ * Return: number of bytes written, or 0 on error
+ */
+static int
+tdls_dump_peers_for_mlo_vdev(struct wlan_objmgr_vdev *vdev,
+			     struct tdls_vdev_priv_obj *tdls_vdev,
+			     char **buf, uint32_t *buf_len)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct wlan_objmgr_vdev *link_vdev;
+	struct tdls_vdev_priv_obj *link_tdls_vdev;
+	int link, len;
+	uint32_t init_buf_len = *buf_len;
+
+	mlo_dev_ctx = wlan_vdev_get_mlo_dev_ctx(vdev);
+	if (!mlo_dev_ctx) {
+		/* Fall back to existing single-vdev dump */
+		__tdls_dump_peers_for_tdls_vdev(tdls_vdev, buf, buf_len);
+		return init_buf_len - *buf_len;
+	}
+
+	/*
+	 * Iterate all link vdevs in mlo_dev_ctx and dump peers
+	 * per link.
+	 */
+	for (link = 0; link < WLAN_UMAC_MLO_MAX_VDEVS; link++) {
+		link_vdev = mlo_dev_ctx->wlan_vdev_list[link];
+		if (!link_vdev)
+			continue;
+
+		link_tdls_vdev = wlan_vdev_get_tdls_vdev_obj(link_vdev);
+		if (!link_tdls_vdev)
+			continue;
+
+		if (*buf_len < 64)
+			break;
+
+		len = qdf_scnprintf(*buf, *buf_len,
+				    "\n[Link vdev_id=%d]\n",
+				    wlan_vdev_get_id(link_vdev));
+		*buf += len;
+		*buf_len -= len;
+
+		__tdls_dump_peers_for_tdls_vdev(link_tdls_vdev, buf, buf_len);
+	}
+
+	return init_buf_len - *buf_len;
+}
+#else
+static int
+tdls_dump_peers_for_mlo_vdev(struct wlan_objmgr_vdev *vdev,
+			     struct tdls_vdev_priv_obj *tdls_vdev,
+			     char **buf, uint32_t *buf_len)
+{
+	/* MLO not supported, this function should not be called */
+	return 0;
+}
+#endif
+
 /**
  * __tdls_get_all_peers_from_list() - get all the tdls peers from the list
  * @get_tdls_peers: get_tdls_peers object
  *
  * Return: int
  */
-static int __tdls_get_all_peers_from_list(
-			struct tdls_get_all_peers *get_tdls_peers)
+static int
+__tdls_get_all_peers_from_list(struct tdls_get_all_peers *get_tdls_peers)
 {
-	int i;
 	int len, init_len;
-	qdf_list_t *head;
-	qdf_list_node_t *p_node;
-	struct tdls_peer *curr_peer;
 	char *buf;
 	int buf_len;
 	struct tdls_vdev_priv_obj *tdls_vdev;
-	QDF_STATUS status;
 
 	tdls_notice("Enter ");
 
@@ -429,29 +535,17 @@ static int __tdls_get_all_peers_from_list(
 	buf += len;
 	buf_len -= len;
 
-	for (i = 0; i < WLAN_TDLS_PEER_LIST_SIZE; i++) {
-		head = &tdls_vdev->peer_list[i];
-		status = qdf_list_peek_front(head, &p_node);
-		while (QDF_IS_STATUS_SUCCESS(status)) {
-			curr_peer = qdf_container_of(p_node,
-						     struct tdls_peer, node);
-			if (buf_len < 32 + 1)
-				break;
-			len = qdf_scnprintf(buf, buf_len,
-				QDF_MAC_ADDR_FMT "%4s%3s%5d\n",
-				QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes),
-				(curr_peer->tdls_support ==
-				 TDLS_CAP_SUPPORTED) ? "Y" : "N",
-				TDLS_IS_LINK_CONNECTED(curr_peer) ? "Y" :
-				"N", curr_peer->rssi);
-			buf += len;
-			buf_len -= len;
-			status = qdf_list_peek_next(head, p_node, &p_node);
-		}
+	if (wlan_vdev_mlme_is_mlo_vdev(get_tdls_peers->vdev)) {
+		tdls_dump_peers_for_mlo_vdev(get_tdls_peers->vdev, tdls_vdev,
+					     &buf, &buf_len);
+	} else {
+		__tdls_dump_peers_for_tdls_vdev(tdls_vdev, &buf, &buf_len);
 	}
 
 	tdls_notice("Exit ");
-	return init_len - buf_len;
+
+	/* Ensure we never return more than was originally available */
+	return (buf_len < (uint32_t)init_len) ? (int)(init_len - (int)buf_len) : 0;
 }
 
 /**
@@ -467,10 +561,14 @@ static void tdls_get_all_peers_from_list(
 	struct tdls_soc_priv_obj *tdls_soc_obj;
 	struct tdls_osif_indication indication;
 
-	if (!get_tdls_peers->vdev) {
+	if (!get_tdls_peers)
+		return;
+
+	if (!get_tdls_peers->vdev || !get_tdls_peers->buf) {
 		qdf_mem_free(get_tdls_peers);
 		return;
 	}
+
 	len = __tdls_get_all_peers_from_list(get_tdls_peers);
 
 	indication.status = len;
@@ -485,8 +583,32 @@ static void tdls_get_all_peers_from_list(
 }
 
 /**
+ * tdls_stats_reason_from_delete_reason() - Map a TDLS peer delete reason to
+ * the corresponding TDLS stats reason code.
+ * @reason: reason the TDLS peers are being deleted/torn down
+ *
+ * Return: enum tdls_stats_reason_code matching @reason, or
+ * TDLS_STATS_REASON_GENERAL if there is no specific mapping.
+ */
+static enum tdls_stats_reason_code
+tdls_stats_reason_from_delete_reason(enum wlan_tdls_peer_delete_reason reason)
+{
+	switch (reason) {
+	case TDLS_PEER_DEL_REASON_ROAMING:
+		return TDLS_STATS_REASON_ROAMED;
+	case TDLS_PEER_DEL_REASON_CSA:
+		return TDLS_STATS_REASON_BSS_CHANNEL_SWITCH;
+	case TDLS_PEER_DEL_REASON_DEAUTH_LEAVING:
+		return TDLS_STATS_REASON_DEAUTH_LEAVING;
+	default:
+		return TDLS_STATS_REASON_GENERAL;
+	}
+}
+
+/**
  * tdls_process_reset_all_peers() - Reset all tdls peers
  * @vdev: vdev object
+ * @reason: reason the TDLS peers are being torn down
  *
  * This function is called to reset all tdls peers and
  * notify upper layers of teardown indication
@@ -494,7 +616,9 @@ static void tdls_get_all_peers_from_list(
  * Return: QDF_STATUS
  */
 
-static QDF_STATUS tdls_process_reset_all_peers(struct wlan_objmgr_vdev *vdev)
+static QDF_STATUS
+tdls_process_reset_all_peers(struct wlan_objmgr_vdev *vdev,
+			     enum wlan_tdls_peer_delete_reason reason)
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	uint8_t staidx;
@@ -502,6 +626,8 @@ static QDF_STATUS tdls_process_reset_all_peers(struct wlan_objmgr_vdev *vdev)
 	struct tdls_vdev_priv_obj *tdls_vdev;
 	struct tdls_soc_priv_obj *tdls_soc;
 	uint8_t reset_session_id;
+	enum tdls_stats_reason_code stats_reason =
+			tdls_stats_reason_from_delete_reason(reason);
 
 	status = tdls_get_vdev_objects(vdev, &tdls_vdev, &tdls_soc);
 	if (QDF_STATUS_SUCCESS != status) {
@@ -528,6 +654,13 @@ static QDF_STATUS tdls_process_reset_all_peers(struct wlan_objmgr_vdev *vdev)
 		tdls_notice("vdev %d indicate TDLS teardown " QDF_MAC_ADDR_FMT,
 			    wlan_vdev_get_id(tdls_vdev->vdev),
 			    QDF_MAC_ADDR_REF(curr_peer->peer_mac.bytes));
+
+		/*
+		 * Record teardown stats before indicating to supplicant.
+		 */
+		tdls_stats_record_peer_teardown(tdls_soc, vdev,
+						curr_peer->peer_mac.bytes,
+						stats_reason);
 
 		/* Indicate teardown to supplicant */
 		status = tdls_indicate_teardown(
@@ -575,7 +708,8 @@ static QDF_STATUS tdls_reset_all_peers(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	status = tdls_process_reset_all_peers(delete_all_peers_ind->vdev);
+	status = tdls_process_reset_all_peers(delete_all_peers_ind->vdev,
+					      delete_all_peers_ind->reason);
 
 	wlan_objmgr_vdev_release_ref(delete_all_peers_ind->vdev,
 				     WLAN_TDLS_SB_ID);
@@ -611,6 +745,85 @@ static void tdls_handle_link_unforce(struct wlan_objmgr_vdev *vdev)
 
 	tdls_debug("set vdev %d unforce", wlan_vdev_get_id(vdev));
 	tdls_set_link_mode(&req);
+}
+
+QDF_STATUS tdls_process_stats_dp_pkt(struct tdls_dp_pkt_info *info)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct tdls_soc_priv_obj *soc_obj;
+
+	if (!info) {
+		tdls_err("NULL tdls_dp_pkt_info");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	soc_obj = wlan_psoc_get_tdls_soc_obj(info->psoc);
+	if (!soc_obj || !soc_obj->stats_ctx) {
+		qdf_mem_free(info);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(info->psoc,
+						    info->vdev_id,
+						    WLAN_TDLS_NB_ID);
+	if (!vdev) {
+		qdf_mem_free(info);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* Map raw action_code → stats type and subtype */
+	switch (info->action_code) {
+	case TDLS_SETUP_REQUEST:
+		info->type    = TDLS_STATS_SETUP;
+		info->subtype = TDLS_STATS_SUBTYPE_REQ;
+		break;
+	case TDLS_SETUP_RESPONSE:
+		info->type    = TDLS_STATS_SETUP;
+		info->subtype = TDLS_STATS_SUBTYPE_RESP;
+		break;
+	case TDLS_SETUP_CONFIRM:
+		info->type    = TDLS_STATS_SETUP;
+		info->subtype = TDLS_STATS_SUBTYPE_CONFIRM;
+		break;
+	case TDLS_TEARDOWN:
+		info->type    = TDLS_STATS_TEARDOWN;
+		info->subtype = TDLS_STATS_SUBTYPE_COMPLETE;
+		break;
+	case TDLS_DISCOVERY_REQUEST:
+		info->type    = TDLS_STATS_DISCOVERY;
+		info->subtype = TDLS_STATS_SUBTYPE_REQ;
+		break;
+	default:
+		info->type    = TDLS_STATS_SETUP;
+		info->subtype = TDLS_STATS_SUBTYPE_GENERAL;
+		break;
+	}
+
+	/*
+	 * Map raw dot11_reason → stats reason_code.
+	 * For Teardown frames the 802.11 reason code was extracted by the
+	 * DP layer; for all other frame types it defaults to 0 (GENERAL).
+	 */
+	if (info->action_code == TDLS_TEARDOWN) {
+		info->reason_code =
+			(info->dot11_reason == TDLS_TEARDOWN_PEER_UNREACHABLE) ?
+			TDLS_STATS_REASON_PEER_UNREACHABLE :
+			TDLS_STATS_REASON_TEARDOWN_UNSPECIFIED;
+	} else {
+		info->reason_code = TDLS_STATS_REASON_GENERAL;
+	}
+
+	tdls_stats_record_dp_pkt(soc_obj, vdev,
+				 info->peer_mac.bytes,
+				 info->dir,
+				 info->type,
+				 info->subtype,
+				 info->reason_code);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_TDLS_NB_ID);
+	qdf_mem_free(info);
+
+	return QDF_STATUS_SUCCESS;
 }
 
 QDF_STATUS tdls_process_cmd(struct scheduler_msg *msg)
@@ -701,6 +914,12 @@ QDF_STATUS tdls_process_cmd(struct scheduler_msg *msg)
 		break;
 	case TDLS_CMD_SET_LINK_UNFORCE:
 		tdls_handle_link_unforce(msg->bodyptr);
+		break;
+	case TDLS_CMD_STATS_DP_PKT:
+		tdls_process_stats_dp_pkt(msg->bodyptr);
+		break;
+	case TDLS_STATS_ENABLE:
+		wlan_tdls_stats_enable_cmd(msg->bodyptr);
 		break;
 	default:
 		break;
@@ -1824,6 +2043,7 @@ tdls_update_discovery_tries(struct wlan_objmgr_vdev *vdev)
 QDF_STATUS tdls_notify_sta_connect(struct tdls_sta_notify_params *notify)
 {
 	QDF_STATUS status;
+	struct tdls_soc_priv_obj *soc_obj;
 
 	if (!notify) {
 		tdls_err("invalid param");
@@ -1839,6 +2059,23 @@ QDF_STATUS tdls_notify_sta_connect(struct tdls_sta_notify_params *notify)
 	status = tdls_process_sta_connect(notify);
 	if (QDF_IS_STATUS_SUCCESS(status))
 		tdls_update_discovery_tries(notify->vdev);
+
+	/*
+	 * Notify the TDLS stats SM that STA connection is complete.
+	 * The SM delivers TDLS_STATS_EV_STA_CONNECTED to the current
+	 * state handler, which calls tdls_stats_handle_sta_connection()
+	 * to send the WMI enable=1 command when the single-STA SCC
+	 * condition is met.
+	 *
+	 * Must be called before wlan_objmgr_vdev_release_ref() since
+	 * the SM handler dereferences the vdev pointer passed as
+	 * event data.
+	 */
+	soc_obj = wlan_vdev_get_tdls_soc_obj(notify->vdev);
+	if (soc_obj && soc_obj->stats_ctx)
+		tdls_stats_sm_deliver_event(soc_obj->stats_ctx,
+					    TDLS_STATS_EV_STA_CONNECTED,
+					    0, notify->vdev);
 
 	wlan_objmgr_vdev_release_ref(notify->vdev, WLAN_TDLS_NB_ID);
 	qdf_mem_free(notify);
@@ -2055,7 +2292,8 @@ QDF_STATUS tdls_peers_deleted_notification(struct wlan_objmgr_psoc *psoc,
 
 static
 QDF_STATUS tdls_delete_all_peers_indication(struct wlan_objmgr_psoc *psoc,
-					    uint8_t vdev_id)
+					    uint8_t vdev_id,
+					    enum wlan_tdls_peer_delete_reason reason)
 {
 	struct scheduler_msg msg = {0, };
 	struct tdls_delete_all_peers_params *indication;
@@ -2075,6 +2313,7 @@ QDF_STATUS tdls_delete_all_peers_indication(struct wlan_objmgr_psoc *psoc,
 	}
 
 	indication->vdev = vdev;
+	indication->reason = reason;
 
 	msg.bodyptr = indication;
 	msg.callback = tdls_process_cmd;
@@ -2096,7 +2335,8 @@ QDF_STATUS tdls_delete_all_peers_indication(struct wlan_objmgr_psoc *psoc,
 
 QDF_STATUS
 tdls_check_and_indicate_delete_all_peers(struct wlan_objmgr_psoc *psoc,
-					 uint8_t vdev_id)
+					 uint8_t vdev_id,
+					 enum wlan_tdls_peer_delete_reason reason)
 {
 	struct wlan_objmgr_pdev *pdev;
 	uint32_t pdev_id;
@@ -2125,7 +2365,7 @@ tdls_check_and_indicate_delete_all_peers(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	return tdls_delete_all_peers_indication(psoc, vdev_id);
+	return tdls_delete_all_peers_indication(psoc, vdev_id, reason);
 }
 
 /**

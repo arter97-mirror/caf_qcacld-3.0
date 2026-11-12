@@ -932,9 +932,9 @@ bool pld_is_direct_refill_supported(struct device *dev)
 		ret = pld_ipci_is_direct_refill_supported(dev);
 		break;
 	case PLD_BUS_TYPE_PCIE_FW_SIM:
+	case PLD_BUS_TYPE_IPCI_FW_SIM:
 		ret = pld_pcie_fw_sim_is_direct_refill_supported(dev);
 		break;
-	case PLD_BUS_TYPE_IPCI_FW_SIM:
 	case PLD_BUS_TYPE_SNOC_FW_SIM:
 	case PLD_BUS_TYPE_SNOC:
 	case PLD_BUS_TYPE_SDIO:
@@ -1234,6 +1234,35 @@ int pld_exit_power_save(struct device *dev)
 		break;
 	case PLD_BUS_TYPE_IPCI:
 		ret = pld_ipci_exit_power_save(dev);
+		break;
+	default:
+		pr_err("Invalid device type %d\n", type);
+		ret = -EINVAL;
+		break;
+	}
+
+	return ret;
+}
+
+int pld_set_bmps(struct device *dev, bool disable)
+{
+	int ret = 0;
+	enum pld_bus_type type = pld_get_bus_type(dev);
+
+	switch (type) {
+	case PLD_BUS_TYPE_PCIE:
+		ret = pld_pcie_set_bmps(dev, disable);
+		break;
+	case PLD_BUS_TYPE_PCIE_FW_SIM:
+	case PLD_BUS_TYPE_SNOC_FW_SIM:
+	case PLD_BUS_TYPE_SNOC:
+	case PLD_BUS_TYPE_SDIO:
+	case PLD_BUS_TYPE_USB:
+		break;
+	case PLD_BUS_TYPE_IPCI_FW_SIM:
+		break;
+	case PLD_BUS_TYPE_IPCI:
+		ret = pld_ipci_set_bmps(dev, disable);
 		break;
 	default:
 		pr_err("Invalid device type %d\n", type);
@@ -3127,7 +3156,7 @@ int pld_oem_event_smem_write(struct device *dev, int flags, const __u8 *data,
 }
 #endif
 
-#ifdef CONFIG_DT_CPU_MASK_DP_INTR
+#ifdef FEATURE_DT_CPU_MASK_DP_INTR
 void pld_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
 					    unsigned int *cpumask)
 {
@@ -3155,6 +3184,18 @@ void pld_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
 		break;
 	default:
 		break;
+	}
+}
+#endif
+
+#ifdef WLAN_DP_NAPI_IPI_REDIRECT
+bool pld_get_napi_ipi_redirect_enabled(struct device *dev)
+{
+	switch (pld_get_bus_type(dev)) {
+	case PLD_BUS_TYPE_PCIE:
+		return pld_pcie_get_napi_ipi_redirect_enabled(dev);
+	default:
+		return false;
 	}
 }
 #endif
@@ -3187,6 +3228,9 @@ int pld_set_vendor_wonder_priv_data(struct device *dev, const void *priv_data)
 	switch (pld_get_bus_type(dev)) {
 	case PLD_BUS_TYPE_PCIE:
 		ret = pld_pcie_set_vendor_wonder_priv_data(priv_data);
+		break;
+	case PLD_BUS_TYPE_IPCI:
+		ret = pld_ipci_set_vendor_wonder_priv_data(priv_data);
 		break;
 	default:
 		return -EOPNOTSUPP;

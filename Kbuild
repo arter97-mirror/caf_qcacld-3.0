@@ -322,6 +322,9 @@ endif
 
 ifeq ($(CONFIG_WLAN_SYSFS), y)
 HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_sysfs.o
+ifeq ($(CONFIG_WLAN_FEATURE_11BN_SMD), y)
+HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_sysfs_smd_roam_config.o
+endif
 ifeq ($(CONFIG_WLAN_SYSFS_CHANNEL), y)
 HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_sysfs_channel.o
 endif
@@ -602,6 +605,10 @@ endif
 
 ifeq ($(CONFIG_DRIVER_PASSTHRU_MODE), y)
 HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_wondertap.o
+endif
+
+ifeq ($(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS),y)
+HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_host_txrx_stats.o
 endif
 
 $(call add-wlan-objs,hdd,$(HDD_OBJS))
@@ -1422,6 +1429,9 @@ UMAC_MLO_MGR_OBJS := $(UMAC_MLO_MGR_CMN_DIR)/src/wlan_mlo_mgr_main.o \
 			  $(UMAC_MLO_MGR_CMN_DIR)/src/wlan_mlo_mgr_link_switch.o \
 			  $(UMAC_MLO_MGR_CMN_DIR)/src/wlan_mlo_link_recfg.o \
 
+ifeq ($(CONFIG_WLAN_FEATURE_11BN_SMD), y)
+UMAC_MLO_MGR_OBJS += $(UMAC_MLO_MGR_CLD_DIR)/src/wlan_smd_roam.o
+endif
 $(call add-wlan-objs,umac_mlomgr,$(UMAC_MLO_MGR_OBJS))
 endif
 ########## POWER MANAGEMENT OFFLOADS (PMO) ##########
@@ -1734,7 +1744,8 @@ ifeq ($(CONFIG_WLAN_FEATURE_ACTION_OUI), y)
 ACTION_OUI_OBJS := $(ACTION_OUI_DIR)/core/src/wlan_action_oui_main.o \
 		$(ACTION_OUI_DIR)/core/src/wlan_action_oui_parse.o \
 		$(ACTION_OUI_DIR)/dispatcher/src/wlan_action_oui_tgt_api.o \
-		$(ACTION_OUI_DIR)/dispatcher/src/wlan_action_oui_ucfg_api.o
+		$(ACTION_OUI_DIR)/dispatcher/src/wlan_action_oui_ucfg_api.o \
+		$(ACTION_OUI_DIR)/dispatcher/src/wlan_action_oui_api.o
 endif
 
 $(call add-wlan-objs,action_oui,$(ACTION_OUI_OBJS))
@@ -1769,6 +1780,15 @@ MGMT_RX_SRNG_DIR := components/mgmt_rx_srng
 MGMT_RX_SRNG_INC := -I$(WLAN_ROOT)/$(MGMT_RX_SRNG_DIR)/core/inc \
 		    -I$(WLAN_ROOT)/$(MGMT_RX_SRNG_DIR)/dispatcher/inc \
 		    -I$(WLAN_ROOT)/components/target_if/mgmt_rx_srng/inc
+
+ifeq ($(CONFIG_FEATURE_MGMT_RX_OVER_SRNG), y)
+MGMT_RX_SRNG_OBJS := $(MGMT_RX_SRNG_DIR)/core/src/wlan_mgmt_rx_srng.o \
+		     $(MGMT_RX_SRNG_DIR)/dispatcher/src/wlan_mgmt_rx_srng_tgt_api.o \
+		     $(MGMT_RX_SRNG_DIR)/dispatcher/src/wlan_mgmt_rx_srng_ucfg_api.o \
+		     components/target_if/mgmt_rx_srng/src/target_if_mgmt_rx_srng.o
+endif
+
+$(call add-wlan-objs,mgmt_rx_srng,$(MGMT_RX_SRNG_OBJS))
 
 ########## FTM TIME SYNC ##########
 
@@ -1939,7 +1959,9 @@ TDLS_OBJS := $(TDLS_DIR)/core/src/wlan_tdls_main.o \
        $(TDLS_DIR)/dispatcher/src/wlan_tdls_cfg.o \
        $(TDLS_DIR)/dispatcher/src/wlan_tdls_api.o \
        $(TDLS_OS_IF_SRC)/wlan_cfg80211_tdls.o \
-       $(TDLS_TARGET_IF_SRC)/target_if_tdls.o
+       $(TDLS_TARGET_IF_SRC)/target_if_tdls.o \
+       $(TDLS_DIR)/dispatcher/src/wlan_tdls_stats_api.o \
+       $(TDLS_DIR)/core/src/wlan_tdls_stats.o
 endif
 
 $(call add-wlan-objs,tdls,$(TDLS_OBJS))
@@ -2889,9 +2911,15 @@ COEX_OBJS := $(COEX_TGT_SRC)/target_if_coex.o                 \
 		 $(COEX_DISPATCHER_SRC)/wlan_coex_tgt_api.o       \
 		 $(COEX_DISPATCHER_SRC)/wlan_coex_utils_api.o       \
 		 $(COEX_DISPATCHER_SRC)/wlan_coex_ucfg_api.o
+
+ifeq ($(CONFIG_FEATURE_N79_COEX), y)
+COEX_OBJS        += $(COEX_CORE_SRC)/wlan_n79_coex.o
+WLAN_HDD_N79_OBJS += $(HDD_SRC_DIR)/wlan_hdd_n79_coex.o
+endif
 endif
 
 $(call add-wlan-objs,coex,$(COEX_OBJS))
+$(call add-wlan-objs,hdd_n79,$(WLAN_HDD_N79_OBJS))
 
 ###### COAP ########
 ifeq ($(CONFIG_WLAN_FEATURE_COAP), y)
@@ -3582,9 +3610,39 @@ ifeq ($(findstring yes, $(found)), yes)
 ccflags-y += -DCFG80211_EXTERNAL_AUTH_MLO_SUPPORT
 endif
 
-found = $(shell if grep -qF "NL80211_CMD_SET_TID_TO_LINK_MAPPING" $(srctree)/include/uapi/linux/nl80211.h; then echo "yes" ;else echo "no" ;fi;)
+found = $(shell if grep -qF "struct cfg80211_ttlm_params" $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi;)
 ifeq ($(findstring yes, $(found)), yes)
 ccflags-y += -DWLAN_FEATURE_11BE_MLO_TTLM
+endif
+
+# Feature check: does cfg80211_ops.set_tx_power carry an int link_id arg?
+# Uses full-signature grep on the flattened header text — rigorous
+# (no leak from body of adjacent functions).
+# ( and ) in the regex are escaped as $(LPAREN)/$(RPAREN) so make does
+# not mistake them for its own $(shell ...) closing paren.
+LPAREN := (
+RPAREN := )
+TXPOW_PAT1 := set_tx_power\$(RPAREN)\$(LPAREN)struct wiphy \*wiphy,[[:space:]]+
+TXPOW_PAT2 := struct wireless_dev \*wdev,[[:space:]]+
+TXPOW_PAT3 := enum nl80211_tx_power_setting type, int mbm, int link_id\$(RPAREN)
+TXPOW_PAT  := $(TXPOW_PAT1)$(TXPOW_PAT2)$(TXPOW_PAT3)
+found = $(shell tr '\n' ' ' < $(srctree)/include/net/cfg80211.h \
+    | grep -qE '$(TXPOW_PAT)' && echo yes || echo no)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DCFG80211_HAS_TX_POWER_LINK_ID
+endif
+
+# Feature check: does cfg80211_mgmt_tx_status carry an int link_id arg?
+# Same full-signature grep idiom as CFG80211_HAS_TX_POWER_LINK_ID.
+TXST_PAT1 := cfg80211_mgmt_tx_status\$(LPAREN)struct wireless_dev \*wdev,[[:space:]]+
+TXST_PAT2 := u64 cookie, const u8 \*buf,[[:space:]]+
+TXST_PAT3 := size_t len, bool ack, int link_id,[[:space:]]+
+TXST_PAT4 := gfp_t gfp\$(RPAREN)
+TXST_PAT  := $(TXST_PAT1)$(TXST_PAT2)$(TXST_PAT3)$(TXST_PAT4)
+found = $(shell tr '\n' ' ' < $(srctree)/include/net/cfg80211.h \
+    | grep -qE '$(TXST_PAT)' && echo yes || echo no)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DCFG80211_HAS_MGMT_TX_STATUS_LINK_ID
 endif
 
 found = $(shell if grep -qF "NL80211_EXT_FEATURE_SECURE_NAN" $(srctree)/include/uapi/linux/nl80211.h; then echo "yes"; else echo "no"; fi;)
@@ -3619,6 +3677,35 @@ ifeq ($(findstring yes, $(found)), yes)
 ccflags-y += -DNL80211_EXT_FEATURE_PROBE_AP_SUPPORT
 endif
 
+found = $(shell if grep -qF "NL80211_EXT_FEATURE_ROC_ADDR_FILTER" $(srctree)/include/uapi/linux/nl80211.h; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DCFG80211_REMAIN_ON_CHANNEL_WITH_SRC_MAC
+endif
+
+found = $(shell if grep -qF "(*add_key)(struct wiphy *wiphy, struct wireless_dev *wdev," $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi; # ) )
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DCFG80211_KEY_INSTALL_SUPPORT_ON_WDEV
+endif
+
+found = $(shell if grep -qF "NL80211_CMD_START_PD" $(srctree)/include/uapi/linux/nl80211.h; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DCFG80211_PD_SUPPORT
+endif
+
+# WLAN_FEATURE_11BI_SECURITY
+# Used to indicate the Linux Kernel contains support for 802.11bi
+# (Enhanced Privacy and Key Establishment) external authentication.
+# Gated on assoc_encrypted support in struct cfg80211_connect_resp_params,
+# since the driver must be able to indicate (re)association encryption
+# status to userspace for EPPKE association to succeed.
+#
+# This feature was added to wireless-next via:
+# https://git.kernel.org/pub/scm/linux/kernel/git/wireless/wireless-next.git/commit/?id=829b815e910b8cc7bf36c85005abc3e66b59303b
+found = $(shell if grep -qF "assoc_encrypted" $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+ccflags-y += -DWLAN_FEATURE_11BI_SECURITY
+endif
+
 ifeq ($(CONFIG_WLAN_FEATURE_MULTI_LINK_SAP), y)
 CONFIG_WLAN_DP_MLO_DEV_CTX := y
 CONFIG_QCA_DP_TX_FW_METADATA_V2 := y
@@ -3627,6 +3714,13 @@ CONFIG_WLAN_MCAST_MLO_SAP := y
 found = $(shell if grep -qF "cfg80211_link_reconfig_removal_params" $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi;)
 ifeq ($(findstring yes, $(found)), yes)
 CONFIG_MLO_SAP_LINK_REMOVAL := y
+endif
+found_backport = $(shell if grep -qF "wiphy_iftype_ext_capab2" $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi;)
+ifneq ($(findstring yes, $(found_backport)), yes)
+found = $(shell if grep -qF "mld_capa_and_ops: MLD capabilities and operations (for MLO)" $(srctree)/include/net/cfg80211.h; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+CONFIG_CFG80211_IFTYPE_EXT_CAPAB_MLO_CAPS := y
+endif
 endif
 endif
 
@@ -3698,6 +3792,7 @@ ccflags-$(CONFIG_WLAN_NS_OFFLOAD) += -DWLAN_NS_OFFLOAD
 ccflags-$(CONFIG_QCA_TARGET_IF_MLME) += -DQCA_TARGET_IF_MLME
 ccflags-$(CONFIG_WLAN_DYNAMIC_ARP_NS_OFFLOAD) += -DFEATURE_WLAN_DYNAMIC_ARP_NS_OFFLOAD
 ccflags-$(CONFIG_WLAN_FEATURE_ICMP_OFFLOAD) += -DWLAN_FEATURE_ICMP_OFFLOAD
+ccflags-$(CONFIG_WLAN_FEATURE_ICMP_ITO_MGMT) += -DWLAN_FEATURE_ICMP_ITO_MGMT
 ccflags-$(CONFIG_FEATURE_WLAN_RA_FILTERING) += -DFEATURE_WLAN_RA_FILTERING
 ccflags-$(CONFIG_FEATURE_WLAN_LPHB) += -DFEATURE_WLAN_LPHB
 ccflags-$(CONFIG_QCA_SUPPORT_TX_THROTTLE) += -DQCA_SUPPORT_TX_THROTTLE
@@ -3761,6 +3856,7 @@ ccflags-$(CONFIG_WLAN_WEXT_SUPPORT_ENABLE) += -DWLAN_WEXT_SUPPORT_ENABLE
 ccflags-$(CONFIG_WLAN_LOGGING_SOCK_SVC) += -DWLAN_LOGGING_SOCK_SVC_ENABLE
 ccflags-$(CONFIG_WLAN_LOGGING_BUFFERS_DYNAMICALLY) += -DWLAN_LOGGING_BUFFERS_DYNAMICALLY
 ccflags-$(CONFIG_WLAN_FEATURE_FILS) += -DWLAN_FEATURE_FILS_SK
+ccflags-$(CONFIG_WLAN_FEATURE_FILS_SAP) += -DWLAN_FEATURE_FILS_SK_SAP
 ccflags-$(CONFIG_CP_STATS) += -DWLAN_SUPPORT_INFRA_CTRL_PATH_STATS
 ccflags-$(CONFIG_CP_STATS) += -DQCA_SUPPORT_CP_STATS
 ccflags-$(CONFIG_CP_STATS) += -DQCA_SUPPORT_MC_CP_STATS
@@ -3777,6 +3873,7 @@ ccflags-$(CONFIG_FEATURE_COEX) += -DFEATURE_COEX
 ccflags-$(CONFIG_HOST_WAKEUP_OVER_QMI) += -DHOST_WAKEUP_OVER_QMI
 ccflags-$(CONFIG_DISABLE_STATUS_RING_TIMER_WAR) += -DWLAN_DISABLE_STATUS_RING_TIMER_WAR
 ccflags-$(CONFIG_CE_DISABLE_SRNG_TIMER_IRQ) += -DWLAN_WAR_CE_DISABLE_SRNG_TIMER_IRQ
+ccflags-$(CONFIG_FEATURE_MGMT_RX_OVER_SRNG) += -DFEATURE_MGMT_RX_OVER_SRNG
 
 ccflags-$(CONFIG_PLD_IPCI_ICNSS_FLAG) += -DCONFIG_PLD_IPCI_ICNSS
 ccflags-$(CONFIG_PLD_SDIO_CNSS_FLAG) += -DCONFIG_PLD_SDIO_CNSS
@@ -3785,7 +3882,11 @@ ccflags-$(CONFIG_FEATURE_GPIO_CFG) += -DWLAN_FEATURE_GPIO_CFG
 ccflags-$(CONFIG_FEATURE_BUS_BANDWIDTH_MGR) += -DFEATURE_BUS_BANDWIDTH_MGR
 ccflags-$(CONFIG_DP_BE_WAR) += -DDP_BE_WAR
 ccflags-$(CONFIG_DRIVER_PASSTHRU_MODE) += -DDRIVER_PASSTHRU_MODE
+ccflags-$(CONFIG_FEATURE_WLAN_HOST_TXRX_STATS) += -DFEATURE_WLAN_HOST_TXRX_STATS
 
+ifeq ($(CONFIG_FEATURE_COEX), y)
+ccflags-$(CONFIG_FEATURE_N79_COEX) += -DFEATURE_N79_COEX
+endif
 ifeq ($(CONFIG_IPCIE_FW_SIM), y)
 ccflags-y += -DCONFIG_PLD_IPCIE_FW_SIM
 endif
@@ -3809,11 +3910,19 @@ ccflags-$(CONFIG_FEATURE_HIF_LATENCY_PROFILE_ENABLE) += -DHIF_LATENCY_PROFILE_EN
 ccflags-$(CONFIG_FEATURE_HAL_DELAYED_REG_WRITE) += -DFEATURE_HAL_DELAYED_REG_WRITE
 ccflags-$(CONFIG_FEATURE_HAL_RECORD_SUSPEND_WRITE) += -DFEATURE_HAL_RECORD_SUSPEND_WRITE
 ccflags-$(CONFIG_QCA_OL_DP_SRNG_LOCK_LESS_ACCESS) += -DQCA_OL_DP_SRNG_LOCK_LESS_ACCESS
+ccflags-$(CONFIG_QCA_OL_RX_LOCK_LESS_ACCESS) += -DQCA_OL_RX_LOCK_LESS_ACCESS
 ccflags-$(CONFIG_SHADOW_WRITE_DELAY) += -DSHADOW_WRITE_DELAY
+
+ccflags-$(CONFIG_QCA_CACHED_RING_DESC) += -DQCA_CACHED_RING_DESC
+ccflags-$(CONFIG_QCA_DP_RX_NBUF_AND_NBUF_DATA_PREFETCH) += -DQCA_DP_RX_NBUF_AND_NBUF_DATA_PREFETCH
+ccflags-$(CONFIG_QCA_DP_RX_HW_SW_NBUF_DESC_PREFETCH) += -DQCA_DP_RX_HW_SW_NBUF_DESC_PREFETCH
+ccflags-$(CONFIG_QCA_DP_TX_HW_SW_NBUF_DESC_PREFETCH) += -DQCA_DP_TX_HW_SW_NBUF_DESC_PREFETCH
+
 ccflags-$(CONFIG_WLAN_DP_LOAD_BALANCE_SUPPORT) += -DWLAN_DP_LOAD_BALANCE_SUPPORT
 ccflags-$(CONFIG_WLAN_DP_FLOW_BALANCE_SUPPORT) += -DWLAN_DP_FLOW_BALANCE_SUPPORT
 ccflags-$(CONFIG_WLAN_DP_DYNAMIC_RESOURCE_MGMT) += -DWLAN_DP_DYNAMIC_RESOURCE_MGMT
 ccflags-$(CONFIG_WLAN_DP_AFFINITY_OVERRIDE_FEATURE) += -DWLAN_DP_AFFINITY_OVERRIDE_FEATURE
+ccflags-$(CONFIG_FEATURE_STATIC_IRQ_AFFINITY) += -DFEATURE_STATIC_IRQ_AFFINITY
 
 ccflags-$(CONFIG_PLD_USB_CNSS) += -DCONFIG_PLD_USB_CNSS
 ccflags-$(CONFIG_PLD_SDIO_CNSS2) += -DCONFIG_PLD_SDIO_CNSS2
@@ -3894,6 +4003,7 @@ ccflags-$(CONFIG_IPA_OUT_OF_TREE) += -I$(DATA_IPA_UAPI_INC)
 ccflags-$(CONFIG_WLAN_FEATURE_DP_BUS_BANDWIDTH) += -DWLAN_FEATURE_DP_BUS_BANDWIDTH
 ccflags-$(CONFIG_WLAN_FEATURE_PERIODIC_STA_STATS) += -DWLAN_FEATURE_PERIODIC_STA_STATS
 ccflags-$(CONFIG_WLAN_TX_POWERBOOST) += -DFEATURE_WLAN_TX_POWERBOOST
+ccflags-$(CONFIG_WLAN_PREDICTIVE_ROAMING) += -DFEATURE_WLAN_PREDICTIVE_ROAMING
 ccflags-$(CONFIG_QDF_WAKELOCK_DEBUG) += -DQDF_WAKE_LOCK_DEBUG
 ccflags-$(CONFIG_WLAN_TAS_SYSFS) += -DWLAN_TAS_SYSFS
 ccflags-$(CONFIG_WLAN_FEATURE_SNR_STATS) += -DFEATURE_SNR_STATS
@@ -3961,7 +4071,7 @@ ccflags-$(CONFIG_ENABLE_VALLOC_REPLACE_MALLOC) += -DENABLE_VALLOC_REPLACE_MALLOC
 ccflags-$(CONFIG_WLAN_SYSFS_DFSNOL) += -DCONFIG_WLAN_SYSFS_DFSNOL
 ccflags-$(CONFIG_WLAN_SYSFS_WDS_MODE) += -DFEATURE_SYSFS_WDS_MODE
 ccflags-$(CONFIG_WLAN_SYSFS_ROAM_TRIGGER_BITMAP) += -DFEATURE_SYSFS_ROAM_TRIGGER_BITMAP
-cppflags-$(CONFIG_BCN_RATECODE_ENABLE) += -DWLAN_BCN_RATECODE_ENABLE
+ccflags-$(CONFIG_BCN_RATECODE_ENABLE) += -DWLAN_BCN_RATECODE_ENABLE
 ccflags-$(CONFIG_WLAN_SYSFS_RF_TEST_MODE) += -DFEATURE_SYSFS_RF_TEST_MODE
 
 ifeq ($(CONFIG_LEAK_DETECTION), y)
@@ -3977,7 +4087,7 @@ ccflags-y += \
 	-DWLAN_PERIODIC_WORK_DEBUG
 endif
 
-cppflags-$(CONFIG_ALLOC_CONTIGUOUS_MULTI_PAGE) += -DALLOC_CONTIGUOUS_MULTI_PAGE
+ccflags-$(CONFIG_ALLOC_CONTIGUOUS_MULTI_PAGE) += -DALLOC_CONTIGUOUS_MULTI_PAGE
 
 ifeq ($(CONFIG_QCOM_VOWIFI_11R), y)
 ccflags-y += -DKERNEL_SUPPORT_11R_CFG80211
@@ -3991,6 +4101,7 @@ endif
 #normally, TDLS negative behavior is not needed
 ccflags-$(CONFIG_QCOM_TDLS) += -DFEATURE_WLAN_TDLS
 ccflags-$(CONFIG_QCOM_TDLS) += -DWLAN_FEATURE_TDLS_CONCURRENCIES
+ccflags-$(CONFIG_QCOM_TDLS) += -DFEATURE_TDLS_STATS_VENDOR_EVENTS
 
 ifeq (y,$(filter y,$(CONFIG_LITHIUM) $(CONFIG_BERYLLIUM)))
 ccflags-$(CONFIG_QCOM_TDLS) += -DTDLS_WOW_ENABLED
@@ -4158,7 +4269,9 @@ ccflags-$(CONFIG_LL_DP_SUPPORT) += -DCONFIG_LL_DP_SUPPORT
 ccflags-$(CONFIG_LL_DP_SUPPORT) += -DWLAN_FULL_REORDER_OFFLOAD
 ccflags-$(CONFIG_WLAN_FEATURE_BIG_DATA_STATS) += -DWLAN_FEATURE_BIG_DATA_STATS
 ccflags-$(CONFIG_WLAN_FEATURE_POWER_STATISTICS) += -DWLAN_FEATURE_POWER_STATISTICS
+ccflags-$(CONFIG_WLAN_FEATURE_STA_BEACON_LOSS_CONFIG) += -DWLAN_FEATURE_STA_BEACON_LOSS_CONFIG
 ccflags-$(CONFIG_WLAN_FEATURE_QSH_SCAN) += -DWLAN_FEATURE_QSH_SCAN
+ccflags-$(CONFIG_WLAN_FEATURE_CTAS) += -DWLAN_FEATURE_CTAS
 ifeq ($(CONFIG_WLAN_FEATURE_11AX), y)
 ccflags-$(CONFIG_WLAN_FEATURE_SR) += -DWLAN_FEATURE_SR
 ccflags-$(CONFIG_OBSS_PD) += -DOBSS_PD
@@ -4509,7 +4622,7 @@ ccflags-$(CONFIG_WLAN_FEATURE_PKT_CAPTURE_V2) += -DWLAN_FEATURE_PKT_CAPTURE_V2
 
 ccflags-$(CONFIG_DP_RX_UDP_OVER_PEER_ROAM) += -DDP_RX_UDP_OVER_PEER_ROAM
 
-cppflags-$(CONFIG_WLAN_BOOST_CPU_FREQ_IN_ROAM) += -DWLAN_BOOST_CPU_FREQ_IN_ROAM
+ccflags-$(CONFIG_WLAN_BOOST_CPU_FREQ_IN_ROAM) += -DWLAN_BOOST_CPU_FREQ_IN_ROAM
 
 ccflags-$(CONFIG_QCA_WIFI_EMULATION) += -DQCA_WIFI_EMULATION
 ccflags-$(CONFIG_SAP_MULTI_LINK_EMULATION) += -DSAP_MULTI_LINK_EMULATION
@@ -4547,7 +4660,9 @@ ccflags-$(CONFIG_SCALE_INCLUDES) += -DSCALE_INCLUDES
 ccflags-$(CONFIG_QCA_WIFI_QCA8074_VP) += -DQCA_WIFI_QCA8074_VP
 ccflags-$(CONFIG_DP_INTR_POLL_BASED) += -DDP_INTR_POLL_BASED
 ccflags-$(CONFIG_TX_PER_PDEV_DESC_POOL) += -DTX_PER_PDEV_DESC_POOL
+ccflags-$(CONFIG_WLAN_SUPPORT_TX_DESC_PER_POOL) += -DWLAN_SUPPORT_TX_DESC_PER_POOL
 ccflags-$(CONFIG_DP_TRACE) += -DCONFIG_DP_TRACE
+ccflags-$(CONFIG_DISABLE_DP_STATS) += -DDISABLE_DP_STATS
 ccflags-$(CONFIG_FEATURE_TSO) += -DFEATURE_TSO
 ccflags-$(CONFIG_TSO_DEBUG_LOG_ENABLE) += -DTSO_DEBUG_LOG_ENABLE
 ccflags-$(CONFIG_DP_LFR) += -DDP_LFR
@@ -4560,6 +4675,7 @@ ccflags-$(CONFIG_QCN7605_SUPPORT) += -DQCN7605_SUPPORT -DPLATFORM_GENOA
 ccflags-$(CONFIG_HIF_REG_WINDOW_SUPPORT) += -DHIF_REG_WINDOW_SUPPORT
 ccflags-$(CONFIG_WLAN_ALLOCATE_GLOBAL_BUFFERS_DYNAMICALLY) += -DWLAN_ALLOCATE_GLOBAL_BUFFERS_DYNAMICALLY
 ccflags-$(CONFIG_HIF_CE_DEBUG_DATA_BUF) += -DHIF_CE_DEBUG_DATA_BUF
+ccflags-$(CONFIG_HIF_CE_TX_DESC_DATA_DEBUG) += -DHIF_CE_TX_DESC_DATA_DEBUG
 ccflags-$(CONFIG_IPA_DISABLE_OVERRIDE) += -DIPA_DISABLE_OVERRIDE
 ccflags-$(CONFIG_QCA_LL_TX_FLOW_CONTROL_RESIZE) += -DQCA_LL_TX_FLOW_CONTROL_RESIZE
 ccflags-$(CONFIG_HIF_PCI) += -DCE_SVC_CMN_INIT
@@ -4573,6 +4689,7 @@ ccflags-$(CONFIG_DP_HW_COOKIE_CONVERT_EXCEPTION) += -DDP_HW_COOKIE_CONVERT_EXCEP
 ccflags-$(CONFIG_TX_ADDR_INDEX_SEARCH) += -DTX_ADDR_INDEX_SEARCH
 ccflags-$(CONFIG_QCA_SUPPORT_TX_MIN_RATES_FOR_SPECIAL_FRAMES) += -DQCA_SUPPORT_TX_MIN_RATES_FOR_SPECIAL_FRAMES
 ccflags-$(CONFIG_DP_TX_COMP_RING_DESC_SANITY_CHECK) += -DDP_TX_COMP_RING_DESC_SANITY_CHECK
+ccflags-$(CONFIG_DP_RX_RING_DESC_SANITY_CHECK) += -DDP_RX_RING_DESC_SANITY_CHECK
 ccflags-$(CONFIG_HAL_SRNG_REG_HIS_DEBUG) += -DHAL_SRNG_REG_HIS_DEBUG
 ccflags-$(CONFIG_DP_MLO_LINK_STATS_SUPPORT) += -DDP_MLO_LINK_STATS_SUPPORT
 ccflags-$(CONFIG_FEATURE_ML_LOCAL_PKT_CAPTURE) += -DFEATURE_ML_LOCAL_PKT_CAPTURE
@@ -4607,6 +4724,14 @@ ccflags-$(CONFIG_RHINE) += -DFEATURE_IRQ_AFFINITY
 ccflags-$(CONFIG_RHINE) += -DWLAN_SOFTUMAC_SUPPORT
 ccflags-$(CONFIG_BERYLLIUM) += -DFEATURE_IRQ_AFFINITY
 ccflags-$(CONFIG_TX_MULTIQ_PER_AC) += -DTX_MULTIQ_PER_AC
+ccflags-$(CONFIG_QCA_OL_TX_MULTIQ_SUPPORT) += -DQCA_OL_TX_MULTIQ_SUPPORT
+ccflags-$(CONFIG_QCA_OL_TX_LOCK_LESS_ACCESS) += -DQCA_OL_TX_LOCK_LESS_ACCESS
+ccflags-$(CONFIG_WLAN_TX_DESC_PER_CPU_LOCKLESS) += -DWLAN_TX_DESC_PER_CPU_LOCKLESS
+ccflags-$(CONFIG_QCA_DP_RX_NBUF_NO_MAP_UNMAP) += -DQCA_DP_RX_NBUF_NO_MAP_UNMAP
+ccflags-$(CONFIG_QCA_DP_TX_NBUF_NO_MAP_UNMAP) += -DQCA_DP_TX_NBUF_NO_MAP_UNMAP
+ccflags-$(CONFIG_QCA_DP_TX_DESC_FAST_COMP_ENABLE) += -DQCA_DP_TX_DESC_FAST_COMP_ENABLE
+ccflags-$(CONFIG_QCA_DP_NBUF_FAST_RECYCLE_CHECK) += -DQCA_DP_NBUF_FAST_RECYCLE_CHECK
+ccflags-$(CONFIG_QCA_DP_TX_NBUF_LIST_FREE) += -DQCA_DP_TX_NBUF_LIST_FREE
 ccflags-$(CONFIG_PCI_LINK_STATUS_SANITY) += -DPCI_LINK_STATUS_SANITY
 ccflags-$(CONFIG_DDP_MON_RSSI_IN_DBM) += -DDP_MON_RSSI_IN_DBM
 ccflags-$(CONFIG_SYSTEM_PM_CHECK) += -DSYSTEM_PM_CHECK
@@ -4646,10 +4771,12 @@ ccflags-$(CONFIG_WLAN_FEATURE_11BE_MLO) += -DWLAN_FEATURE_11BE_MLO_ADV_FEATURE
 ccflags-$(CONFIG_WLAN_HDD_MULTI_VDEV_SINGLE_NDEV) += -DWLAN_HDD_MULTI_VDEV_SINGLE_NDEV
 ccflags-$(CONFIG_DP_FEATURE_RX_BUFFER_RECYCLE) += -DDP_FEATURE_RX_BUFFER_RECYCLE
 ccflags-$(CONFIG_WLAN_FEATURE_11BN) += -DWLAN_FEATURE_11BN
+ccflags-$(CONFIG_WLAN_FEATURE_SECURITY_PROFILE) += -DWLAN_FEATURE_SECURITY_PROFILE
 ccflags-$(CONFIG_WLAN_FEATURE_11BN_TEST_SAP) += -DWLAN_FEATURE_11BN_TEST_SAP
 ifeq ($(CONFIG_WLAN_FEATURE_11BE_MLO), y)
 ccflags-$(CONFIG_WLAN_FEATURE_MULTI_LINK_SAP) += -DWLAN_FEATURE_MULTI_LINK_SAP
 ccflags-$(CONFIG_MLO_SAP_LINK_REMOVAL) += -DWLAN_FEATURE_MLO_SAP_LINK_REMOVAL
+ccflags-$(CONFIG_CFG80211_IFTYPE_EXT_CAPAB_MLO_CAPS) += -DCFG80211_IFTYPE_EXT_CAPAB_MLO_CAPS
 endif
 ccflags-$(CONFIG_WLAN_FEATURE_11BE_MLO) += -DWLAN_SUPPORT_11BE_D3_0
 ccflags-$(CONFIG_WLAN_MCAST_MLO_SAP) += -DWLAN_MCAST_MLO_SAP
@@ -4768,6 +4895,9 @@ ccflags-$(CONFIG_ADAPTIVE_11R) += -DWLAN_ADAPTIVE_11R
 #Flag to enable/disable sae single pmk feature feature
 ccflags-$(CONFIG_SAE_SINGLE_PMK) += -DWLAN_SAE_SINGLE_PMK
 
+#Flag to enable/disable PMKSA debug dump feature
+ccflags-$(CONFIG_WLAN_FEATURE_PMKSA_DEBUG_DUMP) += -DWLAN_FEATURE_PMKSA_DEBUG_DUMP
+
 #Flag to enable/disable multi client low latency feature support
 ccflags-$(CONFIG_MULTI_CLIENT_LL_SUPPORT) += -DMULTI_CLIENT_LL_SUPPORT
 
@@ -4876,6 +5006,10 @@ ccflags-$(CONFIG_NDP_TX_BW_FLOW_CTRL) += -DNDP_TX_BW_FLOW_CTRL
 
 CONFIG_NUM_SOC_PERF_CLUSTER ?= 1
 ccflags-y += -DNUM_SOC_PERF_CLUSTER=$(CONFIG_NUM_SOC_PERF_CLUSTER)
+CONFIG_WLAN_MAX_CPUS ?= 8
+ccflags-y += -DWLAN_MAX_CPUS=$(CONFIG_WLAN_MAX_CPUS)
+
+ccflags-$(CONFIG_SOC_PERF_CLUSTER_FIRST) += -DSOC_PERF_CLUSTER_FIRST
 
 ifeq ($(CONFIG_QMI_COMPONENT_ENABLE), y)
 ccflags-y += -DQMI_COMPONENT_ENABLE
@@ -5011,6 +5145,9 @@ ccflags-y += -DWLAN_MAX_VDEVS=$(CONFIG_WLAN_MAX_VDEVS)
 
 CONFIG_WLAN_CE4_SZ_QCN7605 ?= 4096
 ccflags-y += -DWLAN_CE4_SZ_QCN7605=$(CONFIG_WLAN_CE4_SZ_QCN7605)
+
+CONFIG_WLAN_SURVEY_NOISE_FLOOR ?= -96
+ccflags-y += -DWLAN_SURVEY_NOISE_FLOOR=$(CONFIG_WLAN_SURVEY_NOISE_FLOOR)
 
 ifdef CONFIG_WLAN_FEATURE_11BE_MLO
 CONFIG_WLAN_MAX_MLD ?= 2
@@ -5159,7 +5296,9 @@ ccflags-$(CONFIG_WLAN_FEATURE_AFC_DCS_SKIP_ACS_RANGE) += -DWLAN_FEATURE_AFC_DCS_
 
 ccflags-$(CONFIG_RX_FISA) += -DWLAN_SUPPORT_RX_FISA
 ccflags-$(CONFIG_RX_FISA_HISTORY) += -DWLAN_SUPPORT_RX_FISA_HIST
+ccflags-$(CONFIG_WLAN_ASSUME_DMA_COHERENT) += -DWLAN_ASSUME_DMA_COHERENT
 ccflags-$(CONFIG_WLAN_FEATURE_LATENCY_SENSITIVE_REO) += -DWLAN_FEATURE_LATENCY_SENSITIVE_REO
+ccflags-$(CONFIG_RX_FAST_L2L) += -DWLAN_FAST_L2L_RX
 
 ccflags-$(CONFIG_DP_SWLM) += -DWLAN_DP_FEATURE_SW_LATENCY_MGR
 ccflags-$(CONFIG_WLAN_DP_FEATURE_STC) += -DWLAN_DP_FEATURE_STC
@@ -5201,6 +5340,8 @@ ccflags-$(CONFIG_DEVICE_FORCE_WAKE_ENABLE) += -DDEVICE_FORCE_WAKE_ENABLE
 ccflags-$(CONFIG_WINDOW_REG_PLD_LOCK_ENABLE) += -DWINDOW_REG_PLD_LOCK_ENABLE
 ccflags-$(CONFIG_DUMP_REO_QUEUE_INFO_IN_DDR) += -DDUMP_REO_QUEUE_INFO_IN_DDR
 ccflags-$(CONFIG_DP_RX_REFILL_CPU_PERF_AFFINE_MASK) += -DDP_RX_REFILL_CPU_PERF_AFFINE_MASK
+ccflags-$(CONFIG_DP_RX_IRQ_AFFINITY) += -DFEATURE_DP_RX_IRQ_AFFINITY
+ccflags-$(CONFIG_WLAN_DP_NAPI_IPI_REDIRECT) += -DWLAN_DP_NAPI_IPI_REDIRECT
 ccflags-$(CONFIG_WLAN_FEATURE_AFFINITY_MGR) += -DWLAN_FEATURE_AFFINITY_MGR
 ccflags-$(CONFIG_FEATURE_ENABLE_CE_DP_IRQ_AFFINE) += -DFEATURE_ENABLE_CE_DP_IRQ_AFFINE
 ccflags-$(CONFIG_WLAN_SUPPORT_SERVICE_CLASS) += -DWLAN_SUPPORT_SERVICE_CLASS

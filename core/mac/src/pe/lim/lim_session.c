@@ -42,8 +42,11 @@
 #include <lim_assoc_utils.h>
 #include <lim_process_fils.h>
 #include <wlan_action_oui_main.h>
+#include <wlan_action_oui_api.h>
 #include <lim_mlo.h>
 #include "wlan_mlo_mgr_link_switch.h"
+#include "wlan_mlo_mgr_roam.h"
+#include "wlan_smd_roam.h"
 
 #ifdef WLAN_ALLOCATE_GLOBAL_BUFFERS_DYNAMICALLY
 static struct sDphHashNode *g_dph_node_array;
@@ -1183,8 +1186,7 @@ lim_roam_store_nss_from_reassoc_req(struct mac_context *mac_ctx,
 		if (QDF_IS_STATUS_ERROR(status))
 			pe_debug("Failed to set curr bss nss %d", status);
 	} else if (wlan_vdev_mlme_is_mlo_link_vdev(vdev) ||
-		   (roam_sync->auth_status == ROAM_AUTH_STATUS_AUTHENTICATED &&
-		    cur_vdev_id == roam_sync->roamed_vdev_id)) {
+		   mlo_get_single_link_ml_roaming(mac_ctx->psoc, cur_vdev_id)) {
 		status = lim_mlo_roam_store_nss_from_reassoc_req(mac_ctx,
 								 roam_sync,
 								 subtype,
@@ -1305,6 +1307,9 @@ static QDF_STATUS lim_fill_sta_session_nss_params(struct mac_context *mac_ctx,
 	struct sir_dot11f_nss_info nss_ies;
 	uint8_t cap_tx_nss = NSS_1x1_MODE, cap_rx_nss = NSS_1x1_MODE;
 	uint8_t op_tx_nss = NSS_1x1_MODE, op_rx_nss = NSS_1x1_MODE;
+	struct action_oui_search_attr attr = {0};
+	uint8_t tx_nss_oui = 0;
+	uint8_t rx_nss_oui = 0;
 
 	if (wlan_cm_is_vdev_roam_sync_inprogress(session->vdev)) {
 		status = wlan_vdev_mlme_get_bss_nss_params(session->vdev,
@@ -1333,7 +1338,8 @@ static QDF_STATUS lim_fill_sta_session_nss_params(struct mac_context *mac_ctx,
 		cap_tx_nss = NSS_1x1_MODE;
 		cap_rx_nss = NSS_1x1_MODE;
 		session->nss_forced_1x1 = true;
-	} else if (wlan_vdev_mlme_is_mlo_link_vdev(session->vdev)) {
+	} else if (wlan_vdev_mlme_is_mlo_link_vdev(session->vdev) &&
+		   !smd_is_roaming_in_progress(session->vdev)) {
 		struct qdf_mac_addr *bssid =
 				(struct qdf_mac_addr *)bss_desc->bssId;
 
@@ -1371,6 +1377,19 @@ static QDF_STATUS lim_fill_sta_session_nss_params(struct mac_context *mac_ctx,
 
 		cap_tx_nss = QDF_MIN(cap_tx_nss, nss_ies.cap_rx_nss);
 		cap_rx_nss = QDF_MIN(cap_rx_nss, nss_ies.cap_tx_nss);
+
+		tx_nss_oui = cap_tx_nss;
+		rx_nss_oui = cap_rx_nss;
+		attr.ie_data = (uint8_t *)&bss_desc->ieFields[0];
+		attr.ie_length =
+			wlan_get_ielen_from_bss_description(bss_desc);
+		attr.mac_addr = bss_desc->bssId;
+
+		wlan_mlme_determine_allowed_nss(mac_ctx->psoc, &attr,
+						&tx_nss_oui, &rx_nss_oui);
+
+		cap_tx_nss = QDF_MIN(cap_tx_nss, tx_nss_oui);
+		cap_rx_nss = QDF_MIN(cap_rx_nss, rx_nss_oui);
 	}
 
 	is_2g_band = wlan_reg_is_24ghz_ch_freq(bss_desc->chan_freq);
@@ -1390,7 +1409,8 @@ static QDF_STATUS lim_fill_sta_session_nss_params(struct mac_context *mac_ctx,
 		op_rx_nss = cap_rx_nss;
 	}
 
-	pe_debug("AP Tx/Rx %dx%d, STA %s band CNX %dx%d (%dx%d), %s%s",
+	pe_debug("Allowed Tx/Rx %dx%d AP Tx/Rx %dx%d, STA %s band CNX %dx%d (%dx%d), %s%s ",
+		 tx_nss_oui, rx_nss_oui,
 		 nss_ies.cap_tx_nss, nss_ies.cap_rx_nss,
 		 is_2g_band ? "2.4 GHz" : "5/6 GHz",
 		 cap_tx_nss, cap_rx_nss, op_tx_nss, op_rx_nss,
@@ -1500,7 +1520,8 @@ QDF_STATUS lim_fill_session_nss_params_on_create(struct mac_context *mac_ctx,
 	return status;
 }
 
-bool lim_update_ap_session_nss(struct pe_session *session)
+bool lim_update_ap_session_nss(struct pe_session *session,
+			       bool bypass_hw_mode)
 {
 	QDF_STATUS status;
 	struct mac_context *mac;
@@ -1526,17 +1547,19 @@ bool lim_update_ap_session_nss(struct pe_session *session)
 		return false;
 	}
 
-	status = policy_mgr_curr_hwmode_fetch_chains_for_freq(psoc,
-							      session->curr_op_freq,
-							      &hwmode_tx_nss,
-							      &hwmode_rx_nss);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		pe_debug("Failed to fetch hwmode nss %d", status);
-		return false;
-	}
+	if (!bypass_hw_mode) {
+		status = policy_mgr_curr_hwmode_fetch_chains_for_freq(
+						psoc, session->curr_op_freq,
+						&hwmode_tx_nss,
+						&hwmode_rx_nss);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			pe_debug("Failed to fetch hwmode nss %d", status);
+			return false;
+		}
 
-	vdev_tx_nss = QDF_MIN(vdev_tx_nss, hwmode_tx_nss);
-	vdev_rx_nss = QDF_MIN(vdev_rx_nss, hwmode_rx_nss);
+		vdev_tx_nss = QDF_MIN(vdev_tx_nss, hwmode_tx_nss);
+		vdev_rx_nss = QDF_MIN(vdev_rx_nss, hwmode_rx_nss);
+	}
 
 	if (session->cap_tx_nss == vdev_tx_nss &&
 	    session->cap_rx_nss == vdev_rx_nss)

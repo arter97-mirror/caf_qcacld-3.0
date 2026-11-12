@@ -286,7 +286,7 @@ typedef struct sLimTimers {
 	TX_TIMER g_lim_periodic_auth_retry_timer;
 
 	/* SAE authentication related timer */
-	TX_TIMER sae_auth_timer;
+	TX_TIMER external_auth_timer;
 
 	/* RRM sta stats response related timer */
 	TX_TIMER rrm_sta_stats_resp_timer;
@@ -765,6 +765,14 @@ struct mac_context {
 	struct wlan_uhr_cap_info uhr_cap_5g;
 	struct wlan_uhr_cap_info uhr_cap_2g_orig;
 	struct wlan_uhr_cap_info uhr_cap_5g_orig;
+#endif
+
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+	void (*hlp_frame_ind_cb)(uint8_t vdev_id,
+				 uint8_t *hlp_data,
+				 uint16_t hlp_data_len,
+				 struct qdf_mac_addr *src_mac,
+				 struct qdf_mac_addr *dst_mac);
 #endif
 };
 

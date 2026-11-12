@@ -579,7 +579,7 @@ void hdd_restart_tsf_sync_post_wlan_resume(struct hdd_adapter *adapter)
 	qdf_mc_timer_t *sync_timer;
 
 	if (!hdd_get_th_sync_status(adapter)) {
-		hdd_err("Host TSF sync is not initialized!!");
+		hdd_debug("Host TSF sync is not initialized!!");
 		return;
 	}
 
@@ -2487,6 +2487,7 @@ static enum hdd_tsf_op_result hdd_tsf_sync_init(struct hdd_adapter *adapter)
 	struct hdd_context *hddctx;
 	struct net_device *net_dev;
 	uint64_t host_time, qtime;
+	int ret;
 
 	if (!adapter)
 		return HDD_TSF_OP_FAIL;
@@ -2527,8 +2528,13 @@ static enum hdd_tsf_op_result hdd_tsf_sync_init(struct hdd_adapter *adapter)
 	hdd_tsf_regular_gpio_pulse_init(adapter);
 
 	net_dev = adapter->dev;
-	if (net_dev && hdd_tsf_is_dbg_fs_set(hddctx))
-		device_create_file(&net_dev->dev, &dev_attr_tsf);
+	if (net_dev && hdd_tsf_is_dbg_fs_set(hddctx)) {
+		ret = device_create_file(&net_dev->dev, &dev_attr_tsf);
+		if (ret) {
+			hdd_err("Failed to create TSF sysfs file: %d", ret);
+			return HDD_TSF_OP_FAIL;
+		}
+	}
 	hdd_set_th_sync_status(adapter, true);
 
 	return HDD_TSF_OP_SUCC;
@@ -3083,6 +3089,11 @@ int hdd_get_tsf_cb(void *pcb_cxt, struct stsf *ptsf)
 		  adapter->device_mode);
 
 	wlan_hdd_tsf_reg_update_details(adapter, ptsf);
+
+	if (!qdf_atomic_read(&hddctx->tsf.cap_tsf_flag)) {
+		hdd_info("TSF update skipped: capture inactive");
+		return -EINVAL;
+	}
 
 	tsf = &adapter->tsf;
 	tsf->cur_target_time = ((uint64_t)ptsf->tsf_high << 32 |

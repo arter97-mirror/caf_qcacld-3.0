@@ -246,6 +246,40 @@ typedef struct sLimMlmAssocInd {
 #endif
 } tLimMlmAssocInd, *tpLimMlmAssocInd;
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * struct lim_intersected_link_caps - Intersected capabilities for SMD link
+ * @valid: Whether this structure contains valid data
+ * @ext_cap: Extended capabilities (intersected)
+ * @ht_caps: HT capabilities (intersected)
+ * @vht_caps: VHT capabilities (intersected)
+ * @he_caps: HE capabilities (intersected)
+ * @he_6ghz_band_cap: HE 6GHz band capabilities (intersected)
+ * @eht_caps: EHT capabilities (intersected)
+ * @supp_rates: Supported rates
+ * @ext_supp_rates: Extended supported rates
+ * @wmm_info: WMM info
+ * @wmm_caps: WMM capabilities
+ * @cap_tx_nss: Capability TX NSS
+ * @cap_rx_nss: Capability RX NSS
+ */
+struct lim_intersected_link_caps {
+	bool valid;
+	tDot11fIEExtCap ext_cap;
+	tDot11fIEHTCaps ht_caps;
+	tDot11fIEVHTCaps vht_caps;
+	tDot11fIEhe_cap he_caps;
+	tDot11fIEhe_6ghz_band_cap he_6ghz_band_cap;
+	tDot11fIEeht_cap eht_caps;
+	tDot11fIESuppRates supp_rates;
+	tDot11fIEExtSuppRates ext_supp_rates;
+	tDot11fIEWMMInfoStation wmm_info;
+	tDot11fIEWMMCaps wmm_caps;
+	uint8_t cap_tx_nss;
+	uint8_t cap_rx_nss;
+};
+#endif
+
 typedef struct sLimMlmReassocReq {
 	tSirMacAddr peerMacAddr;
 	uint16_t capabilityInfo;
@@ -425,12 +459,14 @@ void lim_cleanup_mlm(struct mac_context *);
  * @mac_ctx: global mac context
  * @session: pe session
  * @bcn_ptr: pointer to tSchBeaconStruct
+ * @rx_pkt_info: pointer to RX packet info structure
  *
  * Return none
  */
 void lim_process_beacon_eht(struct mac_context *mac_ctx,
 			    struct pe_session *session,
-			    tSchBeaconStruct *bcn_ptr);
+			    tSchBeaconStruct *bcn_ptr,
+			    uint8_t *rx_pkt_info);
 
 /**
  * lim_process_beacon_eht_op() - process beacon 11be eht op IE
@@ -445,7 +481,8 @@ void lim_process_beacon_eht_op(struct pe_session *session,
 static inline
 void lim_process_beacon_eht(struct mac_context *mac_ctx,
 			    struct pe_session *session,
-			    tSchBeaconStruct *bcn_ptr)
+			    tSchBeaconStruct *bcn_ptr,
+			    uint8_t *rx_pkt_info)
 {
 }
 
@@ -529,6 +566,32 @@ bool lim_is_same_mld_addr(struct mac_context *mac_ctx,
 			  struct sSirProbeRespBeacon *bcn_ptr)
 {
 	return true;
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * lim_update_link_to_mld_address() - Update SA/DA in auth frame header
+ * to MLD addresses for MLO peers.
+ * @mac_ctx: Pointer to mac context
+ * @vdev: vdev
+ * @mac_hdr: Pointer to MAC management header
+ * @is_tx: true for TX frame, false for RX frame
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
+					  struct wlan_objmgr_vdev *vdev,
+					  tpSirMacMgmtHdr mac_hdr,
+					  bool is_tx);
+#else
+static inline
+QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
+					  struct wlan_objmgr_vdev *vdev,
+					  tpSirMacMgmtHdr mac_hdr,
+					  bool is_tx)
+{
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -1228,7 +1291,25 @@ void lim_process_mlm_add_sta_rsp(struct mac_context *mac,
 				 struct pe_session *pe_session);
 void lim_process_mlm_del_sta_rsp(struct mac_context *mac,
 				 struct scheduler_msg *limMsgQ);
-
+#ifdef DRIVER_PASSTHRU_MODE
+/**
+ * lim_passthru_add_sta_rsp() - Process add sta response in passthru mode
+ * @mac_ctx: Pointer to Global MAC structure
+ * @session: pointer to pe_session
+ * @add_sta_rsp: pointer to add sta response
+ *
+ * Return: None
+ */
+void lim_passthru_add_sta_rsp(struct mac_context *mac_ctx,
+			      struct pe_session *session,
+			      tAddStaParams *add_sta_rsp);
+#else
+static inline
+void lim_passthru_add_sta_rsp(struct mac_context *mac_ctx,
+			      struct pe_session *session,
+			      tAddStaParams *add_sta_rsp)
+{}
+#endif
 QDF_STATUS
 lim_process_mlm_del_all_sta_rsp(struct vdev_mlme_obj *vdev_mlme,
 				struct peer_delete_all_response *rsp);
@@ -1538,6 +1619,9 @@ typedef enum sHalBitVal         /* For Bit operations */
  * @is_wep: protected bit in fc
  * @calc_buff_size: Calculated buf size from peer and self capabilities
  * @bssid: peer BSSID
+ * @req_dialog_token: dialog token from the received ADDBA request, echoed
+ *  back when no local peer entry exists to source it from (e.g. PASSTHRU
+ *  vdev peer beyond the max supported peer count)
  *
  * This function is called when ADDBA request is successful. ADDBA response is
  * setup by calling addba_response_setup API and frame is then sent out OTA.
@@ -1550,7 +1634,8 @@ QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
 					 uint8_t addba_extn_present,
 					 uint8_t amsdu_support, uint8_t is_wep,
 					 uint16_t calc_buff_size,
-					 tSirMacAddr bssid);
+					 tSirMacAddr bssid,
+					 uint8_t req_dialog_token);
 
 /**
  * lim_send_delba_action_frame() - Send delba to peer
@@ -1707,6 +1792,34 @@ lim_send_link_recfg_action_req_frame(uint8_t vdev_id,
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * lim_send_uhr_link_recfg_st_prep_req_frame() - Send UHR Link Reconfig ST Prep Request
+ * @vdev_id: VDEV ID
+ * @target_ap_mac: Target AP MLD MAC address
+ * @args: Action frame arguments
+ * @req: Link reconfiguration request structure
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+lim_send_uhr_link_recfg_st_prep_req_frame(
+	uint8_t vdev_id,
+	uint8_t *target_ap_mac,
+	struct wlan_action_frame_args *args,
+	struct mlo_link_recfg_state_req *req);
+#else
+static inline QDF_STATUS
+lim_send_uhr_link_recfg_st_prep_req_frame(
+	uint8_t vdev_id,
+	uint8_t *target_ap_mac,
+	struct wlan_action_frame_args *args,
+	struct mlo_link_recfg_state_req *req)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 #ifdef WLAN_FEATURE_11BE_MLO
 /**

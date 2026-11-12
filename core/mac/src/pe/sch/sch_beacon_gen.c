@@ -44,6 +44,7 @@
 #include "wlan_utility.h"
 #include "lim_mlo.h"
 #include "utils_parser.h"
+#include "wlan_reg_services_api.h"
 
 /* Offset of Channel Switch count field in CSA/ECSA IE */
 #define SCH_CSA_SWITCH_COUNT_OFFSET 2
@@ -696,6 +697,7 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 	tDot11fIEtransmit_power_env *transmit_power_env = NULL;
 	uint16_t num_transmit_power_env = 0;
 	uint16_t uhr_op_ie_len;
+	bool set_gvp_tx_power = false;
 
 	tim_size = sch_get_tim_size(HAL_NUM_STA);
 
@@ -815,7 +817,12 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 
 	populate_dot11_supp_operating_classes(mac_ctx,
 		&bcn_2->SuppOperatingClasses, session);
-	populate_dot11f_country(mac_ctx, &bcn_2->Country, session);
+
+	if (!session->dfsIncludeChanSwIe ||
+	    !wlan_reg_is_disable_in_secondary_list_for_freq(
+					mac_ctx->pdev,
+					session->curr_op_freq))
+		populate_dot11f_country(mac_ctx, &bcn_2->Country, session);
 	if (bcn_1->Capabilities.qos)
 		populate_dot11f_edca_param_set(mac_ctx, &bcn_2->EDCAParamSet,
 					       session);
@@ -834,7 +841,9 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 						    session);
 	}
 
-	if (bcn_2->ext_chan_switch_ann.present || bcn_2->ChanSwitchAnn.present)
+	if (bcn_2->ext_chan_switch_ann.present ||
+	    bcn_2->ChanSwitchAnn.present ||
+	    session->mcstie_send_in_cac)
 		populate_dot11f_max_chan_switch_time(
 			mac_ctx, &bcn_2->max_chan_switch_time, session);
 
@@ -878,12 +887,16 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 			status = QDF_STATUS_E_NOMEM;
 			goto free_and_exit;
 		}
+
+		if (wlan_mlme_get_gvp_op_control(mac_ctx->psoc) &&
+		    wlan_reg_is_6ghz_chan_freq(session->curr_op_freq))
+			set_gvp_tx_power = true;
 		populate_dot11f_tx_power_env(mac_ctx, session,
 					     transmit_power_env,
 					     session->ch_width,
 					     session->curr_op_freq,
 					     &num_transmit_power_env,
-					     false);
+					     false, set_gvp_tx_power);
 		tpe_ie_len = lim_get_tpe_ie_length(session->ch_width,
 						   transmit_power_env,
 						   num_transmit_power_env);
@@ -970,12 +983,8 @@ sch_set_fixed_beacon_fields(struct mac_context *mac_ctx, struct pe_session *sess
 				mac_ctx, session,
 				&bcn_2->reduced_neighbor_report[0],
 				&bcn_2->num_reduced_neighbor_report);
-		} else if (!wlan_reg_is_6ghz_chan_freq(session->curr_op_freq)) {
-			/*
-			 * TD: If current AP is MLO, RNR IE is already populated
-			 *     More effor to populate RNR IE for
-			 *     MLO SAP + 6G legacy SAP
-			 */
+		}
+		if (!wlan_reg_is_6ghz_chan_freq(session->curr_op_freq)) {
 			populate_dot11f_6g_rnr(mac_ctx, session,
 					       &bcn_2->reduced_neighbor_report[0],
 					       &bcn_2->num_reduced_neighbor_report);

@@ -22,9 +22,11 @@
 
 #include "wlan_cm_vdev_api.h"
 #include "wlan_mlme_main.h"
+#include "wlan_mlme_api.h"
 #include "wlan_cm_api.h"
 #include "wlan_p2p_api.h"
 #include "wlan_tdls_api.h"
+#include <wlan_tdls_stats_api.h>
 #include <wlan_policy_mgr_api.h>
 #include <wlan_objmgr_psoc_obj.h>
 #include <wlan_objmgr_pdev_obj.h>
@@ -101,9 +103,19 @@ QDF_STATUS cm_disconnect_start_ind(struct wlan_objmgr_vdev *vdev,
 	 * so during subsequent disconnects also to not deleted the TDLS peers
 	 * TODO: Move all TDLS peers deletion logic from IF_MGR to be symmetric
 	 */
-	if (req->source == CM_OSIF_DISCONNECT)
+	if (req->source == CM_OSIF_DISCONNECT) {
+		/*
+		 * Record teardown stats for all connected TDLS peers before
+		 * notifying the TDLS component of the AP disconnect.
+		 * Reason: STA is leaving the network (user-initiated disconnect).
+		 */
+		wlan_tdls_stats_record_peers_teardown(
+					psoc,
+					req->vdev_id,
+					TDLS_STATS_REASON_DEAUTH_LEAVING);
 		wlan_tdls_notify_sta_disconnect(req->vdev_id, false,
 						true, vdev);
+	}
 
 	cm_abort_connect_request_timers(vdev);
 
@@ -345,12 +357,12 @@ cm_disconnect_complete_ind(struct wlan_objmgr_vdev *vdev,
 		ml_nlink_conn_change_notify(
 			psoc, vdev_id, ml_nlink_disconnect_completion_evt,
 			NULL);
-		qdf_mem_copy(mlme_get_dynamic_vdev_config(vdev),
-			     mlme_get_ini_vdev_config(vdev),
-			     sizeof(struct wlan_mlme_nss_chains));
 	}
 
 	wlan_vdev_mlme_init_bss_oper_res_params(vdev);
+
+	/* Zero the stored PTK KCK so it does not outlive the session */
+	wlan_mlme_clear_kck(vdev);
 
 	return QDF_STATUS_SUCCESS;
 }

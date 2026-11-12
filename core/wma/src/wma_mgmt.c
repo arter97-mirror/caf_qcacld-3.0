@@ -99,6 +99,7 @@
 
 #include <wlan_dnw_api.h>
 #include "wma_uhr.h"
+#include "wlan_smd_roam.h"
 
 /* Max debug string size for WMM in bytes */
 #define WMA_WMM_DEBUG_STRING_SIZE    512
@@ -1124,6 +1125,44 @@ static inline bool wma_is_phymode_eht(enum wlan_phymode phymode)
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN
+/**
+ * wma_fw_to_host_phymode_11bn() - convert fw to host phymode for 11bn phymodes
+ * @phymode: phymode to convert
+ *
+ * Return: one of the 11bn values defined in enum wlan_phymode;
+ *         or WLAN_PHYMODE_AUTO if the input is not an 11bn phymode
+ */
+static enum wlan_phymode
+wma_fw_to_host_phymode_11bn(WMI_HOST_WLAN_PHY_MODE phymode)
+{
+	switch (phymode) {
+	default:
+		return WLAN_PHYMODE_AUTO;
+	case WMI_HOST_MODE_11BN_UHR20:
+		return WLAN_PHYMODE_11BNA_UHR20;
+	case WMI_HOST_MODE_11BN_UHR40:
+		return WLAN_PHYMODE_11BNA_UHR40;
+	case WMI_HOST_MODE_11BN_UHR80:
+		return WLAN_PHYMODE_11BNA_UHR80;
+	case WMI_HOST_MODE_11BN_UHR160:
+		return WLAN_PHYMODE_11BNA_UHR160;
+	case WMI_HOST_MODE_11BN_UHR320:
+		return WLAN_PHYMODE_11BNA_UHR320;
+	case WMI_HOST_MODE_11BN_UHR20_2G:
+		return WLAN_PHYMODE_11BNG_UHR20;
+	case WMI_HOST_MODE_11BN_UHR40_2G:
+		return WLAN_PHYMODE_11BNG_UHR40;
+	}
+}
+#else
+static enum wlan_phymode
+wma_fw_to_host_phymode_11bn(WMI_HOST_WLAN_PHY_MODE phymode)
+{
+	return WLAN_PHYMODE_AUTO;
+}
+#endif
+
 #ifdef CONFIG_160MHZ_SUPPORT
 /**
  * wma_fw_to_host_phymode_160() - convert fw to host phymode for 160 mhz
@@ -1164,7 +1203,10 @@ enum wlan_phymode wma_fw_to_host_phymode(WMI_HOST_WLAN_PHY_MODE phymode)
 		host_phymode = wma_fw_to_host_phymode_11ax(phymode);
 		if (host_phymode != WLAN_PHYMODE_AUTO)
 			return host_phymode;
-		return wma_fw_to_host_phymode_11be(phymode);
+		host_phymode = wma_fw_to_host_phymode_11be(phymode);
+		if (host_phymode != WLAN_PHYMODE_AUTO)
+			return host_phymode;
+		return wma_fw_to_host_phymode_11bn(phymode);
 	case WMI_HOST_MODE_11A:
 		return WLAN_PHYMODE_11A;
 	case WMI_HOST_MODE_11G:
@@ -1418,6 +1460,69 @@ wma_populate_peer_mlo_common_info_sap(tp_wma_handle wma,
 }
 
 /**
+ * wma_force_inactive_for_sap_in_cac() - Check if an MLO STA link should be
+ *   force-inactivated because the partner SAP is in DFS CAC
+ * @smesessionId: SME/PE session ID of the STA vdev being associated
+ * @link_id: link ID of the partner link that may be under CAC
+ *
+ * Scans all active PE sessions looking for an MLO STA session whose
+ * mlo_link_in_cac flag is set and whose cac_link_id matches @link_id.
+ * When found, advances the link state to MLO_LINK_FORCE_WAIT_CAC_DONE so
+ * the caller (wma_populate_peer_mlo_common_info_sta) can set
+ * mlo_force_link_inactive in the peer-assoc WMA params, which instructs
+ * firmware to keep the link inactive until CAC on the SAP completes.
+ *
+ * Return: true if a matching CAC session was found and the state was updated,
+ *         false otherwise.
+ */
+static bool
+wma_force_inactive_for_sap_in_cac(uint8_t smesessionId,
+				  uint8_t link_id)
+{
+	uint8_t i;
+	struct pe_session *session;
+	struct pe_session *sta_session;
+	struct mac_context *mac_ctx;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return false;
+
+	/*
+	 * link_id is scoped to an MLD, not globally unique, so two different
+	 * MLDs may reuse the same link_id. Resolve the STA session being
+	 * associated first, then only match a CAC session that belongs to the
+	 * same MLD (mlo_dev_ctx), to avoid force-inactivating the wrong link.
+	 */
+	sta_session = pe_find_session_by_vdev_id(mac_ctx, smesessionId);
+	if (!sta_session || !sta_session->vdev ||
+	    !sta_session->vdev->mlo_dev_ctx)
+		return false;
+
+	for (i = 0; i < mac_ctx->lim.maxBssId; i++) {
+		if (!mac_ctx->lim.gpSession[i].valid)
+			continue;
+
+		session = &mac_ctx->lim.gpSession[i];
+		if (!session || !session->vdev ||
+		    !session->vdev->mlo_dev_ctx)
+			continue;
+
+		if (session->vdev->mlo_dev_ctx == sta_session->vdev->mlo_dev_ctx &&
+		    session->mlo_sta_cac_info.mlo_link_in_cac &&
+		    session->mlo_sta_cac_info.cac_link_id == link_id) {
+			/* Link is in CAC, set force inactive */
+			session->mlo_sta_cac_info.link_state =
+						MLO_LINK_FORCE_WAIT_CAC_DONE;
+			wma_debug("vdev %d link %d: Set mlo_force_link_inactive=1 for CAC",
+				  smesessionId, link_id);
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * wma_populate_peer_mlo_common_info_sta() - Set common info caps to
  * the peer assoc request for mlo sta mode
  * @wma: wma handle
@@ -1456,6 +1561,13 @@ wma_populate_peer_mlo_common_info_sta(tp_wma_handle wma,
 				psoc, vdev, link_id_bitmap, LINK_ADD);
 		ml_nlink_init_concurrency_link_request(psoc, vdev);
 	}
+
+	/* For MLO STA, check if link is in CAC state */
+	if (wlan_vdev_mlme_is_mlo_vdev(vdev) &&
+	    wma_force_inactive_for_sap_in_cac(params->smesessionId,
+					      params->link_id))
+		req->mlo_params.mlo_force_link_inactive = 1;
+
 	wma_debug("assoc_link %d" QDF_MAC_ADDR_FMT ", force inactive %d link id %d",
 		  req->mlo_params.mlo_assoc_link,
 		  QDF_MAC_ADDR_REF(peer->mldaddr),
@@ -1626,6 +1738,10 @@ static void wma_set_mlo_assoc_vdev(struct wlan_objmgr_vdev *vdev,
 	if (wlan_vdev_mlme_is_mlo_vdev(vdev) &&
 	    !wlan_vdev_mlme_is_mlo_link_vdev(vdev))
 		req->is_assoc_vdev = true;
+	if (smd_is_roaming_in_progress(vdev)) {
+		req->is_assoc_vdev = true;
+		wma_err("is assoc vdev %d", req->is_assoc_vdev);
+	}
 }
 #else
 static inline void wma_set_mlo_capability(tp_wma_handle wma,
@@ -1636,6 +1752,52 @@ static inline void wma_set_mlo_capability(tp_wma_handle wma,
 }
 
 static inline void wma_set_mlo_assoc_vdev(struct wlan_objmgr_vdev *vdev,
+					  struct peer_assoc_params *req)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * wma_set_smd_capability() - set SMD caps to the peer assoc request
+ * @vdev: vdev object
+ * @params: Add sta params
+ * @req: peer assoc request parameters
+ *
+ * Fill peer_assoc_params->smd_params with default values.
+ *
+ * Return: None
+ */
+static void wma_set_smd_capability(struct wlan_objmgr_vdev *vdev,
+				   tpAddStaParams params,
+				   struct peer_assoc_params *req)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct smd_context *smd_ctx;
+
+	if (!params || !req)
+		return;
+
+	mlo_dev_ctx = wlan_vdev_get_mlo_dev_ctx(vdev);
+	if (!mlo_dev_ctx || !mlo_dev_ctx->smd_ctx)
+		return;
+
+	smd_ctx = mlo_dev_ctx->smd_ctx;
+	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+
+	WLAN_ADDR_COPY(req->smd_id,
+		       smd_ctx->smd_identifier.bytes);
+	qdf_mem_copy(&req->smd_capabilities, &smd_ctx->smd_capabilities,
+		     sizeof(smd_ctx->smd_capabilities));
+	req->roam_enabled = params->roam_enabled;
+	req->dl_data_forwarding = params->dl_data_forwarding;
+	req->ul_data_forwarding = params->ul_data_forwarding;
+
+	qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+}
+#else
+static inline void wma_set_smd_capability(struct wlan_objmgr_vdev *vdev,
+					  tpAddStaParams params,
 					  struct peer_assoc_params *req)
 {
 }
@@ -1836,6 +1998,7 @@ QDF_STATUS wma_send_peer_assoc(tp_wma_handle wma,
 #ifdef FEATURE_WLAN_TDLS
 	    || (STA_ENTRY_TDLS_PEER == params->staType)
 #endif /* FEATURE_WLAN_TDLS */
+	    || (IS_PASSTHRU_PEER(params->staType))
 	    ) {
 		qdf_mem_copy(cmd->peer_mac, params->staMac,
 						sizeof(cmd->peer_mac));
@@ -2003,6 +2166,9 @@ QDF_STATUS wma_send_peer_assoc(tp_wma_handle wma,
 	if (STA_ENTRY_TDLS_PEER == params->staType)
 		cmd->auth_flag = 1;
 #endif /* FEATURE_WLAN_TDLS */
+	if (IS_PASSTHRU_PEER(params->staType)) {
+		cmd->auth_flag = 1;
+	}
 
 	if (params->wpa_rsn
 #ifdef FEATURE_WLAN_WAPI
@@ -2112,6 +2278,7 @@ QDF_STATUS wma_send_peer_assoc(tp_wma_handle wma,
 	}
 
 	wma_set_mlo_capability(wma, intr->vdev, params, cmd);
+	wma_set_smd_capability(intr->vdev, params, cmd);
 
 	wma_set_mlo_assoc_vdev(intr->vdev, cmd);
 
@@ -2131,9 +2298,9 @@ QDF_STATUS wma_send_peer_assoc(tp_wma_handle wma,
 		cmd->peer_op_dl_nss = enable_mimo + 1;
 	}
 
-	wma_populate_peer_he_cap(cmd, params);
-	wma_populate_peer_eht_cap(cmd, params);
+	wma_populate_peer_he_cap(cmd, params, mac->pdev);
 	wma_populate_peer_puncture(cmd, des_chan);
+	wma_populate_peer_eht_cap(cmd, params, mac->pdev);
 	wma_populate_peer_mlo_cap(cmd, params);
 	wma_populate_peer_uhr_cap(cmd, params);
 
@@ -4152,6 +4319,57 @@ wma_get_peer_pmf_status(tp_wma_handle wma, uint8_t *peer_mac)
 	return is_pmf_enabled;
 }
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static bool wma_is_11bi_assoc_resp(struct wma_txrx_node *iface,
+				   uint8_t mgt_type, uint8_t mgt_subtype)
+{
+	int32_t auth_algo;
+
+	if (mgt_type != IEEE80211_FC0_TYPE_MGT ||
+	    mgt_subtype != MGMT_SUBTYPE_ASSOC_RESP)
+		return false;
+
+	if (!iface->vdev)
+		return false;
+
+	auth_algo = wlan_crypto_get_param(iface->vdev,
+					  WLAN_CRYPTO_PARAM_AUTH_ALGO);
+	if (auth_algo < 0) {
+		wma_debug("vdev:%d AUTH_ALGO read failed (%d) for assoc resp",
+			  wlan_vdev_get_id(iface->vdev), auth_algo);
+		return false;
+	}
+	wma_debug("vdev:%d assoc resp auth_algo:%d is_11bi:%d",
+		  wlan_vdev_get_id(iface->vdev), auth_algo,
+		  (auth_algo == eSIR_AUTH_TYPE_EPPKE ||
+		   auth_algo == eSIR_AUTH_TYPE_8021X_IN_AUTH));
+	return auth_algo == eSIR_AUTH_TYPE_EPPKE ||
+	       auth_algo == eSIR_AUTH_TYPE_8021X_IN_AUTH;
+}
+
+static bool wma_is_11bi_rx_subtype(uint8_t mgt_subtype)
+{
+	/*
+	 * Coarse pre-filter: routes ASSOC_RESP into
+	 * wma_check_and_process_rmf_frame  which performs the fine-grained
+	 * per-vdev auth-mode check via wma_is_11bi_assoc_resp before any CCMP
+	 * processing.
+	 */
+	return mgt_subtype == MGMT_SUBTYPE_ASSOC_RESP;
+}
+#else
+static inline bool wma_is_11bi_assoc_resp(struct wma_txrx_node *iface,
+					  uint8_t mgt_type, uint8_t mgt_subtype)
+{
+	return false;
+}
+
+static inline bool wma_is_11bi_rx_subtype(uint8_t mgt_subtype)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
+
 /**
  * wma_check_and_process_rmf_frame() - Process the frame if it is of rmf type
  * @wma_handle: wma handle
@@ -4175,15 +4393,35 @@ wma_check_and_process_rmf_frame(tp_wma_handle wma_handle,
 	int status;
 	struct wma_txrx_node *iface;
 	struct ieee80211_frame *hdr = *wh;
+	uint8_t mgt_type, mgt_subtype;
 
 	iface = &(wma_handle->interfaces[vdev_id]);
 	if ((iface->type != WMI_VDEV_TYPE_NDI &&
 	     iface->type != WMI_VDEV_TYPE_NAN) && !iface->rmfEnabled)
 		return 0;
 
+	/*
+	 * For NAN vdev operating in standard mode, broadcast/multicast
+	 * management frames are not BIP-protected. Skip RMF processing
+	 * for unencrypted BC/MC frames to allow them to be passed up to
+	 * the upper layers without failing BIP cipher validation.
+	 */
+	if (iface->type == WMI_VDEV_TYPE_NAN &&
+	    tgt_nan_is_fw_support_standard_mode(wma_handle->psoc) &&
+	    (qdf_is_macaddr_group((struct qdf_mac_addr *)hdr->i_addr1) ||
+	     qdf_is_macaddr_broadcast((struct qdf_mac_addr *)hdr->i_addr1)) &&
+	    !(hdr->i_fc[1] & IEEE80211_FC1_WEP)) {
+		wma_debug("NAN std mode: skip RMF for unencrypted BC/MC mgmt frame");
+		return 0;
+	}
+
+	mgt_type = hdr->i_fc[0] & IEEE80211_FC0_TYPE_MASK;
+	mgt_subtype = hdr->i_fc[0] & IEEE80211_FC0_SUBTYPE_MASK;
+
 	if (qdf_is_macaddr_group((struct qdf_mac_addr *)(hdr->i_addr1)) ||
 	    qdf_is_macaddr_broadcast((struct qdf_mac_addr *)(hdr->i_addr1)) ||
 	    wma_get_peer_pmf_status(wma_handle, hdr->i_addr2) ||
+	    wma_is_11bi_assoc_resp(iface, mgt_type, mgt_subtype) ||
 	    ((iface->type == WMI_VDEV_TYPE_NDI ||
 	      iface->type == WMI_VDEV_TYPE_NAN) &&
 	     (hdr->i_fc[1] & IEEE80211_FC1_WEP))) {
@@ -4369,7 +4607,8 @@ int wma_form_rx_packet(qdf_nbuf_t buf,
 	mgt_subtype = (wh)->i_fc[0] & IEEE80211_FC0_SUBTYPE_MASK;
 
 	if (mgt_type == IEEE80211_FC0_TYPE_MGT &&
-	    (mgt_subtype == MGMT_SUBTYPE_DISASSOC ||
+	    (wma_is_11bi_rx_subtype(mgt_subtype) ||
+	     mgt_subtype == MGMT_SUBTYPE_DISASSOC ||
 	     mgt_subtype == MGMT_SUBTYPE_DEAUTH ||
 	     mgt_subtype == MGMT_SUBTYPE_ACTION)) {
 		if (wma_find_vdev_id_by_bssid(wma_handle, wh->i_addr3,

@@ -62,7 +62,7 @@ uint16_t t2lm_get_connected_link_id(struct wlan_objmgr_vdev *vdev)
 		return false;
 	}
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
 		link_id = link_info[i].link_id;
@@ -792,7 +792,7 @@ QDF_STATUS
 wlan_t2lm_update_peer_mapping_for_del_link(struct wlan_mlo_peer_context *ml_peer)
 {
 	struct wlan_t2lm_info *t2lm_negotiated_info;
-	struct wlan_t2lm_info t2lm_info;
+	struct wlan_t2lm_info t2lm_info = {0};
 	QDF_STATUS status;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_peer *peer;
@@ -847,7 +847,7 @@ wlan_t2lm_update_peer_mapping_for_add_link(struct wlan_mlo_peer_context *ml_peer
 {
 	struct wlan_prev_t2lm_negotiated_info *t2lm_neg_info;
 	struct wlan_t2lm_info *t2lm_negotiated_info;
-	struct wlan_t2lm_info t2lm_info;
+	struct wlan_t2lm_info t2lm_info = {0};
 	QDF_STATUS status;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_peer *peer;

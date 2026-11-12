@@ -57,6 +57,11 @@ bool wlan_nan_is_disc_active(struct wlan_objmgr_psoc *psoc)
 	return nan_is_disc_active(psoc);
 }
 
+bool wlan_nan_is_beamforming_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return nan_is_beamforming_supported(psoc);
+}
+
 bool wlan_nan_is_eht_capable(struct wlan_objmgr_psoc *psoc)
 {
 	return cfg_nan_is_eht_cap_enable(psoc);
@@ -141,5 +146,16 @@ qdf_freq_t wlan_nan_get_24ghz_social_ch_freq(struct wlan_objmgr_pdev *pdev)
 bool tgt_nan_is_fw_support_standard_mode(struct wlan_objmgr_psoc *psoc)
 {
 	return target_if_nan_is_fw_support_standard_mode(psoc);
+}
+
+void wlan_nan_handle_ndi_peer_departed(struct wlan_objmgr_vdev *vdev,
+				       const struct qdf_mac_addr *peer_mac)
+{
+	nan_handle_ndi_peer_departed(vdev, peer_mac);
+}
+
+bool tgt_nan_is_fw_support_ap_assisted_dfs(struct wlan_objmgr_psoc *psoc)
+{
+	return target_if_nan_is_fw_support_ap_assisted_dfs(psoc);
 }
 #endif /* FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE && WLAN_FEATURE_NAN */

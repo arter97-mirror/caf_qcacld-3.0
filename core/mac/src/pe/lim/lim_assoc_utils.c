@@ -54,6 +54,7 @@
 #include "lim_types.h"
 #include "wlan_utility.h"
 #include "wlan_mlme_api.h"
+#include "wlan_mlme_ucfg_api.h"
 #include "wlan_reg_services_api.h"
 #include "wma.h"
 #include "../../core/src/vdev_mgr_ops.h"
@@ -1188,15 +1189,7 @@ static void lim_get_vht_gt80_nss(struct mac_context *mac_ctx,
 		return;
 	}
 
-	if (!sta_ds) {
-		/* As this is peer rates, take Tx nss for self Rx NSS
-		 * and vice-versa
-		 */
-		lim_extract_vht_caps_txrx_nss(vht_caps, &rx_nss, &tx_nss);
-	} else {
-		tx_nss = sta_ds->cap_tx_nss;
-		rx_nss = sta_ds->cap_rx_nss;
-	}
+	lim_extract_vht_caps_txrx_nss(vht_caps, &rx_nss, &tx_nss);
 
 	switch (vht_caps->supportedChannelWidthSet) {
 	case VHT_CAP_NO_160M_SUPP:
@@ -1227,15 +1220,16 @@ static void lim_get_vht_gt80_nss(struct mac_context *mac_ctx,
 			sta_ds->vht_80p80mhz_nss = (tx_nss * 3) / 4;
 		} else if (vht_caps->extended_nss_bw_supp ==
 			   VHT_EXTD_NSS_2X_NSS_160_1X_NSS_80P80) {
-			if (tx_nss > (session->cap_tx_nss / 2)) {
+			if (tx_nss > (VHT_MAX_NSS / 2)) {
 				pe_debug("Invalid extnd nss bw support val");
 				sta_ds->vht_80p80mhz_nss = tx_nss / 2;
 				break;
 			}
 			sta_ds->vht_160mhz_nss = tx_nss * 2;
-			if (session->cap_tx_nss == WLAN_MAX_VDEV_NSS ||
+			if (((session->cap_tx_nss * 2) > WLAN_MAX_VDEV_NSS) ||
 			    !mac_ctx->mlme_cfg->vht_caps.vht_cap_info.enable_mimo)
 				break;
+			session->cap_tx_nss *= 2;
 		} else {
 			sta_ds->vht_80p80mhz_nss = 0;
 		}
@@ -1243,13 +1237,14 @@ static void lim_get_vht_gt80_nss(struct mac_context *mac_ctx,
 	case VHT_CAP_160_AND_80P80_SUPP:
 		if (vht_caps->extended_nss_bw_supp ==
 		    VHT_EXTD_NSS_2X_NSS_80_1X_NSS_80P80) {
-			if (tx_nss > (session->cap_tx_nss / 2)) {
+			if (tx_nss > (VHT_MAX_NSS / 2)) {
 				pe_debug("Invalid extnd nss bw support val");
 				break;
 			}
-			if (session->cap_tx_nss == WLAN_MAX_VDEV_NSS ||
+			if (((session->cap_tx_nss * 2) > WLAN_MAX_VDEV_NSS) ||
 			    !mac_ctx->mlme_cfg->vht_caps.vht_cap_info.enable_mimo)
 				break;
+			session->cap_tx_nss *= 2;
 		} else {
 			sta_ds->vht_160mhz_nss = tx_nss;
 			sta_ds->vht_80p80mhz_nss = tx_nss;
@@ -1261,6 +1256,10 @@ static void lim_get_vht_gt80_nss(struct mac_context *mac_ctx,
 	}
 	pe_debug("AP Nss config: 160MHz: %d, 80P80MHz %d",
 		 sta_ds->vht_160mhz_nss, sta_ds->vht_80p80mhz_nss);
+	sta_ds->vht_160mhz_nss = QDF_MIN(sta_ds->vht_160mhz_nss,
+					 session->cap_tx_nss);
+	sta_ds->vht_80p80mhz_nss = QDF_MIN(sta_ds->vht_80p80mhz_nss,
+					   session->cap_tx_nss);
 	pe_debug("Session Nss config: 160MHz: %d, 80P80MHz %d, session Nss %d",
 		 sta_ds->vht_160mhz_nss, sta_ds->vht_80p80mhz_nss,
 		 session->cap_tx_nss);
@@ -1287,7 +1286,8 @@ QDF_STATUS lim_populate_vht_mcs_set(struct mac_context *mac_ctx,
 		return QDF_STATUS_SUCCESS;
 
 	ch_width = lim_get_bw_for_mcs_set(mac_ctx, session_entry,
-					  session_entry->ch_width);
+					  session_entry->ch_width,
+					  MLME_DOT11_MODE_11AC);
 	vht_cap_info = &mac_ctx->mlme_cfg->vht_caps.vht_cap_info;
 
 	rates->vhtRxMCSMap = (uint16_t)(vht_cap_info->rx_mcs_map |
@@ -1335,11 +1335,13 @@ QDF_STATUS lim_populate_vht_mcs_set(struct mac_context *mac_ctx,
 	/* Fill the supported Tx/Rx data rate based on current NSS */
 	if (peer_vht_caps->rxHighSupDataRate)
 		rates->vhtTxHighestDataRate =
-			QDF_MIN(VHT_GET_DATARATE_FOR_NSS_AND_GI(tx_nss, true),
+			QDF_MIN(VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+								tx_nss, true),
 				peer_vht_caps->rxHighSupDataRate);
 	if (peer_vht_caps->txSupDataRate)
 		rates->vhtRxHighestDataRate =
-			QDF_MIN(VHT_GET_DATARATE_FOR_NSS_AND_GI(rx_nss, true),
+			QDF_MIN(VHT_GET_DATARATE_FOR_NSS_AND_GI(ch_width,
+								rx_nss, true),
 				peer_vht_caps->txSupDataRate);
 
 	pe_debug("RxMCSMap %x TxMCSMap %x", rates->vhtRxMCSMap,
@@ -1682,9 +1684,13 @@ QDF_STATUS lim_populate_peer_rate_set(struct mac_context *mac,
 				   pRates->llbRates[bRateIndex - 1])) {
 				pe_debug("Duplicate 11b rate: %d",
 					 tempRateSet.rate[min]);
-			} else if (!pe_session->is_oui_auth_assoc_6mbps_2ghz_enable) {
+			} else if (!pe_session->is_oui_auth_assoc_6mbps_2ghz_enable ||
+				   pe_session->dot11mode == MLME_DOT11_MODE_11B) {
 				pRates->llbRates[bRateIndex++] =
 						tempRateSet.rate[min];
+			} else {
+				pe_debug("Drop 11b rate %d",
+					 tempRateSet.rate[min]);
 			}
 		} else {
 			pe_debug("%d is neither 11a nor 11b rate",
@@ -2186,30 +2192,6 @@ static void lim_add_tdls_sta_6ghz_he_cap(struct mac_context *mac_ctx,
 #endif /* WLAN_FEATURE_11AX */
 #endif /* FEATURE_WLAN_TDLS */
 
-#ifdef WLAN_FEATURE_11AX
-/*
- * HE Operation IE presence check
- *
- * Per IEEE 802.11ax, HE operation information is present if the HE Operation
- * element is present. Sub-fields like vht_oper_present are optional and must
- * only be checked when that specific sub-field is required.
- */
-static bool lim_is_he_connection_op_info_present(struct pe_session *pe_session,
-						 tpSirAssocRsp assoc_rsp)
-{
-	return IS_DOT11_MODE_HE(pe_session->dot11mode) &&
-	       assoc_rsp->he_op.present;
-}
-
-#else
-static bool lim_is_he_connection_op_info_present(struct pe_session *pe_session,
-						 tpSirAssocRsp assoc_rsp)
-{
-	return false;
-}
-
-#endif
-
 #ifdef WLAN_FEATURE_11BE
 static bool lim_is_eht_connection_op_info_present(struct pe_session *pe_session,
 						  tpSirAssocRsp assoc_rsp)
@@ -2321,6 +2303,8 @@ lim_add_sta(struct mac_context *mac_ctx,
 	else if (STA_ENTRY_TDLS_PEER == sta_ds->staType)
 		sta_Addr = &sta_ds->staAddr;
 #endif
+	else if (STA_ENTRY_PASSTHRU_PEER == sta_ds->staType)
+		sta_Addr = &sta_ds->staAddr;
 	else
 		sta_Addr = &sta_mac;
 
@@ -2414,6 +2398,10 @@ lim_add_sta(struct mac_context *mac_ctx,
 	lim_update_tdls_sta_eht_capable(mac_ctx, add_sta_params, sta_ds,
 					session_entry);
 
+#ifdef DRIVER_PASSTHRU_MODE
+	lim_update_passthru_config(mac_ctx, add_sta_params, sta_ds,
+				   session_entry);
+#endif
 	lim_update_sta_mlo_info(session_entry, add_sta_params, sta_ds);
 
 	add_sta_params->maxAmpduDensity = sta_ds->htAMpduDensity;
@@ -2797,10 +2785,25 @@ lim_del_sta(struct mac_context *mac,
 		pDelStaParams->respReqd = 0;
 	else {
 		if (!(IS_TDLS_PEER(sta->staType))) {
+			/* Skip duplicate NDI peer delete triggered by racing
+			 * NAN events while a prior delete is still pending.
+			 */
+			if (sta->staType == STA_ENTRY_NDI_PEER) {
+				if (GET_LIM_STA_CONTEXT_MLM_STATE(sta) ==
+						eLIM_MLM_WT_DEL_STA_RSP_STATE) {
+					pe_debug("Delete STA pending for "
+						 QDF_MAC_ADDR_FMT,
+						 QDF_MAC_ADDR_REF
+							(sta->staAddr));
+					qdf_mem_free(pDelStaParams);
+					return QDF_STATUS_SUCCESS;
+				}
+				SET_LIM_STA_CONTEXT_MLM_STATE(sta,
+					 eLIM_MLM_WT_DEL_STA_RSP_STATE);
 			/* when lim_del_sta is called from processSmeAssocCnf
 			 * then mlmState is already set properly. */
-			if (eLIM_MLM_WT_ASSOC_DEL_STA_RSP_STATE !=
-				GET_LIM_STA_CONTEXT_MLM_STATE(sta)) {
+			} else if (eLIM_MLM_WT_ASSOC_DEL_STA_RSP_STATE !=
+				   GET_LIM_STA_CONTEXT_MLM_STATE(sta)) {
 				MTRACE(mac_trace
 					(mac, TRACE_CODE_MLM_STATE,
 					 pe_session->peSessionId,
@@ -3244,6 +3247,9 @@ void lim_update_session_nss_for_state(struct pe_session *session,
 	uint8_t cap_tx_nss, cap_rx_nss, op_tx_nss, op_rx_nss;
 	uint8_t hw_tx_nss, hw_rx_nss;
 	struct mac_context *mac = session->mac_ctx;
+	struct action_oui_search_attr attr = {0};
+	uint8_t tx_nss_oui, rx_nss_oui;
+	struct bss_description *bss_desc;
 
 	if (session->nss_forced_1x1)
 		return;
@@ -3265,6 +3271,24 @@ void lim_update_session_nss_for_state(struct pe_session *session,
 		if (QDF_IS_STATUS_ERROR(status)) {
 			pe_debug("Failed to fetch nss %d", status);
 			return;
+		}
+
+		/* Query OUI before curr_hw_mode NSS */
+		if (session->lim_join_req) {
+			bss_desc = &session->lim_join_req->bssDescription;
+			tx_nss_oui = cap_tx_nss;
+			rx_nss_oui = cap_rx_nss;
+			attr.ie_data = (uint8_t *)&bss_desc->ieFields[0];
+			attr.ie_length =
+				wlan_get_ielen_from_bss_description(bss_desc);
+			attr.mac_addr = bss_desc->bssId;
+
+			wlan_mlme_determine_allowed_nss(
+						mac->psoc, &attr,
+						&tx_nss_oui, &rx_nss_oui);
+
+			cap_tx_nss = QDF_MIN(cap_tx_nss, tx_nss_oui);
+			cap_rx_nss = QDF_MIN(cap_rx_nss, rx_nss_oui);
 		}
 
 		status = wlan_mlme_cfg_get_prefer_curr_hw_mode_nss(mac->psoc,
@@ -3641,14 +3665,16 @@ lim_del_bss(struct mac_context *mac, tpDphHashNode sta, uint16_t bss_idx,
  * IEEE 802.11ac / IEEE 802.11-2024 (2 bits):
  * 00: Supports 80 MHz only
  * 01: Supports 160 MHz and 80+80 MHz
- * 10: Reserved
- * 11: Reserved
+ * 10: Supports 160 MHz
+ * 11: Supports 80+80 MHz
  *
  * Note: Driver uses the internal enum values below for code clarity.
  */
 enum lim_vht_supported_ch_width {
 	LIM_VHT_CAP_CH_WIDTH_80MHZ = 0,
 	LIM_VHT_CAP_CH_WIDTH_160_AND_80P80MHZ = 1,
+	LIM_VHT_CAP_CH_WIDTH_160MHZ = 2,
+	LIM_VHT_CAP_CH_WIDTH_80P80MHZ = 3
 };
 
 /**
@@ -3685,7 +3711,13 @@ static bool lim_validate_vht_mcs_for_bw(uint16_t rx_mcs_map,
  *
  * This function validates the VHT MCS maps and calculates the AP's maximum
  * supported channel width based on the VHT Capabilities IE
- * (supportedChannelWidthSet field).
+ * (supportedChannelWidthSet and extended_nss_bw_supp fields).
+ *
+ * Per IEEE 802.11-2020, when supportedChannelWidthSet = 0 but
+ * extended_nss_bw_supp != 0, the AP supports 160 MHz with reduced NSS
+ * (Extended NSS BW / 4x2 mode). In this case the 160 MHz center frequency
+ * is signalled via the HT Operation IE Channel Center Frequency Segment 2
+ * field, not via the VHT Operation IE CCFS1 field.
  *
  * Return: AP max channel width on success, CH_WIDTH_INVALID if MCS maps
  *         are invalid (all spatial streams disabled).
@@ -3705,8 +3737,27 @@ enum phy_ch_width lim_get_vht_ap_max_ch_width(tDot11fIEVHTCaps *vht_caps)
 
 	switch (claimed_ch_width) {
 	case LIM_VHT_CAP_CH_WIDTH_80MHZ:
+		/*
+		 * Per IEEE 802.11-2020, when supportedChannelWidthSet = 0
+		 * but vht_extended_nss_bw_cap = 1 and
+		 * extended_nss_bw_supp != 0, the AP supports 160 MHz with
+		 * reduced NSS (Extended NSS BW / 4x2 mode).
+		 * The actual 160 MHz center frequency is indicated
+		 * via the HT Operation IE Channel Center Frequency Segment 2
+		 * field (not VHT Operation CCFS1). This mirrors the logic in
+		 * lim_extract_vht_bw_params() which reads chan_center_freq_seg1
+		 * from HTInfo.chan_center_freq_seg2 under the same condition.
+		 */
+		if (vht_caps->vht_extended_nss_bw_cap &&
+		    vht_caps->extended_nss_bw_supp)
+			ap_max_ch_width = CH_WIDTH_160MHZ;
+		else
+			ap_max_ch_width = CH_WIDTH_80MHZ;
+		break;
+	case LIM_VHT_CAP_CH_WIDTH_80P80MHZ:
 		ap_max_ch_width = CH_WIDTH_80MHZ;
 		break;
+	case LIM_VHT_CAP_CH_WIDTH_160MHZ:
 	case LIM_VHT_CAP_CH_WIDTH_160_AND_80P80MHZ:
 		ap_max_ch_width = CH_WIDTH_160MHZ;
 		break;
@@ -3830,22 +3881,32 @@ static void lim_update_vht_oper_assoc_resp(struct mac_context *mac_ctx,
 	if (!vht_oper || !vht_caps)
 		return;
 
+	/*
+	 * IEEE 802.11-2020, Section 9.4.2.161 (VHT Operation element):
+	 * When Channel Width = 1 (80/160/80+80 MHz), CCFS0 must be a valid
+	 * channel center frequency index. CCFS0 = 0 is not a valid channel
+	 * center frequency and indicates a malformed VHT Operation IE.
+	 * Skip the VHT bandwidth update entirely. The HT update path
+	 * (lim_update_add_bss_ht_params) has already set the correct
+	 * HT Info IE-derived bandwidth and center frequency values.
+	 */
+	if (vht_oper->chanWidth == WNI_CFG_VHT_CHANNEL_WIDTH_80MHZ &&
+	    !vht_oper->chan_center_freq_seg0) {
+		pe_debug("vdev %d: VHT Op IE malformed: chanWidth=1 but CCFS0=0, skipping VHT BW update",
+			 pe_session->vdev_id);
+		return;
+	}
+
 	ch_width = wlan_peer_get_op_ch_width(peer);
 
 	/* Step 1: VHT Operation ch_width is authoritative */
+	/* Step 2: CCFS1 validation for > 80 MHz */
 	if (pe_session->ch_width &&
 	    vht_oper->chanWidth == WNI_CFG_VHT_CHANNEL_WIDTH_80MHZ)
 		ch_width = lim_get_vht_ch_width(vht_caps, vht_oper,
 						&assoc_rsp->HTInfo,
 						&assoc_rsp->HTCaps,
 						&assoc_rsp->OperatingMode);
-	/* Step 2: CCFS1 validation for > 80 MHz */
-	if ((ch_width == CH_WIDTH_160MHZ || ch_width == CH_WIDTH_80P80MHZ) &&
-	    !vht_oper->chan_center_freq_seg1) {
-		pe_debug("vdev %d: VHT BW downgrade %d -> %d: seg1 missing for 160/80+80",
-			 pe_session->vdev_id, ch_width, CH_WIDTH_80MHZ);
-		ch_width = CH_WIDTH_80MHZ;
-	}
 
 	/* Step 3: Cap by AP max capability */
 	ap_max_ch_width = wlan_peer_get_ap_max_ch_width(peer);
@@ -3939,7 +4000,10 @@ lim_limit_bw_for_iot_ap(struct mac_context *mac_ctx,
 	vendor_ap_search_attr.ie_data = (uint8_t *)&bss_desc->ieFields[0];
 	vendor_ap_search_attr.ie_length = ie_len;
 	vendor_ap_search_attr.mac_addr = &bss_desc->bssId[0];
-
+	vendor_ap_search_attr.enable_2g =
+		wlan_reg_is_24ghz_ch_freq(bss_desc->chan_freq);
+	vendor_ap_search_attr.enable_5g =
+		wlan_reg_is_5ghz_ch_freq(bss_desc->chan_freq);
 
 	if (wlan_action_oui_search(mac_ctx->psoc,
 				   &vendor_ap_search_attr,
@@ -4060,24 +4124,17 @@ static void lim_update_add_bss_ht_params(struct mac_context *mac,
 
 	pAddBssParams->htCapable = pAssocRsp->HTCaps.present;
 
-	/**
-	 * in limExtractApCapability function intersection of FW
-	 * advertised channel width and AP advertised channel
-	 * width has been taken into account for calculating
-	 * pe_session->ch_width
+	/*
+	 * Always process HT Caps and HT Info IE to derive the baseline
+	 * bandwidth and center frequency segment values. This ensures
+	 * that peer->op_ch_width, center_freq_seg0, and center_freq_seg1
+	 * are always set from the HT Info IE before the VHT/HE/EHT paths
+	 * run. The VHT/HE/EHT paths will then override these values with
+	 * their own IE-derived values when valid. If the VHT Op IE is
+	 * malformed (chanWidth=1 but CCFS0=0), the VHT path returns early
+	 * and the HT Info IE-derived values are preserved as the final
+	 * connection bandwidth.
 	 */
-	if (lim_is_eht_connection_op_info_present(pe_session,
-						  pAssocRsp) ||
-	    lim_is_he_connection_op_info_present(pe_session,
-						 pAssocRsp) ||
-	    (chan_width_support && pAssocRsp->VHTCaps.present)) {
-		pAddBssParams->ch_width = pe_session->ch_width;
-		wlan_peer_set_op_ch_width(peer, pe_session->ch_width);
-		wlan_peer_set_ap_max_ch_width(peer, pe_session->ch_width);
-
-		wlan_objmgr_peer_release_ref(peer, WLAN_LEGACY_MAC_ID);
-		return;
-	}
 
 	if (!((chan_width_support &&
 	     ((pAssocRsp->HTCaps.supportedChannelWidthSet) ||
@@ -4242,13 +4299,15 @@ static void lim_update_add_bss_vht_params(struct mac_context *mac,
  * This function validates the HE-MCS and NSS Set fields as defined in
  * IEEE 802.11ax-2021 Section 9.4.2.247.4 (Supported HE-MCS and NSS Set).
  *
- * Return: true if MCS maps are valid (at least one NSS supported),
- *         false if all spatial streams are disabled (0xFFFF)
+ * Return: true if MCS maps are valid (at least one NSS supported in both
+ *         directions), false if either direction has all spatial streams
+ *         disabled (0xFFFF). Consistent with VHT: if either rx or tx has
+ *         no valid NSS, HE is not usable at that bandwidth.
  */
 bool lim_validate_he_mcs_for_bw(uint16_t rx_he_mcs_map,
 				uint16_t tx_he_mcs_map)
 {
-	if (rx_he_mcs_map == HE_MCS_ALL_DISABLED &&
+	if (rx_he_mcs_map == HE_MCS_ALL_DISABLED ||
 	    tx_he_mcs_map == HE_MCS_ALL_DISABLED) {
 		pe_debug("Invalid HE MCS map : rx=0x%x tx=0x%x",
 			 rx_he_mcs_map, tx_he_mcs_map);
@@ -4425,11 +4484,15 @@ static bool lim_validate_eht_mcs_fields(uint8_t rx_mcs_0_9,
 				       uint8_t tx_mcs_12_13)
 {
 	/*
-	 * MCS 0-9 is mandatory per IEEE 802.11be §9.4.2.313.
-	 * Both RX and TX NSS must be non-zero for a valid EHT STA.
-	 * MCS 10-11 and 12-13 are optional extensions.
+	 * EHT is usable if ANY MCS group (0-9, 10-11, or 12-13)
+	 * has non-zero NSS. An AP advertising only MCS10+
+	 * (bw_le_80_*_mcs_0_to_9=0) is valid per IEEE 802.11be
+	 * 9.4.2.313 - MCS 0-9 NSS=0 means "group not supported,"
+	 * not "EHT not usable."
 	 */
-	return (rx_mcs_0_9 && tx_mcs_0_9);
+	return (rx_mcs_0_9 || tx_mcs_0_9 ||
+		rx_mcs_10_11 || tx_mcs_10_11 ||
+		rx_mcs_12_13 || tx_mcs_12_13);
 }
 
 /**
@@ -4575,18 +4638,52 @@ static void lim_update_ap_max_eht_ch_width(struct mac_context *mac,
 					   struct wlan_objmgr_peer *peer)
 {
 	enum phy_ch_width ap_max_ch_width = CH_WIDTH_20MHZ;
+	enum phy_ch_width vht_ap_max_ch_width;
 
 	if (!assoc_resp->eht_cap.present)
 		return;
+
+	/* Preserve VHT-derived ap_max_ch_width as the constraint */
+	vht_ap_max_ch_width = wlan_peer_get_ap_max_ch_width(peer);
 
 	ap_max_ch_width = lim_calculate_ap_max_eht_ch_width(
 					pe_session,
 					&assoc_resp->eht_cap);
 	if (ap_max_ch_width == CH_WIDTH_INVALID) {
-		pe_debug("vdev %d: EHT MCS validation failed for AP " QDF_MAC_ADDR_FMT", not updating ap_max_ch_width",
+		/*
+		 * EHT MCS validation failed — EHT is not usable.
+		 * Fall back to the operational BW already established by
+		 * the HT/HE capability paths so that the stale VHT-derived
+		 * ap_max_ch_width (e.g. 80 MHz) does not allow a wider
+		 * connection than the HT/HE caps permit.
+		 *
+		 * IOT scenario: AP configured as EHT40 in 2.4 GHz but
+		 * assoc response has HT/HE caps indicating 20 MHz only and
+		 * EHT MCS fields zeroed out.  Without this fallback the VHT
+		 * path leaves ap_max_ch_width = 80 MHz, which lets the
+		 * connection proceed at 40 MHz instead of the correct 20 MHz.
+		 */
+		ap_max_ch_width = wlan_peer_get_op_ch_width(peer);
+		pe_debug("vdev %d: EHT MCS validation failed for AP "
+			 QDF_MAC_ADDR_FMT
+			 ", capping ap_max_ch_width to HT/HE op BW %d",
 			 pe_session->vdev_id,
-			 QDF_MAC_ADDR_REF(pe_session->bssId));
-		return;
+			 QDF_MAC_ADDR_REF(pe_session->bssId),
+			 ap_max_ch_width);
+	}
+
+	/*
+	 * Cap EHT-derived ap_max_ch_width by VHT Caps constraint.
+	 * This handles IOT scenarios where the AP's VHT Capability IE
+	 * (e.g. supportedChannelWidthSet=0) restricts bandwidth to 80 MHz,
+	 * but the EHT Capability IE indicates a higher bandwidth.
+	 * VHT Caps is the authoritative constraint and must not be overridden
+	 * by EHT Caps.
+	 */
+	if (ap_max_ch_width > vht_ap_max_ch_width) {
+		pe_debug("vdev %d: EHT ap_max_ch_width capped %d -> %d: constrained by VHT Caps",
+			 pe_session->vdev_id, ap_max_ch_width, vht_ap_max_ch_width);
+		ap_max_ch_width = vht_ap_max_ch_width;
 	}
 
 	/* Persist into peer MLME (single source of truth). */
@@ -4778,6 +4875,7 @@ static void lim_sta_process_uhr_capability(
 	}
 
 	lim_add_bss_uhr_cap(add_bss_params, assoc_resp);
+	lim_add_bss_npca_cap(add_bss_params, pe_session);
 
 	/* Process UHR capabilities intersection for 6 GHz */
 	if (pe_session->lim_join_req) {
@@ -4800,11 +4898,12 @@ static void lim_sta_process_uhr_capability(
  *
  * Return: None
  */
-static void lim_sta_process_uhr_operation(tpSirAssocRsp assoc_resp)
+static void lim_sta_process_uhr_operation(tpSirAssocRsp assoc_resp,
+					  struct pe_session *pe_session)
 {
 	struct wlan_uhr_op_ie *uhr_op;
 
-	if (!assoc_resp)
+	if (!assoc_resp || !pe_session)
 		return;
 
 	uhr_op = &assoc_resp->uhr_op_ie;
@@ -4812,7 +4911,9 @@ static void lim_sta_process_uhr_operation(tpSirAssocRsp assoc_resp)
 	if (!uhr_op->present)
 		return;
 
-	/* TODO Rest of the function to be implemented later */
+	/* Save AP's UHR operation IE into session for use on vdev restart */
+	qdf_mem_copy(&pe_session->uhr_op_ie, uhr_op,
+		     sizeof(pe_session->uhr_op_ie));
 }
 
 /**
@@ -4846,7 +4947,7 @@ static void lim_update_add_bss_uhr_params(struct mac_context *mac,
 
 	lim_sta_process_uhr_capability(assoc_resp, pAddBssParams, pe_session,
 				       peer);
-	lim_sta_process_uhr_operation(assoc_resp);
+	lim_sta_process_uhr_operation(assoc_resp, pe_session);
 
 	wlan_objmgr_peer_release_ref(peer, WLAN_LEGACY_MAC_ID);
 }
@@ -4913,6 +5014,7 @@ static void lim_process_sta_bw_update(struct mac_context *mac,
 {
 	struct wlan_objmgr_peer *peer;
 	enum phy_ch_width op_ch_width;
+	enum phy_ch_width vht_ap_max_ch_width = CH_WIDTH_20MHZ;
 
 	peer = wlan_objmgr_get_peer_by_mac(mac->psoc,
 					   pAddBssParams->bssId,
@@ -4951,6 +5053,16 @@ static void lim_process_sta_bw_update(struct mac_context *mac,
 		lim_update_add_bss_vht_params(mac, pe_session, pAssocRsp,
 					      pAddBssParams);
 
+	/*
+	 * Capture VHT-derived ap_max_ch_width before EHT path runs.
+	 * The EHT path may overwrite ap_max_ch_width with EHT-derived values,
+	 * but we need to preserve the VHT Caps constraint as the final limit.
+	 * This handles IOT scenarios where VHT Caps restricts bandwidth
+	 * (e.g. supportedChannelWidthSet=0 limits to 80 MHz) but EHT Caps
+	 * or EHT Op IE indicate a higher bandwidth.
+	 */
+	vht_ap_max_ch_width = wlan_peer_get_ap_max_ch_width(peer);
+
 	if (lim_is_session_he_capable(pe_session) &&
 	    pAssocRsp->he_cap.present)
 		lim_update_add_bss_he_params(mac, pAssocRsp, pAddBssParams,
@@ -4976,6 +5088,43 @@ static void lim_process_sta_bw_update(struct mac_context *mac,
 			wlan_peer_get_center_freq_seg0(peer);
 	pAddBssParams->staContext.center_freq_seg1 =
 			wlan_peer_get_center_freq_seg1(peer);
+
+	/*
+	 * Enforce that the operational channel width never exceeds the AP's
+	 * maximum advertised capability from VHT Caps. This handles IOT
+	 * scenarios where the AP's VHT Capability IE (e.g.
+	 * supportedChannelWidthSet=0) restricts bandwidth to 80 MHz, but the
+	 * EHT path may have set op_ch_width to a higher value based on the
+	 * EHT Operation IE or EHT Capability IE.
+	 *
+	 * Use vht_ap_max_ch_width (captured before EHT path) as the constraint,
+	 * not the EHT-updated ap_max_ch_width, to ensure VHT Caps restrictions
+	 * are always honored.
+	 *
+	 * Example: IOT AP disables 160 MHz in VHT Caps IE (vht_ap_max_ch_width=80 MHz)
+	 * but EHT Op IE indicates 160 MHz. Without this check the connection
+	 * would proceed at 160 MHz, violating the VHT Caps restriction.
+	 */
+	if (pAddBssParams->ch_width > vht_ap_max_ch_width &&
+	    vht_ap_max_ch_width > CH_WIDTH_20MHZ) {
+		pe_debug("vdev %d: BW capped %d -> %d: op_ch_width exceeds VHT ap_max_ch_width",
+			 pe_session->vdev_id,
+			 pAddBssParams->ch_width,
+			 vht_ap_max_ch_width);
+		pAddBssParams->ch_width = vht_ap_max_ch_width;
+		pAddBssParams->staContext.ch_width = vht_ap_max_ch_width;
+		pAddBssParams->staContext.ap_max_ch_width = vht_ap_max_ch_width;
+		wlan_peer_set_op_ch_width(peer, vht_ap_max_ch_width);
+		/*
+		 * When downgrading from 160/320 MHz to 80 MHz, clear seg1 so
+		 * firmware does not interpret the stale CCFS1 as a 160 MHz
+		 * indicator.
+		 */
+		if (vht_ap_max_ch_width <= CH_WIDTH_80MHZ) {
+			pAddBssParams->staContext.center_freq_seg1 = 0;
+			wlan_peer_set_center_freq_seg1(peer, 0);
+		}
+	}
 
 	pe_debug("STA BW update: ch_width=%d sta_ch_width=%d ap_max_ch_width=%d seg0=%d seg1=%d",
 		 pAddBssParams->ch_width,
@@ -5205,6 +5354,10 @@ QDF_STATUS lim_sta_send_add_bss(struct mac_context *mac,
 		    pAssocRsp->eht_cap.present)
 			lim_intersect_ap_eht_caps(pe_session, pAddBssParams,
 						  bcn_ies, pAssocRsp);
+
+		if (lim_is_session_uhr_capable(pe_session))
+			lim_intersect_ap_uhr_caps(pe_session, pAddBssParams,
+						  pAssocRsp);
 
 		/* Use STA SMPS capability as AP's SMPS value is not valid,
 		 * and use p2p GO's assoc response value to avoid IOT issue.
@@ -6110,5 +6263,299 @@ void lim_clear_log_instance_id(struct pe_session *session)
 	}
 
 	mlme_reset_log_instance_id(session->vdev);
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * lim_intersect_sta_ap_capabilities_smd() - Intersect STA and AP
+ * capabilities for SMD
+ * @mac_ctx: MAC context
+ * @pe_session: PE session
+ * @scan_entry: Scan cache entry for target AP
+ * @link_caps: Output structure for intersected capabilities
+ * @chan_freq: Channel frequency for the link
+ *
+ * This function extracts capabilities from the scan entry's IEs and
+ * intersects them with our own capabilities to produce mutually
+ * supported capabilities for SMD roaming.
+ * Similar to lim_update_mlo_mgr_info() in the association path.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+lim_intersect_sta_ap_capabilities_smd(
+				struct mac_context *mac_ctx,
+				struct pe_session *pe_session,
+				struct scan_cache_entry *scan_entry,
+				struct lim_intersected_link_caps *link_caps,
+				qdf_freq_t chan_freq)
+{
+	QDF_STATUS status;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_vdev *vdev;
+	struct sir_dot11f_nss_info nss_ies = {0};
+	uint8_t cap_tx_nss = 0, cap_rx_nss = 0;
+	uint8_t hw_tx_nss = 0, hw_rx_nss = 0;
+	bool use_cur_mode = true;
+	tDot11fBeaconIEs *bcn_ies;
+	bool is_2g;
+	uint8_t wme_enabled, wsm_enabled;
+	tSirMacRateSet b_rates = {0};
+	tSirMacRateSet e_rates = {0};
+	struct bss_description *bss_desc = NULL;
+	uint16_t bss_len;
+
+	if (!mac_ctx || !pe_session || !scan_entry || !link_caps) {
+		pe_err("SMD: NULL pointer passed");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	qdf_mem_zero(link_caps, sizeof(*link_caps));
+
+	vdev = pe_session->vdev;
+	if (!vdev) {
+		pe_err("SMD: vdev is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc) {
+		pe_err("SMD: psoc is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* Allocate and fill bss_description from scan_entry */
+	bss_len = offsetof(struct bss_description, ieFields[0]) +
+		  util_scan_entry_ie_len(scan_entry);
+	bss_desc = qdf_mem_malloc(bss_len);
+	if (!bss_desc) {
+		pe_err("SMD: Failed to allocate bss_desc");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	status = wlan_fill_bss_desc_from_scan_entry(mac_ctx, bss_desc,
+						    scan_entry);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("SMD: Failed to fill BSS desc");
+		qdf_mem_free(bss_desc);
+		return status;
+	}
+
+	bcn_ies = &bss_desc->bcn_ies;
+	is_2g = WLAN_REG_IS_24GHZ_CH_FREQ(chan_freq);
+
+	/* Step 1: Parse AP capabilities from beacon/probe response
+	 * using scan entry
+	 */
+	LIM_PARSE_MCS_IES_FOR_NSS(&nss_ies, bcn_ies, MLME_DOT11_MODE_11BE);
+
+	/* Step 2: Get STA's own capabilities */
+	status = mlme_get_vdev_nss_by_freq_from_dyn(vdev, chan_freq,
+						    &cap_tx_nss, &cap_rx_nss);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("SMD: Failed to get vdev NSS, status=%d", status);
+		cap_tx_nss = 1;
+		cap_rx_nss = 1;
+	}
+
+	/* Step 3: Consider current hardware mode constraints */
+	if (use_cur_mode) {
+		status = policy_mgr_curr_hwmode_fetch_chains_for_freq(
+								psoc,
+								chan_freq,
+								&hw_tx_nss,
+								&hw_rx_nss);
+		if (QDF_IS_STATUS_SUCCESS(status)) {
+			cap_tx_nss = QDF_MIN(cap_tx_nss, hw_tx_nss);
+			cap_rx_nss = QDF_MIN(cap_rx_nss, hw_rx_nss);
+		}
+	}
+
+	/* Step 4: THE INTERSECTION - Take minimum of STA and AP capabilities */
+	/* STA TX vs AP RX */
+	cap_tx_nss = QDF_MIN(cap_tx_nss, nss_ies.cap_rx_nss);
+	/* STA RX vs AP TX */
+	cap_rx_nss = QDF_MIN(cap_rx_nss, nss_ies.cap_tx_nss);
+
+	/* Step 5: Store the intersected NSS values */
+	link_caps->cap_tx_nss = cap_tx_nss;
+	link_caps->cap_rx_nss = cap_rx_nss;
+
+	/* Parse and intersect Extended Capabilities */
+	if (bcn_ies->ExtCap.present) {
+		/* Get our own ext caps */
+		populate_dot11f_ext_cap(mac_ctx, true, &link_caps->ext_cap,
+					wlan_vdev_get_id(vdev));
+
+		/* Intersect: bitwise AND for each byte */
+		for (uint8_t i = 0;
+		     i < link_caps->ext_cap.num_bytes &&
+		     i < bcn_ies->ExtCap.num_bytes;
+		     i++) {
+			link_caps->ext_cap.bytes[i] &= bcn_ies->ExtCap.bytes[i];
+		}
+		/* Truncate to smaller size */
+		if (bcn_ies->ExtCap.num_bytes < link_caps->ext_cap.num_bytes)
+			link_caps->ext_cap.num_bytes =
+						bcn_ies->ExtCap.num_bytes;
+	}
+
+	/* Parse and intersect HT Capabilities (not for 6GHz) */
+	if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq) && bcn_ies->HTCaps.present) {
+		uint8_t cb_mode;
+
+		/* Get our own HT caps */
+		cb_mode = lim_get_cb_mode_for_freq(mac_ctx, pe_session,
+						   chan_freq);
+		populate_dot11f_ht_caps(mac_ctx, NULL, &link_caps->ht_caps);
+
+		if (!cb_mode) {
+			link_caps->ht_caps.supportedChannelWidthSet = 0;
+			link_caps->ht_caps.shortGI40MHz = 0;
+		}
+
+		/* Intersect channel width */
+		link_caps->ht_caps.supportedChannelWidthSet = QDF_MIN(
+			link_caps->ht_caps.supportedChannelWidthSet,
+			bcn_ies->HTCaps.supportedChannelWidthSet);
+
+		/* Intersect short GI */
+		link_caps->ht_caps.shortGI20MHz &= bcn_ies->HTCaps.shortGI20MHz;
+		link_caps->ht_caps.shortGI40MHz &= bcn_ies->HTCaps.shortGI40MHz;
+
+		/* Intersect MCS set using intersected NSS */
+		wlan_mlme_set_ht_mcsset_for_nss(psoc, &link_caps->ht_caps, NULL,
+						link_caps->cap_tx_nss,
+						link_caps->cap_rx_nss);
+	}
+
+	/* Parse and intersect VHT Capabilities (not for 6GHz) */
+	if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq) &&
+	    pe_session->vhtCapability &&
+	    (bcn_ies->VHTCaps.present ||
+	     bcn_ies->vendor_vht_ie.VHTCaps.present)) {
+		tDot11fIEVHTCaps *peer_vht_caps;
+
+		if (bcn_ies->VHTCaps.present)
+			peer_vht_caps = &bcn_ies->VHTCaps;
+		else
+			peer_vht_caps = &bcn_ies->vendor_vht_ie.VHTCaps;
+
+		/* Get our own VHT caps */
+		populate_dot11f_vht_caps(mac_ctx, NULL, &link_caps->vht_caps);
+
+		/* Intersect channel width */
+		link_caps->vht_caps.supportedChannelWidthSet = QDF_MIN(
+			link_caps->vht_caps.supportedChannelWidthSet,
+			peer_vht_caps->supportedChannelWidthSet);
+	}
+
+	/* Parse and intersect HE Capabilities */
+	if (lim_is_session_he_capable(pe_session) && bcn_ies->he_cap.present) {
+		/* Get our own HE caps */
+		populate_dot11f_he_caps_by_band(mac_ctx, is_2g,
+						&link_caps->he_caps,
+						pe_session->vdev_id);
+
+		/* Set HE MCS using intersected NSS */
+		wlan_mlme_set_he_mcsset_for_nss(mac_ctx->mlme_cfg,
+						&link_caps->he_caps,
+						link_caps->cap_tx_nss,
+						link_caps->cap_rx_nss);
+
+		/* Handle PPET if present */
+		if (link_caps->he_caps.ppet_present &&
+		    bcn_ies->he_cap.ppet_present) {
+			/* Keep our PPET for now */
+		} else {
+			link_caps->he_caps.ppet_present = 0;
+			link_caps->he_caps.ppet.ppe_threshold.num_ppe_th = 0;
+		}
+
+		/* Parse HE 6GHz Band Capabilities (only for 6GHz) */
+		if (WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq) &&
+		    bcn_ies->he_6ghz_band_cap.present) {
+			populate_dot11f_he_6ghz_cap(mac_ctx, NULL,
+					&link_caps->he_6ghz_band_cap);
+
+			/* Intersect min MPDU start spacing (take max) */
+			link_caps->he_6ghz_band_cap.min_mpdu_start_spacing =
+				QDF_MAX(link_caps->he_6ghz_band_cap
+						.min_mpdu_start_spacing,
+					bcn_ies->he_6ghz_band_cap
+						.min_mpdu_start_spacing);
+		}
+	}
+
+	/* Parse and intersect EHT Capabilities */
+	if (lim_is_session_eht_capable(pe_session) &&
+	    bcn_ies->eht_cap.present) {
+		/* Get our own EHT caps */
+		populate_dot11f_eht_caps_by_band(mac_ctx, is_2g,
+						 &link_caps->eht_caps, NULL);
+
+		/* Set EHT MCS using intersected NSS */
+		wlan_mlme_set_eht_mcsset_for_nss(&link_caps->eht_caps,
+						 link_caps->cap_tx_nss,
+						 link_caps->cap_rx_nss);
+
+		/* Disable 320MHz for non-6GHz */
+		if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq))
+			link_caps->eht_caps.support_320mhz_6ghz = 0;
+	}
+
+	/* Populate supported rates */
+	if (is_2g) {
+		wlan_populate_basic_rates(&b_rates, false, true);
+		wlan_populate_basic_rates(&e_rates, true, false);
+	} else {
+		wlan_populate_basic_rates(&b_rates, true, true);
+	}
+
+	if (b_rates.numRates) {
+		link_caps->supp_rates.num_rates = b_rates.numRates;
+		qdf_mem_copy(link_caps->supp_rates.rates, b_rates.rate,
+			     b_rates.numRates);
+		link_caps->supp_rates.present = 1;
+	}
+
+	if (e_rates.numRates) {
+		link_caps->ext_supp_rates.num_rates = e_rates.numRates;
+		qdf_mem_copy(link_caps->ext_supp_rates.rates, e_rates.rate,
+			     e_rates.numRates);
+		link_caps->ext_supp_rates.present = 1;
+	}
+
+	/* Populate WMM info/caps */
+	wme_enabled = (pe_session->limWmeEnabled) &&
+		      LIM_BSS_CAPS_GET(WME, pe_session->limCurrentBssQosCaps);
+	wsm_enabled = (pe_session->limWsmEnabled) && wme_enabled &&
+		      LIM_BSS_CAPS_GET(WSM, pe_session->limCurrentBssQosCaps);
+
+	if (wme_enabled) {
+		populate_dot11f_wmm_info_station_per_session(
+							mac_ctx,
+							pe_session,
+							&link_caps->wmm_info);
+		if (wsm_enabled)
+			populate_dot11f_wmm_caps(&link_caps->wmm_caps);
+	}
+
+	link_caps->valid = true;
+
+	pe_debug("SMD: Intersected caps for freq %d: ext_cap=%d ht=%d vht=%d he=%d he_6g=%d eht=%d cap_tx_nss=%d cap_rx_nss=%d",
+		 chan_freq,
+		 link_caps->ext_cap.present,
+		 link_caps->ht_caps.present,
+		 link_caps->vht_caps.present,
+		 link_caps->he_caps.present,
+		 link_caps->he_6ghz_band_cap.present,
+		 link_caps->eht_caps.present,
+		 link_caps->cap_tx_nss,
+		 link_caps->cap_rx_nss);
+
+	qdf_mem_free(bss_desc);
+	return QDF_STATUS_SUCCESS;
 }
 #endif

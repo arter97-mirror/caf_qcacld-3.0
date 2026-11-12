@@ -210,6 +210,17 @@ QDF_STATUS lim_mlo_proc_assoc_req_frm(struct wlan_objmgr_vdev *vdev,
 void lim_mlo_ap_sta_assoc_suc(struct wlan_objmgr_peer *peer);
 
 /**
+ * lim_mlo_get_cb_mode_for_freq() - fetch cb_mode from freq
+ * @vdev_id: objmgr vdev id
+ * @freq: freq for which cb_mode is required
+ * @cb_mode: callback mode to fetch
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_mlo_get_cb_mode_for_freq(uint8_t vdev_id, qdf_freq_t freq,
+					uint8_t *cb_mode);
+
+/**
  * lim_ap_mlo_sta_peer_ind() - Indicate mlo mgr after receiving sta rsp
  *
  * @mac: pointer to mac_context
@@ -417,12 +428,14 @@ bool lim_is_emlsr_band_supported(struct pe_session *session);
  * @bpcc: pointer to save BSS parameters change count
  * @opclass: pointer to save opclass
  * @chan: Pointer to save chan index.
+ * @ebpcc_cnt: pointer to save Enhanced BSS Parameter Change Count (optional)
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS lim_get_partner_link_info_from_rnr(const uint8_t *rnr,
 					      uint8_t linkid, uint8_t *bpcc,
-					      uint8_t *opclass, uint8_t *chan);
+					      uint8_t *opclass, uint8_t *chan,
+					      uint8_t *ebpcc_cnt);
 
 /**
  * lim_mlo_link_add_join_continue() - link add continue after link recfg
@@ -538,6 +551,13 @@ static inline bool lim_mlo_partner_auth_type(struct pe_session *session,
 	return false;
 }
 
+static inline
+QDF_STATUS lim_mlo_get_cb_mode_for_freq(uint8_t vdev_id, qdf_freq_t freq,
+					uint8_t *cb_mode)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
 static inline void lim_ap_mlo_sta_peer_ind(struct mac_context *mac,
 					   struct pe_session *pe_session,
 					   tpDphHashNode sta,
@@ -642,7 +662,8 @@ bool lim_is_emlsr_band_supported(struct pe_session *session)
 static inline
 QDF_STATUS lim_get_partner_link_info_from_rnr(const uint8_t *rnr,
 					      uint8_t linkid, uint8_t *bpcc,
-					      uint8_t *opclass, uint8_t *chan)
+					      uint8_t *opclass, uint8_t *chan,
+					      uint8_t *ebpcc_cnt)
 {
 	return QDF_STATUS_E_INVAL;
 }
@@ -661,4 +682,99 @@ bool lim_check_cu_happens(struct wlan_objmgr_vdev *vdev,
 	return true;
 }
 #endif
+
+#ifdef WLAN_FEATURE_11BN_ECU
+/**
+ * lim_check_ecu_happens() - check whether Enhanced Critical Update happens
+ * @vdev: vdev object
+ * @link_id: Link ID to check EBPCC for
+ * @new_ebpcc: the new Enhanced BSS Parameter Change Count
+ *
+ * Return: bool - true if ECU happens, false otherwise
+ */
+bool lim_check_ecu_happens(struct wlan_objmgr_vdev *vdev,
+			   uint8_t link_id, uint8_t new_ebpcc);
+
+/**
+ * lim_process_ecu_in_beacon() - Process Enhanced Critical Update in beacon
+ * @pos: Pointer to start of IE buffer
+ * @end: Pointer to end of IE buffer
+ *
+ * This function parses the UHR Parameter Update IE from beacon frames and
+ * extracts mode tuple information for Enhanced Critical Updates.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS lim_process_ecu_in_beacon(uint8_t *pos, uint8_t *end);
+
+/**
+ * lim_check_and_process_ecu_in_beacon() - Check and process ECU in beacon
+ * @session: PE session pointer
+ * @bcn_ptr: Parsed beacon structure
+ * @frame: Raw beacon frame buffer
+ * @frame_len: Length of beacon frame
+ *
+ * Checks for Enhanced Critical Update (ECU) in beacon frames for both the
+ * current link (MLE Common Info EBPCC) and partner links (RNR TBTT EBPCC).
+ * Calls lim_process_ecu_in_beacon() when ECU is detected.
+ *
+ * Return: void
+ */
+void lim_check_and_process_ecu_in_beacon(struct pe_session *session,
+					 tSchBeaconStruct *bcn_ptr,
+					 uint8_t *frame,
+					 uint16_t frame_len);
+/**
+ * lim_handle_ecu_in_probe_rsp() - Handle ECU detection in probe response
+ * @session: PE session pointer for the link receiving the probe response
+ * @vdev: vdev object for the link
+ * @link_id: Link ID of the partner link being evaluated
+ * @ebpcc_cnt: Enhanced BSS Parameter Change Count from RNR TBTT info
+ * @probe_ies: Pointer to start of IE buffer in the probe response
+ * @probe_ies_len: Length of the IE buffer
+ *
+ * Checks whether an Enhanced Critical Update (ECU) has occurred for the
+ * given link by comparing @ebpcc_cnt against the stored value. If an ECU
+ * is detected, calls lim_process_ecu_in_beacon() to parse the UHR Parameter
+ * Update IE.
+ *
+ * Must be called before the BPCC gate so ECU is always evaluated
+ * independently of regular Critical Updates.
+ *
+ * Return: void
+ */
+void lim_handle_ecu_in_probe_rsp(struct pe_session *session,
+				 struct wlan_objmgr_vdev *vdev,
+				 uint8_t link_id, uint8_t ebpcc_cnt,
+				 uint8_t *probe_ies, uint32_t probe_ies_len);
+#else
+static inline bool
+lim_check_ecu_happens(struct wlan_objmgr_vdev *vdev,
+		      uint8_t link_id, uint8_t new_ebpcc)
+{
+	return false;
+}
+
+static inline QDF_STATUS
+lim_process_ecu_in_beacon(uint8_t *pos, uint8_t *end)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline void
+lim_check_and_process_ecu_in_beacon(struct pe_session *session,
+				    tSchBeaconStruct *bcn_ptr,
+				    uint8_t *frame,
+				    uint16_t frame_len)
+{
+}
+
+static inline void
+lim_handle_ecu_in_probe_rsp(struct pe_session *session,
+			    struct wlan_objmgr_vdev *vdev,
+			    uint8_t link_id, uint8_t ebpcc_cnt,
+			    uint8_t *probe_ies, uint32_t probe_ies_len)
+{
+}
+#endif /* WLAN_FEATURE_11BN_ECU */
 #endif

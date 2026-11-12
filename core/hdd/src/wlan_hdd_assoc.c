@@ -94,6 +94,8 @@
 #include "wlan_cm_ucfg_api.h"
 #include "wlan_mlo_mgr_roam.h"
 #include "wlan_hdd_apf.h"
+#include "wlan_vdev_mgr_utils_api.h"
+#include "wlan_nl_to_crypto_params.h"
 
 /* These are needed to recognize WPA and RSN suite types */
 #define HDD_WPA_OUI_SIZE 4
@@ -349,6 +351,136 @@ wlan_hdd_sae_update_mld_addr(struct cfg80211_external_auth_params *params,
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * wlan_hdd_populate_smd_auth_params() - Populate SMD external auth parameters
+ * @smd_params: SMD parameters structure to populate
+ * @link_info: HDD link info
+ *
+ * Return: QDF_STATUS_SUCCESS if SMD parameters populated successfully
+ */
+static QDF_STATUS wlan_hdd_populate_smd_auth_params(
+				struct smd_external_auth_params *smd_params,
+				struct wlan_hdd_link_info *link_info)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct smd_context *smd_ctx;
+
+	if (!smd_params || !link_info)
+		return QDF_STATUS_E_INVAL;
+
+	vdev = link_info->vdev;
+	if (!vdev)
+		return QDF_STATUS_E_INVAL;
+
+	if (!wlan_vdev_is_smd_enabled(vdev)) {
+		hdd_debug("SMD not enabled for vdev %d",
+			  wlan_vdev_get_id(vdev));
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
+	if (!mlo_dev_ctx) {
+		hdd_err("MLO dev context not found for vdev %d",
+			wlan_vdev_get_id(vdev));
+		return QDF_STATUS_E_NOENT;
+	}
+
+	smd_ctx = mlo_dev_ctx->smd_ctx;
+	if (!smd_ctx) {
+		hdd_err("SMD context not found for vdev %d",
+			wlan_vdev_get_id(vdev));
+		return QDF_STATUS_E_NOENT;
+	}
+
+	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+	if (qdf_is_macaddr_zero(&smd_ctx->smd_identifier)) {
+		qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+		hdd_err("SMD identifier not valid for vdev %d",
+			wlan_vdev_get_id(vdev));
+		return QDF_STATUS_E_NOENT;
+	}
+
+	qdf_mem_copy(smd_params->smd_identifier,
+		     smd_ctx->smd_identifier.bytes,
+		     QDF_MAC_ADDR_SIZE);
+	smd_params->smd_enabled = true;
+
+	qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+	hdd_debug("SMD auth params populated: SMD ID " QDF_MAC_ADDR_FMT,
+		  QDF_MAC_ADDR_REF(smd_params->smd_identifier));
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
+static uint32_t wlan_hdd_get_keymgmt_for_sae_akm(uint32_t akm);
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * wlan_hdd_sae_callback_smd() - Handle SMD path for SAE external auth
+ * @link_info: HDD link info
+ * @params: cfg80211 external auth params (bssid/ssid already filled)
+ * @sae_info: SAE info from roam_info
+ *
+ * Checks whether the vdev is SMD-capable and, if so, sends the external
+ * authentication event via the vendor path with the SMD identifier.
+ *
+ * Return: true if the SMD vendor event was sent (caller should return),
+ *         false if SMD is not active and the standard path should proceed.
+ */
+static bool
+wlan_hdd_sae_callback_smd(struct wlan_hdd_link_info *link_info,
+			   struct cfg80211_external_auth_params *params,
+			   struct external_auth_info *sae_info)
+{
+	struct smd_external_auth_params smd_params = {0};
+	struct wlan_external_auth_params ext_params = {0};
+	QDF_STATUS status;
+
+	status = wlan_hdd_populate_smd_auth_params(&smd_params, link_info);
+	if (QDF_IS_STATUS_ERROR(status) || !smd_params.smd_enabled)
+		return false;
+
+	ext_params.vdev_id = link_info->vdev_id;
+	qdf_mem_copy(ext_params.ssid.ssid, params->ssid.ssid,
+		     params->ssid.ssid_len);
+	ext_params.ssid.length = params->ssid.ssid_len;
+	qdf_mem_copy(ext_params.bssid.bytes, params->bssid, QDF_MAC_ADDR_SIZE);
+	qdf_mem_copy(ext_params.mld_addr.bytes, params->mld_addr,
+		     QDF_MAC_ADDR_SIZE);
+	/*
+	 * sae_info->akm is a raw IEEE 802.11 AKM suite number from the WMI
+	 * preauth event (e.g. WLAN_AKM_SAE=8). wlan_send_external_auth_start_event
+	 * calls wlan_crypto_get_secure_akm_available() which expects a
+	 * WLAN_CRYPTO_KEY_MGMT_* bitmask. Convert via the OUI as an intermediary.
+	 */
+	QDF_SET_PARAM(ext_params.akm,
+		      osif_nl_to_crypto_akm_type(
+			      wlan_hdd_get_keymgmt_for_sae_akm(sae_info->akm)));
+	ext_params.auth_algo = eSIR_AUTH_TYPE_SAE;
+	ext_params.smd_enabled = true;
+	qdf_mem_copy(ext_params.smd_identifier.bytes, smd_params.smd_identifier,
+		     QDF_MAC_ADDR_SIZE);
+
+	status = wlan_hdd_external_auth_callback(link_info, &ext_params);
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("SMD external auth vendor event failed");
+
+	hdd_debug("SAE: sent cmd(SMD)");
+	return true;
+}
+#else
+static inline bool
+wlan_hdd_sae_callback_smd(struct wlan_hdd_link_info *link_info,
+			   struct cfg80211_external_auth_params *params,
+			   struct external_auth_info *sae_info)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 /**
  * wlan_hdd_get_keymgmt_for_sae_akm() - Get the keymgmt OUI
  * corresponding to the SAE AKM type
@@ -393,7 +525,7 @@ static void wlan_hdd_sae_callback(struct wlan_hdd_link_info *link_info,
 	struct hdd_adapter *adapter = link_info->adapter;
 	struct hdd_context *hdd_ctx = adapter->hdd_ctx;
 	int flags;
-	struct sir_sae_info *sae_info = roam_info->sae_info;
+	struct external_auth_info *sae_info = roam_info->sae_info;
 	struct cfg80211_external_auth_params params = {0};
 	QDF_STATUS status;
 
@@ -420,6 +552,11 @@ static void wlan_hdd_sae_callback(struct wlan_hdd_link_info *link_info,
 	qdf_mem_copy(params.ssid.ssid, sae_info->ssid.ssId,
 		     sae_info->ssid.length);
 	params.ssid.ssid_len = sae_info->ssid.length;
+
+	if (wlan_hdd_sae_callback_smd(link_info, &params, sae_info))
+		return;
+
+	hdd_debug("Standard external auth for non-SMD connection");
 	cfg80211_external_auth_request(adapter->dev, &params, flags);
 	hdd_debug("SAE: sent cmd");
 }
@@ -1567,6 +1704,29 @@ void hdd_copy_eht_caps(struct hdd_station_ctx *hdd_sta_ctx,
 
 	hdd_sta_ctx->conn_info.eht_cap_len = len;
 	hdd_sta_ctx->conn_info.eht_cap = eht_cap_elem;
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
+void hdd_copy_uhr_caps(struct hdd_station_ctx *hdd_sta_ctx,
+		       tDot11fAssocResponse *assoc_resp)
+{
+	struct ieee80211_sta_uhr_cap *uhr = &hdd_sta_ctx->conn_info.uhr_cap;
+	tDot11fIEuhr_cap *caps = &assoc_resp->uhr_cap;
+
+	qdf_mem_zero(uhr, sizeof(*uhr));
+
+	if (!caps->present || caps->num_data < 7)
+		return;
+
+	/*
+	 * dot11f strips EID, Len, and ExtEID before storing into data[].
+	 * Wire layout: data[0..5] = MAC caps (6 bytes), data[6] = PHY byte 0.
+	 * mac_cap[] is 5 bytes so data[5] (6th MAC byte) is not stored.
+	 */
+	uhr->has_uhr = true;
+	qdf_mem_copy(uhr->mac.mac_cap, caps->data, sizeof(uhr->mac.mac_cap));
+	uhr->phy.cap = caps->data[6];
 }
 #endif
 
@@ -2725,7 +2885,8 @@ hdd_change_sta_state_authenticated(struct wlan_hdd_link_info *link_info,
 	    adapter->device_mode == QDF_STA_MODE &&
 	    sta_ctx->conn_info.auth_type != eCSR_AUTH_TYPE_NONE &&
 	    sta_ctx->conn_info.auth_type != eCSR_AUTH_TYPE_OPEN_SYSTEM &&
-	    sta_ctx->conn_info.auth_type != eCSR_AUTH_TYPE_SHARED_KEY) {
+	    sta_ctx->conn_info.auth_type != eCSR_AUTH_TYPE_SHARED_KEY &&
+	    !wlan_vdev_mlme_is_mlo_link_vdev(link_info->vdev)) {
 
 		if (!hdd_handle_ipa_sta_mlo_conn(link_info, sta_ctx, &mac_addr))
 			goto set_peer_auth;
@@ -3427,6 +3588,102 @@ hdd_indicate_ese_bcn_report_ind(const struct hdd_adapter *adapter,
 
 #endif /* FEATURE_WLAN_ESE */
 
+/**
+ * hdd_csa_seg_chan_to_freq() - Convert a CSA center freq segment channel
+ * number to frequency
+ * @pdev: pdev object
+ * @op_class: new operating class from the CSA event
+ * @chan: center freq segment channel number
+ *
+ * Return: Channel frequency in MHz, or 0 if @chan is 0
+ */
+static qdf_freq_t hdd_csa_seg_chan_to_freq(struct wlan_objmgr_pdev *pdev,
+					   uint8_t op_class, uint8_t chan)
+{
+	if (!chan)
+		return 0;
+
+	if (op_class && wlan_reg_is_6ghz_op_class(pdev, op_class))
+		return wlan_reg_chan_band_to_freq(pdev, chan,
+						  BIT(REG_BAND_6G));
+
+	return wlan_reg_legacy_chan_to_freq(pdev, chan);
+}
+
+/**
+ * hdd_sta_csa_received_handler() - STA CSA received event handler
+ * @vdev_id: vdev id
+ * @csa_event: CSA offload parameters
+ *
+ * Handles CSA IE received event for STA mode by calling
+ * hdd_chan_change_started_notify directly. Registered as
+ * .osif_vdev_mgr_sta_csa_received in osif_vdev_mgrlegacy_ops.
+ *
+ * Return: None
+ */
+void hdd_sta_csa_received_handler(uint8_t vdev_id,
+				  struct csa_offload_params *csa_event)
+{
+	struct wlan_hdd_link_info *link_info;
+	struct hdd_context *hdd_ctx;
+	struct freq_change_info *ch_chng_info;
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_objmgr_pdev *pdev;
+
+	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	if (!hdd_ctx) {
+		hdd_err("HDD context is NULL");
+		return;
+	}
+
+	link_info = hdd_get_link_info_by_vdev(hdd_ctx, vdev_id);
+	if (!link_info) {
+		hdd_err("link_info is NULL for vdev %d", vdev_id);
+		return;
+	}
+
+	ch_chng_info = &link_info->ch_chng_info;
+	if (ch_chng_info->ch_chng_type == CHAN_SWITCH_START_NOTIFY &&
+	    ch_chng_info->freq == csa_event->csa_chan_freq &&
+	    ch_chng_info->ch_params.ch_width == csa_event->new_ch_width) {
+		hdd_debug("vdev %d: CSA already in progress for freq %u width %d, skip duplicate start notify",
+			  vdev_id, csa_event->csa_chan_freq,
+			  csa_event->new_ch_width);
+		return;
+	}
+
+	ch_chng_info->freq = csa_event->csa_chan_freq;
+	ch_chng_info->ch_params.ch_width = csa_event->new_ch_width;
+	ch_chng_info->ch_params.sec_ch_offset = csa_event->sec_chan_offset;
+	ch_chng_info->ch_params.center_freq_seg0 = csa_event->new_ch_freq_seg1;
+	ch_chng_info->ch_params.center_freq_seg1 = csa_event->new_ch_freq_seg2;
+
+	vdev = hdd_objmgr_get_vdev_by_user(link_info, WLAN_OSIF_ID);
+	if (vdev) {
+		pdev = wlan_vdev_get_pdev(vdev);
+		if (pdev) {
+			ch_chng_info->ch_params.mhz_freq_seg0 =
+				hdd_csa_seg_chan_to_freq(
+						pdev, csa_event->new_op_class,
+						csa_event->new_ch_freq_seg1);
+			ch_chng_info->ch_params.mhz_freq_seg1 =
+				hdd_csa_seg_chan_to_freq(
+						pdev, csa_event->new_op_class,
+						csa_event->new_ch_freq_seg2);
+		}
+		hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_ID);
+	}
+
+	ch_chng_info->ch_chng_type = CHAN_SWITCH_START_NOTIFY;
+
+	hdd_debug("STA CSA IE received: vdev %d freq %u width %d",
+		  vdev_id, csa_event->csa_chan_freq,
+		  csa_event->new_ch_width);
+
+	hdd_chan_change_started_notify(link_info, ch_chng_info->freq,
+				       &ch_chng_info->ch_params);
+}
+
 /*
  * hdd_roam_channel_switch_handler() - hdd channel switch handler
  * @link_info: Link info pointer in HDD adapter
@@ -3607,6 +3864,13 @@ QDF_STATUS hdd_sme_roam_callback(void *context,
 	case eCSR_ROAM_SAE_COMPUTE:
 		if (roam_info)
 			wlan_hdd_sae_callback(link_info, roam_info);
+		break;
+	case eCSR_ROAM_EXTERNAL_AUTH_REQUEST:
+		if (roam_info)
+			wlan_hdd_external_auth_callback(link_info,
+							&roam_info->ext_auth_info);
+		else
+			hdd_err("roam info is null");
 		break;
 	default:
 		break;
@@ -3985,6 +4249,7 @@ void hdd_cm_roam_connect_complete(struct wlan_objmgr_vdev *vdev)
 
 struct osif_cm_ops osif_ops = {
 	.connect_active_notify_cb = hdd_cm_connect_active_notify,
+	.connect_start_notify_cb  = hdd_cm_connect_start_notify,
 	.connect_complete_cb = hdd_cm_connect_complete,
 	.disconnect_complete_cb = hdd_cm_disconnect_complete,
 	.netif_queue_control_cb = hdd_cm_netif_queue_control,
@@ -4009,6 +4274,7 @@ struct osif_cm_ops osif_ops = {
 #endif
 	.send_vdev_keys_cb = hdd_cm_send_vdev_keys,
 	.get_scan_ie_params_cb = hdd_cm_get_scan_ie_params,
+	.mgmt_tx_status_cb = hdd_cm_mgmt_tx_status,
 #ifdef WLAN_BOOST_CPU_FREQ_IN_ROAM
 	.perfd_set_cpufreq_cb = hdd_cm_perfd_set_cpufreq,
 #endif

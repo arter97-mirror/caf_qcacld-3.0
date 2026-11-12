@@ -112,6 +112,105 @@ static void dump_tlvs(hal_soc_handle_t hal_soc_hdl, uint8_t *buf,
 }
 #endif
 
+/**
+ * dp_fisa_rx_get_next_rr_ring_id() - Advance the RR cursor to the next
+ *   active ring in the reo_rings_mapping bitmask.
+ * @last_ring_id: current cursor value (equals rdi -
+ *   HAL_REO_DEST_IND_START_OFFSET), i.e. 0-based ring index
+ * @ring_map:     bitmask of active REO destination rings (e.g. 0x0F)
+ *
+ * Walk-through (ring_map=0x0F, 0-based cursor, init=1):
+ *   rr=1 → mask>>(1+1)=0x03, ffs(3)=1  → next=1+1=2
+ *   rr=2 → mask>>(2+1)=0x01, ffs(1)=1  → next=2+1=3
+ *   rr=3 → mask>>(3+1)=0x00 → wrap: ffs(0x0F)-1=0 → next=0
+ *   rr=0 → mask>>(0+1)=0x07, ffs(7)=1  → next=0+1=1
+ *
+ * Shifting by (last_ring_id + 1) excludes the current ring's own bit,
+ * preventing the cursor from producing last_ring_id+1 when that ring
+ * is absent from ring_map (e.g. cursor=3 → 4 for ring_map=0x0F, where
+ * rdi=20 wraps in the HAL remap table back to ring 0).
+ *
+ * On wrap the cursor is set to qdf_ffs(ring_map)-1 (the lowest active
+ * ring index, 0-based) so ring 0 is included in the round-robin after
+ * the first pass; the initial value of 1 merely defers it to avoid
+ * concentrating the first batch of flows on the non-hash-preferred ring.
+ *
+ * Return: next cursor value (0-based);
+ *         rdi = return_value + HAL_REO_DEST_IND_START_OFFSET
+ */
+static uint8_t
+dp_fisa_rx_get_next_rr_ring_id(uint8_t last_ring_id, uint8_t ring_map)
+{
+	uint8_t shifted;
+
+	if (!ring_map)
+		ring_map = 0xF;
+
+	shifted = ring_map >> (last_ring_id + 1);
+	if (shifted)
+		return last_ring_id + qdf_ffs(shifted);
+
+	return qdf_ffs(ring_map) - 1;
+}
+
+#ifdef WLAN_FEATURE_LATENCY_SENSITIVE_REO
+static inline
+bool dp_rx_is_routed_to_latency_sensitive_reo(uint32_t tlv_reo_dest_ind)
+{
+	return (tlv_reo_dest_ind == LSR_DEST_RING);
+}
+#else
+static inline
+bool dp_rx_is_routed_to_latency_sensitive_reo(uint32_t tlv_reo_dest_ind)
+{
+	return false;
+}
+#endif
+
+/**
+ * dp_fisa_rx_set_rr_reo_indication() - Override reo_dest_indication with
+ *   the current RR cursor value and advance the cursor.
+ * @reo_dest_indication: pointer to the rdi value to override
+ * @reo_id:              pointer to the NAPI/REO context id (0-based) to set
+ * @fisa_hdl:            FST handle containing rr_ring_id cursor
+ *
+ * Called while holding a per-ring or global FST lock so that concurrent
+ * NAPI threads advancing the cursor for different new flows see distinct
+ * ring assignments.
+ */
+static inline void
+dp_fisa_rx_set_rr_reo_indication(uint32_t *reo_dest_indication,
+				 uint8_t *reo_id,
+				 struct dp_rx_fst *fisa_hdl)
+{
+	struct dp_soc *soc =
+		cdp_soc_t_to_dp_soc(fisa_hdl->dp_ctx->cdp_soc);
+	uint8_t ring_map =
+		(uint8_t)wlan_cfg_get_reo_rings_mapping(soc->wlan_cfg_ctx);
+	uint8_t num_rx_context =
+		(uint8_t)cdp_get_num_rx_contexts(fisa_hdl->dp_ctx->cdp_soc);
+
+	if (!wlan_cfg_is_rx_rr_enabled(soc->wlan_cfg_ctx))
+		return;
+
+	/* LSR flows have already been pinned to the latency-sensitive ring;
+	 * do not overwrite their assignment with the round-robin cursor.
+	 */
+	if (dp_rx_is_routed_to_latency_sensitive_reo(*reo_dest_indication))
+		return;
+
+	*reo_dest_indication = fisa_hdl->rr_ring_id +
+				HAL_REO_DEST_IND_START_OFFSET;
+	*reo_id = fisa_hdl->rr_ring_id % num_rx_context;
+
+	dp_fisa_debug("fisa rr: reo_dest_ind %u reo_id %u ring=%u (ring_map=0x%x)",
+		      *reo_dest_indication, *reo_id, fisa_hdl->rr_ring_id,
+		      ring_map);
+
+	fisa_hdl->rr_ring_id =
+		dp_fisa_rx_get_next_rr_ring_id(fisa_hdl->rr_ring_id, ring_map);
+}
+
 #ifdef WLAN_SUPPORT_RX_FISA_HIST
 static
 void dp_fisa_record_pkt(struct dp_fisa_rx_sw_ft *fisa_flow, qdf_nbuf_t nbuf,
@@ -336,8 +435,6 @@ dp_fisa_flow_balance_build_flow_map_tbl(struct wlan_dp_psoc_context *dp_ctx,
 	qdf_spin_unlock_bh(&rx_fst->dp_rx_fst_lock);
 }
 
-#define DP_RX_HASH_START_VALUE 16
-
 /**
  * dp_fisa_update_fst_table - Update fst table for the migrated flows
  * @dp_ctx: dp context
@@ -376,10 +473,12 @@ void dp_fisa_update_fst_table(struct wlan_dp_psoc_context *dp_ctx,
 		/* Handle the case of hash based routing enabled/disabled */
 		if (flow_details->napi_id > 3)
 			sw_ft_entry->reo_dest_indication =
-						DP_RX_HASH_START_VALUE + flow_details->napi_id - 1;
+				HAL_REO_DEST_IND_START_OFFSET +
+				flow_details->napi_id - 1;
 		else
 			sw_ft_entry->reo_dest_indication =
-						DP_RX_HASH_START_VALUE + flow_details->napi_id;
+				HAL_REO_DEST_IND_START_OFFSET +
+				flow_details->napi_id;
 
 		hal_rx_flow_cmem_update_reo_dst_ind(dp_ctx->hal_soc,
 						    rx_fst->cmem_ba, flow_index,
@@ -791,7 +890,7 @@ dp_rx_fisa_add_ft_entry(struct dp_vdev *vdev,
 	uint32_t skid_count = 0, max_skid_length;
 	struct cdp_rx_flow_tuple_info rx_flow_tuple_info;
 	bool is_fst_updated = false;
-	uint32_t reo_id = QDF_NBUF_CB_RX_CTX_ID(nbuf);
+	uint8_t reo_id = QDF_NBUF_CB_RX_CTX_ID(nbuf);
 	struct hal_proto_params proto_params;
 
 	if (hal_rx_get_proto_params(fisa_hdl->dp_ctx->hal_soc, rx_tlv_hdr,
@@ -835,6 +934,12 @@ dp_rx_fisa_add_ft_entry(struct dp_vdev *vdev,
 						      fisa_hdl->dp_ctx,
 						      hashed_flow_idx);
 
+			/* Apply RR ring assignment before writing FSE so the
+			 * rdi written to DDR already reflects the RR value.
+			 */
+			dp_fisa_rx_set_rr_reo_indication(&reo_dest_indication,
+							 &reo_id,
+							 fisa_hdl);
 			/* Add HW FT entry */
 			sw_ft_entry->hw_fse =
 				dp_rx_fisa_setup_hw_fse(fisa_hdl,
@@ -1013,6 +1118,8 @@ dp_fisa_rx_delete_flow(struct dp_rx_fst *fisa_hdl,
 	sw_ft_entry = &(((struct dp_fisa_rx_sw_ft *)
 				fisa_hdl->base)[hashed_flow_idx]);
 	reo_id = sw_ft_entry->napi_id;
+	if (reo_id >= MAX_REO_DEST_RINGS)
+		return;
 
 	dp_rx_fisa_acquire_ft_lock(fisa_hdl, reo_id);
 
@@ -1025,6 +1132,8 @@ dp_fisa_rx_delete_flow(struct dp_rx_fst *fisa_hdl,
 				       flow_evict_success_code);
 	/* Clear the sw_ft_entry */
 	qdf_mem_zero(sw_ft_entry, sizeof(*sw_ft_entry));
+	/* Mark NAPI ID is invalid */
+	sw_ft_entry->napi_id = DP_INVALID_ID;
 	dp_rx_fisa_restore_pkt_hist(sw_ft_entry, &pkt_hist);
 
 	if (!elem) {
@@ -1638,7 +1747,14 @@ dp_fisa_rx_queue_fst_update_work(struct dp_rx_fst *fisa_hdl, uint32_t flow_idx,
 	elem->peer_id = QDF_NBUF_CB_RX_PEER_ID(nbuf);
 	elem->action_code = DP_FT_ADD;
 
+	/* Advance the RR cursor under dp_rx_fst_lock so concurrent NAPI
+	 * threads cannot race on rr_ring_id and produce duplicate ring
+	 * assignments (lost-update: 2->3->4->2 or 1->2->3->1 sequences).
+	 */
 	qdf_spin_lock_bh(&fisa_hdl->dp_rx_fst_lock);
+	dp_fisa_rx_set_rr_reo_indication(&elem->reo_dest_indication,
+					 &elem->reo_id,
+					 fisa_hdl);
 	qdf_list_insert_back(&fisa_hdl->fst_update_list, &elem->node);
 	qdf_spin_unlock_bh(&fisa_hdl->dp_rx_fst_lock);
 
@@ -1712,20 +1828,6 @@ dp_fisa_rx_get_sw_ft_entry(struct dp_rx_fst *fisa_hdl, qdf_nbuf_t nbuf,
 	sw_ft_entry->dp_intf = dp_fisa_rx_get_dp_intf_for_vdev(vdev);
 	return sw_ft_entry;
 }
-
-#ifdef WLAN_FEATURE_LATENCY_SENSITIVE_REO
-static inline
-bool dp_rx_is_routed_to_latency_sensitive_reo(uint32_t tlv_reo_dest_ind)
-{
-	return (tlv_reo_dest_ind == LSR_DEST_RING);
-}
-#else
-static inline
-bool dp_rx_is_routed_to_latency_sensitive_reo(uint32_t tlv_reo_dest_ind)
-{
-	return false;
-}
-#endif
 
 #if defined(DP_OFFLOAD_FRAME_WITH_SW_EXCEPTION)
 /*
@@ -2347,7 +2449,8 @@ dp_rx_fisa_flush_udp_flow(struct dp_vdev *vdev,
 	dp_fisa_debug("fisa_flow->curr_aggr %d", fisa_flow->cur_aggr);
 	linear_skb = dp_fisa_rx_linear_skb(vdev, fisa_flow->head_skb, 24000);
 	if (linear_skb) {
-		if (!vdev->osif_rx || QDF_STATUS_SUCCESS !=
+		if (qdf_unlikely(vdev->delete.pending) ||
+		    !vdev->osif_rx || QDF_STATUS_SUCCESS !=
 		    vdev->osif_rx(vdev->osif_vdev, linear_skb)) {
 			DP_STATS_INC(rx_fst, udp_flush_linear_osif_rx_fail, 1);
 			if (qdf_unlikely(qdf_trace_dp_fisa_udp_flush_stats_enabled()))
@@ -2380,7 +2483,8 @@ dp_rx_fisa_flush_udp_flow(struct dp_vdev *vdev,
 			goto out;
 		}
 
-		if (!vdev->osif_rx || QDF_STATUS_SUCCESS !=
+		if (qdf_unlikely(vdev->delete.pending) ||
+		    !vdev->osif_rx || QDF_STATUS_SUCCESS !=
 		    vdev->osif_rx(vdev->osif_vdev, fisa_flow->head_skb)) {
 			DP_STATS_INC(rx_fst, udp_flush_nonlinear_osif_rx_fail,
 				     1);
@@ -2444,7 +2548,10 @@ dp_rx_fisa_flush_tcp_flow(struct dp_vdev *vdev,
 	qdf_nbuf_set_next(fisa_flow->head_skb, NULL);
 	if (fisa_flow->last_skb)
 		qdf_nbuf_set_next(fisa_flow->last_skb, NULL);
-	vdev->osif_rx(vdev->osif_vdev, fisa_flow->head_skb);
+	if (qdf_unlikely(vdev->delete.pending || !vdev->osif_rx))
+		qdf_nbuf_free(fisa_flow->head_skb);
+	else
+		vdev->osif_rx(vdev->osif_vdev, fisa_flow->head_skb);
 
 	fisa_flow->head_skb = NULL;
 
@@ -2597,8 +2704,8 @@ static int dp_add_nbuf_to_fisa_flow(struct dp_rx_fst *fisa_hdl,
 			return FISA_AGGR_NOT_ELIGIBLE;
 		}
 
-		dp_err("REO id mismatch flow: %pK napi_id: %u nbuf: %pK reo_id: %u",
-		       fisa_flow, fisa_flow->napi_id, nbuf, napi_id);
+		dp_err_rl("REO id mismatch flow:%pK napi:%u nbuf:%pK reo:%u",
+			  fisa_flow, fisa_flow->napi_id, nbuf, napi_id);
 		DP_STATS_INC(fisa_hdl, reo_mismatch.allow_non_aggr, 1);
 		QDF_BUG(0);
 		return FISA_AGGR_NOT_ELIGIBLE;
@@ -2688,7 +2795,7 @@ static int dp_add_nbuf_to_fisa_flow(struct dp_rx_fst *fisa_hdl,
 	 * FISA_FLOW_MAX_AGGR_COUNT - 1.
 	 */
 	if (fisa_flow->cur_aggr > (FISA_FLOW_MAX_AGGR_COUNT - 1))
-		dp_err("HAL cumulative_ip_length %d", hal_cumulative_ip_len);
+		dp_err_rl("HAL cumulative_ip_length %d", hal_cumulative_ip_len);
 
 	dp_fisa_debug("hal cum_len 0x%x - napI_cumu_len 0x%x = flow_cum_len 0x%x cur_aggr %d",
 		      hal_cumulative_ip_len,
@@ -2698,12 +2805,12 @@ static int dp_add_nbuf_to_fisa_flow(struct dp_rx_fst *fisa_hdl,
 
 	if (fisa_flow->adjusted_cumulative_ip_length >
 	    FISA_FLOW_MAX_CUMULATIVE_IP_LEN) {
-		dp_err("fisa_flow %pK nbuf %pK", fisa_flow, nbuf);
-		dp_err("fisa_flow->adjusted_cumulative_ip_length %d",
-		       fisa_flow->adjusted_cumulative_ip_length);
-		dp_err("HAL cumulative_ip_length %d", hal_cumulative_ip_len);
-		dp_err("napi_flush_cumulative_ip_length %d",
-		       fisa_flow->napi_flush_cumulative_ip_length);
+		dp_err_rl("fisa_flow %pK nbuf %pK", fisa_flow, nbuf);
+		dp_err_rl("fisa_flow->adjusted_cumulative_ip_length %d",
+			  fisa_flow->adjusted_cumulative_ip_length);
+		dp_err_rl("HAL cumulative_ip_length %d", hal_cumulative_ip_len);
+		dp_err_rl("napi_flush_cumulative_ip_length %d",
+			  fisa_flow->napi_flush_cumulative_ip_length);
 		qdf_assert(0);
 	}
 
@@ -2865,6 +2972,12 @@ QDF_STATUS dp_fisa_rx(struct wlan_dp_psoc_context *dp_ctx,
 		next_nbuf = head_nbuf->next;
 		qdf_nbuf_set_next(head_nbuf, NULL);
 
+		/* WLAN_FAST_L2L_RX: flow already matched by HW FSE in
+		 * CMEM, bypass FISA aggregation for this packet.
+		 */
+		if (qdf_nbuf_get_rx_flow_idx_valid(head_nbuf))
+			goto deliver_nbuf;
+
 		/* bypass FISA check */
 		if (dp_is_nbuf_bypass_fisa(head_nbuf, vdev,
 					   dp_fisa_rx_hdl->add_tcp_flow_to_fst))
@@ -2969,7 +3082,8 @@ deliver_nbuf: /* Deliver without FISA */
 							    (uint32_t)qdf_nbuf_len(head_nbuf),
 							    (uint32_t)qdf_nbuf_get_only_data_len(head_nbuf));
 
-		if (!vdev->osif_rx || QDF_STATUS_SUCCESS !=
+		if (qdf_unlikely(vdev->delete.pending) ||
+		    !vdev->osif_rx || QDF_STATUS_SUCCESS !=
 		    vdev->osif_rx(vdev->osif_vdev, head_nbuf)) {
 			DP_STATS_INC(dp_fisa_rx_hdl, osif_rx_fail, 1);
 			if (qdf_unlikely(qdf_trace_dp_fisa_osif_rx_fail_enabled()))
@@ -3034,6 +3148,40 @@ QDF_STATUS dp_rx_fisa_flush_by_ctx_id(struct dp_soc *soc, int napi_id)
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * dp_fisa_rx_fst_purge_queued_elems_for_vdev() - Discard any pending FST
+ *  update work items in fst_update_list that reference the given vdev
+ * @fisa_hdl: handle to FISA context
+ * @vdev: dp_vdev being detached
+ *
+ * Return: None
+ */
+static void
+dp_fisa_rx_fst_purge_queued_elems_for_vdev(struct dp_rx_fst *fisa_hdl,
+					   struct dp_vdev *vdev)
+{
+	struct dp_fisa_rx_fst_update_elem *elem;
+	qdf_list_node_t *cur_node, *next_node;
+	QDF_STATUS status;
+
+	qdf_spin_lock_bh(&fisa_hdl->dp_rx_fst_lock);
+	status = qdf_list_peek_front(&fisa_hdl->fst_update_list, &cur_node);
+	while (status == QDF_STATUS_SUCCESS) {
+		elem = (struct dp_fisa_rx_fst_update_elem *)cur_node;
+		status = qdf_list_peek_next(&fisa_hdl->fst_update_list,
+					    cur_node, &next_node);
+		if (elem->vdev == vdev) {
+			dp_info("purging stale FST update elem for vdev %pK action %u",
+				vdev, elem->action_code);
+			qdf_list_remove_node(&fisa_hdl->fst_update_list,
+					     cur_node);
+			qdf_mem_free(elem);
+		}
+		cur_node = next_node;
+	}
+	qdf_spin_unlock_bh(&fisa_hdl->dp_rx_fst_lock);
+}
+
 QDF_STATUS dp_rx_fisa_flush_by_vdev_id(struct dp_soc *soc, uint8_t vdev_id)
 {
 	struct wlan_dp_psoc_context *dp_ctx = dp_get_context();
@@ -3050,6 +3198,9 @@ QDF_STATUS dp_rx_fisa_flush_by_vdev_id(struct dp_soc *soc, uint8_t vdev_id)
 		dp_err("null vdev by vdev_id %d", vdev_id);
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	if (vdev->delete.pending)
+		dp_fisa_rx_fst_purge_queued_elems_for_vdev(fisa_hdl, vdev);
 
 	for (i = 0; i < ft_size; i++) {
 		reo_id = sw_ft_entry[i].napi_id;

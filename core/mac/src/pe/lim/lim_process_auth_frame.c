@@ -50,6 +50,8 @@
 #include "wlan_nan_api_i.h"
 #include <utils_mlo.h>
 #include "lim_session_utils.h"
+#include "wlan_p2p_api.h"
+
 /**
  * is_auth_valid
  *
@@ -347,6 +349,7 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 	auth_node->seq_num = ((mac_hdr->seqControl.seqNumHi << 4) |
 			      (mac_hdr->seqControl.seqNumLo));
 	auth_node->timestamp = qdf_mc_timer_get_system_ticks();
+	auth_node->vdev_id = pe_session->vdev_id;
 
 	auth_node->fils_info = qdf_mem_malloc(sizeof(struct pe_fils_session));
 	fils_info = auth_node->fils_info;
@@ -355,6 +358,15 @@ lim_process_fils_auth_req_frame(struct mac_context *mac_ctx,
 		lim_release_pre_auth_node(mac_ctx, auth_node);
 		return;
 	}
+	fils_info->keyname_nai_data = NULL;
+	fils_info->fils_erp_reauth_pkt = NULL;
+	fils_info->fils_rrk = NULL;
+	fils_info->fils_rik = NULL;
+	fils_info->fils_eap_finish_pkt = NULL;
+	fils_info->fils_rmsk = NULL;
+	fils_info->fils_pmk = NULL;
+	fils_info->auth_info.keyname = NULL;
+	fils_info->auth_info.domain_name = NULL;
 
 	lim_add_pre_auth_node(mac_ctx, auth_node);
 
@@ -485,7 +497,7 @@ void lim_sae_auth_cleanup_retry(struct mac_context *mac_ctx,
 #define SAE_AUTH_SEQ_OFFSET 1
 
 /**
- * lim_is_sae_auth_algo_match()- Match SAE auth seq in queued SAE auth and
+ * lim_is_external_auth_algo_match()- Match SAE auth seq in queued SAE auth and
  * SAE auth rx frame
  * @queued_frame: Pointer to queued SAE auth retry frame
  * @q_len: length of queued sae auth retry frame
@@ -493,8 +505,9 @@ void lim_sae_auth_cleanup_retry(struct mac_context *mac_ctx,
  *
  * Return: True if SAE auth seq is matched else false
  */
-static bool lim_is_sae_auth_algo_match(uint8_t *queued_frame, uint16_t q_len,
-				       uint8_t *rx_pkt_info)
+static bool
+lim_is_external_auth_algo_match(uint8_t *queued_frame, uint16_t q_len,
+				uint8_t *rx_pkt_info)
 {
 	tpSirMacMgmtHdr qmac_hdr = (tpSirMacMgmtHdr)queued_frame;
 	uint16_t *rxbody_ptr, *qbody_ptr, rxframe_len, min_len;
@@ -634,12 +647,13 @@ static void lim_get_sta_mld_address(struct wlan_objmgr_vdev *vdev,
  * @mac_ctx: Pointer to mac context
  * @vdev: vdev
  * @mac_hdr: Pointer to MAC management header
+ * @is_tx: Conversion is required for TX frame or RX frame
  *
  * Return: void
  */
-static QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
-						 struct wlan_objmgr_vdev *vdev,
-						 tpSirMacMgmtHdr mac_hdr)
+QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
+					  struct wlan_objmgr_vdev *vdev,
+					  tpSirMacMgmtHdr mac_hdr, bool is_tx)
 {
 	struct qdf_mac_addr *self_mld_addr;
 	struct tLimPreAuthNode *pre_auth_node;
@@ -686,8 +700,13 @@ static QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
 				return status;
 		}
 
-		qdf_mem_copy(mac_hdr->sa, peer_mld_addr.bytes,
-			     QDF_MAC_ADDR_SIZE);
+		if (is_tx)
+			qdf_copy_macaddr((struct qdf_mac_addr *)mac_hdr->da,
+					 &peer_mld_addr);
+		else
+			qdf_copy_macaddr((struct qdf_mac_addr *)mac_hdr->sa,
+					 &peer_mld_addr);
+
 		qdf_mem_copy(mac_hdr->bssId, peer_mld_addr.bytes,
 			     QDF_MAC_ADDR_SIZE);
 		break;
@@ -695,7 +714,12 @@ static QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
 		return QDF_STATUS_SUCCESS;
 	}
 
-	qdf_mem_copy(mac_hdr->da, self_mld_addr->bytes, QDF_MAC_ADDR_SIZE);
+	if (is_tx)
+		qdf_copy_macaddr((struct qdf_mac_addr *)mac_hdr->sa,
+				 self_mld_addr);
+	else
+		qdf_copy_macaddr((struct qdf_mac_addr *)mac_hdr->da,
+				 self_mld_addr);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -704,13 +728,6 @@ static void lim_get_sta_mld_address(struct wlan_objmgr_vdev *vdev,
 				    uint8_t *body_ptr, uint32_t frame_len,
 				    struct qdf_mac_addr *peer_mld)
 {
-}
-
-static QDF_STATUS lim_update_link_to_mld_address(struct mac_context *mac_ctx,
-						 struct wlan_objmgr_vdev *vdev,
-						 tpSirMacMgmtHdr mac_hdr)
-{
-	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -789,8 +806,9 @@ lim_check_and_trigger_pmf_sta_deletion(struct mac_context *mac,
  *
  * Return: None
  */
-static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
-		uint8_t *rx_pkt_info, struct pe_session *pe_session)
+static void
+lim_process_sae_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
+			   struct pe_session *pe_session)
 {
 	tpSirMacMgmtHdr mac_hdr;
 	uint32_t frame_len;
@@ -819,7 +837,7 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 			QDF_MAC_ADDR_REF(mac_hdr->sa));
 
 	if (LIM_IS_STA_ROLE(pe_session) &&
-	    pe_session->limMlmState != eLIM_MLM_WT_SAE_AUTH_STATE)
+	    pe_session->limMlmState != eLIM_MLM_WT_EXTERNAL_AUTH_STATE)
 		pe_err("SAE auth response for STA in unexpected state %x",
 		       pe_session->limMlmState);
 
@@ -837,7 +855,7 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 		 */
 		pre_auth_node = lim_search_pre_auth_list(mac_ctx, mac_hdr->sa);
 		if (!pre_auth_node ||
-		    (pre_auth_node->mlmState != eLIM_MLM_WT_SAE_AUTH_STATE)) {
+		    (pre_auth_node->mlmState != eLIM_MLM_WT_EXTERNAL_AUTH_STATE)) {
 			if (pre_auth_node) {
 				pe_debug("Delete existing preauth node for SAE peer in state: %u "
 					 QDF_MAC_ADDR_FMT,
@@ -863,7 +881,7 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 			lim_get_sta_mld_address(pe_session->vdev, body_ptr,
 						frame_len, &peer_mld);
 			lim_external_auth_add_pre_auth_node(mac_ctx, mac_hdr,
-						eLIM_MLM_WT_SAE_AUTH_STATE,
+						eLIM_MLM_WT_EXTERNAL_AUTH_STATE,
 						&peer_mld);
 		} else {
 			/* case: when SAP receives Auth SAE 3rd frame with
@@ -872,7 +890,7 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 			 */
 			status = lim_update_link_to_mld_address(mac_ctx,
 								pe_session->vdev,
-								mac_hdr);
+								mac_hdr, false);
 			if (QDF_IS_STATUS_ERROR(status)) {
 				pe_debug("SAE address conversion failure with status:%d",
 					 status);
@@ -884,9 +902,9 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 	sae_retry = mlme_get_sae_auth_retry(pe_session->vdev);
 	if (LIM_IS_STA_ROLE(pe_session) && sae_retry &&
 	    sae_retry->sae_auth.ptr) {
-		if (lim_is_sae_auth_algo_match(sae_retry->sae_auth.ptr,
-					       sae_retry->sae_auth.len,
-					       rx_pkt_info))
+		if (lim_is_external_auth_algo_match(sae_retry->sae_auth.ptr,
+						    sae_retry->sae_auth.len,
+						    rx_pkt_info))
 			lim_sae_auth_cleanup_retry(mac_ctx,
 						   pe_session->vdev_id);
 	}
@@ -911,7 +929,7 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 
 		status = lim_update_link_to_mld_address(mac_ctx,
 							pe_session->vdev,
-							mac_hdr);
+							mac_hdr, false);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			pe_debug("vdev:%d STA SAE address conversion failed status:%d",
 				 pe_session->vdev_id, status);
@@ -928,8 +946,9 @@ static void lim_process_sae_auth_frame(struct mac_context *mac_ctx,
 				    rx_flags);
 }
 #else
-static inline void  lim_process_sae_auth_frame(struct mac_context *mac_ctx,
-		uint8_t *rx_pkt_info, struct pe_session *pe_session)
+static inline void
+lim_process_sae_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
+			   struct pe_session *pe_session)
 {}
 #endif
 
@@ -1032,6 +1051,111 @@ lim_process_pasn_auth_frame(struct mac_context *mac_ctx,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef WLAN_FEATURE_11BI_SECURITY
+/**
+ * lim_process_eppke_auth_frame()- Process EPPKE authentication frame
+ * @mac_ctx: MAC context
+ * @pe_session: PE session
+ * @rx_pkt_info: Rx packet
+ *
+ * Return: None
+ */
+static void lim_process_eppke_auth_frame(struct mac_context *mac_ctx,
+					 struct pe_session *pe_session,
+					 uint8_t *rx_pkt_info)
+{
+	tpSirMacMgmtHdr mac_hdr;
+	uint32_t frame_len;
+	uint8_t *body_ptr;
+	enum rxmgmt_flags rx_flags = RXMGMT_FLAG_NONE;
+	struct sae_auth_retry *sae_retry;
+	uint16_t auth_seq = 0, status_code = 0, auth_algo;
+	QDF_STATUS status;
+
+	mac_hdr = WMA_GET_RX_MAC_HEADER(rx_pkt_info);
+	body_ptr = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
+	frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
+
+	if (frame_len < sizeof(uint16_t)) {
+		pe_err("vdev:%d EPPKE auth frame too short: %u",
+		       pe_session->vdev_id, frame_len);
+		return;
+	}
+
+	auth_algo = *(uint16_t *)body_ptr;
+	if (frame_len >= (SAE_AUTH_STATUS_CODE_OFFSET + 2)) {
+		auth_seq = *(uint16_t *)(body_ptr + SAE_AUTH_SEQ_NUM_OFFSET);
+		status_code =
+			*(uint16_t *)(body_ptr + SAE_AUTH_STATUS_CODE_OFFSET);
+	}
+
+	pe_nofl_rl_info("vdev:%d EPPKE Auth RX type %d subtype %d trans_seq_num:%d from "
+			QDF_MAC_ADDR_FMT,
+			pe_session->vdev_id, mac_hdr->fc.type,
+			mac_hdr->fc.subType, auth_seq,
+			QDF_MAC_ADDR_REF(mac_hdr->sa));
+
+	if (LIM_IS_STA_ROLE(pe_session) &&
+	    pe_session->limMlmState != eLIM_MLM_WT_EXTERNAL_AUTH_STATE)
+		pe_err("vdev:%d EPPKE auth response for STA in unexpected state %x",
+		       pe_session->vdev_id, pe_session->limMlmState);
+
+	sae_retry = mlme_get_sae_auth_retry(pe_session->vdev);
+	if (LIM_IS_STA_ROLE(pe_session) && sae_retry &&
+	    sae_retry->sae_auth.ptr &&
+	    lim_is_external_auth_algo_match(sae_retry->sae_auth.ptr,
+					    sae_retry->sae_auth.len,
+					    rx_pkt_info))
+		lim_sae_auth_cleanup_retry(mac_ctx, pe_session->vdev_id);
+
+	if (LIM_IS_STA_ROLE(pe_session)) {
+		/*
+		 * Cache the connectivity event with link address.
+		 * So call the Connectivity logging API before address
+		 * translation while forwarding the frame to userspace.
+		 */
+		wlan_connectivity_mgmt_event(
+				mac_ctx->psoc,
+				(struct wlan_frame_hdr *)mac_hdr,
+				pe_session->vdev_id, status_code, 0,
+				WMA_GET_RX_RSSI_NORMALIZED(rx_pkt_info),
+				auth_algo, auth_seq, auth_seq, 0,
+				WLAN_AUTH_RESP);
+
+		lim_cp_stats_cstats_log_auth_evt(pe_session, CSTATS_DIR_RX,
+						 auth_algo, auth_seq,
+						 status_code);
+
+		status = lim_update_link_to_mld_address(mac_ctx,
+							pe_session->vdev,
+							mac_hdr, false);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			pe_debug("vdev:%d STA SAE address conversion failed status:%d",
+				 pe_session->vdev_id, status);
+			return;
+		}
+	} else {
+		pe_debug("vdev:%d EPPKE auth on non-STA role, dropping",
+			 pe_session->vdev_id);
+		return;
+	}
+
+	lim_send_sme_mgmt_frame_ind(mac_ctx, mac_hdr->fc.subType,
+				    (uint8_t *)mac_hdr,
+				    frame_len + sizeof(tSirMacMgmtHdr),
+				    pe_session->vdev_id,
+				    WMA_GET_RX_FREQ(rx_pkt_info),
+				    WMA_GET_RX_RSSI_NORMALIZED(rx_pkt_info),
+				    rx_flags);
+}
+#else
+static inline
+void lim_process_eppke_auth_frame(struct mac_context *mac_ctx,
+				  struct pe_session *pe_session,
+				  uint8_t *rx_pkt_info)
+{}
+#endif
 
 static void lim_process_auth_frame_type1(struct mac_context *mac_ctx,
 		tpSirMacMgmtHdr mac_hdr,
@@ -1834,6 +1958,36 @@ lim_process_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 		return;
 	}
 
+	body_ptr = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
+
+	if (frame_len < 2) {
+		pe_err("invalid frame len: %d", frame_len);
+		return;
+	}
+	auth_alg = *(uint16_t *) body_ptr;
+
+	/* If this STA is already associated but the 4-way handshake (key
+         * installation) has not completed yet, drop this new Auth frame
+         * instead of restarting authentication in the middle of an ongoing
+         * key exchange.
+         */
+	if (LIM_IS_AP_ROLE(pe_session)) {
+		tpDphHashNode sta_ds;
+		uint16_t aid;
+
+		sta_ds = dph_lookup_hash_entry(mac_ctx, mac_hdr->sa,
+					&aid, &pe_session->dph.dphHashTable);
+		if (sta_ds && auth_alg == eSIR_AUTH_TYPE_SAE &&
+		    sta_ds->mlmStaContext.mlmState ==
+		    eLIM_MLM_LINK_ESTABLISHED_STATE &&
+		    !wlan_peer_is_key_installed(mac_ctx->psoc, mac_hdr->sa)) {
+			pe_debug("vdev %d STA " QDF_MAC_ADDR_FMT " 4-way handshake in progress, drop auth frame",
+				 pe_session->vdev_id,
+				 QDF_MAC_ADDR_REF(mac_hdr->sa));
+			return;
+		}
+	}
+
 	curr_seq_num = (mac_hdr->seqControl.seqNumHi << 4) |
 		(mac_hdr->seqControl.seqNumLo);
 
@@ -1869,14 +2023,6 @@ lim_process_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 	/* save seq number and mac_addr in pe_session */
 	pe_session->prev_auth_seq_num = curr_seq_num;
 	qdf_mem_copy(pe_session->prev_auth_mac_addr, mac_hdr->sa, ETH_ALEN);
-
-	body_ptr = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
-
-	if (frame_len < 2) {
-		pe_err("invalid frame len: %d", frame_len);
-		return;
-	}
-	auth_alg = *(uint16_t *) body_ptr;
 
 	pe_nofl_rl_info("Auth RX: vdev %d sys role %d lim_state %d from " QDF_MAC_ADDR_FMT " rssi %d auth_alg %d seq %d",
 			pe_session->vdev_id, GET_LIM_BSS_TYPE(pe_session),
@@ -2130,6 +2276,10 @@ lim_process_auth_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 		lim_process_pasn_auth_frame(mac_ctx, pe_session->vdev_id,
 					    rx_pkt_info);
 		goto free;
+	} else if (auth_alg == eSIR_AUTH_TYPE_EPPKE ||
+		   auth_alg == eSIR_AUTH_TYPE_8021X_IN_AUTH) {
+		lim_process_eppke_auth_frame(mac_ctx, pe_session, rx_pkt_info);
+		goto free;
 	} else if (auth_alg == eSIR_FT_AUTH && LIM_IS_AP_ROLE(pe_session)) {
 		pe_debug("Auth Frame auth_alg  eSIR_FT_AUTH");
 			lim_process_ft_auth_frame(mac_ctx,
@@ -2266,8 +2416,8 @@ free:
 }
 
 /**
- * lim_process_sae_preauth_frame() - Send the WPA3 preauth SAE frame received
- * to the user space.
+ * lim_process_external_preauth_frame() - Send the WPA3 preauth SAE frame
+ * received to the user space.
  * @mac: Global mac context
  * @rx_pkt: Received auth packet
  *
@@ -2276,8 +2426,8 @@ free:
  *
  * Return: True if auth algo is SAE else false
  */
-static
-bool lim_process_sae_preauth_frame(struct mac_context *mac, uint8_t *rx_pkt)
+static bool
+lim_process_external_preauth_frame(struct mac_context *mac, uint8_t *rx_pkt)
 {
 	tpSirMacMgmtHdr dot11_hdr;
 	tSirMacMgmtHdr original_hdr;
@@ -2298,7 +2448,9 @@ bool lim_process_sae_preauth_frame(struct mac_context *mac, uint8_t *rx_pkt)
 	}
 
 	auth_alg = *(uint16_t *)frm_body;
-	if (auth_alg != eSIR_AUTH_TYPE_SAE)
+	if (auth_alg != eSIR_AUTH_TYPE_SAE &&
+	    auth_alg != eSIR_AUTH_TYPE_EPPKE &&
+	    auth_alg != eSIR_AUTH_TYPE_8021X_IN_AUTH)
 		return false;
 
 	if (frm_len >= (SAE_AUTH_STATUS_CODE_OFFSET + 2)) {
@@ -2308,10 +2460,12 @@ bool lim_process_sae_preauth_frame(struct mac_context *mac, uint8_t *rx_pkt)
 			*(uint16_t *)(frm_body + SAE_AUTH_STATUS_CODE_OFFSET);
 	}
 
-	pe_debug("LFR3: SAE auth frame: seq_ctrl:0x%X auth_transaction_num:%d",
+	pe_debug("LFR3: Roam external auth frame: algo:%d seq_ctrl:0x%X auth_transaction_num:%d",
+		 auth_alg,
 		 ((dot11_hdr->seqControl.seqNumHi << 8) |
 		  (dot11_hdr->seqControl.seqNumLo << 4) |
-		  (dot11_hdr->seqControl.fragNum)), *(uint16_t *)(frm_body + 2));
+		  (dot11_hdr->seqControl.fragNum)),
+		 *(uint16_t *)(frm_body + 2));
 
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(mac->pdev);
 	vdev = wlan_objmgr_get_vdev_by_macaddr_from_psoc(mac->psoc, pdev_id,
@@ -2328,7 +2482,7 @@ bool lim_process_sae_preauth_frame(struct mac_context *mac, uint8_t *rx_pkt)
 
 	vdev_id = wlan_vdev_get_id(vdev);
 	lim_sae_auth_cleanup_retry(mac, vdev_id);
-	status = lim_update_link_to_mld_address(mac, vdev, dot11_hdr);
+	status = lim_update_link_to_mld_address(mac, vdev, dot11_hdr, false);
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		pe_err("vdev:%d dropping auth frame BSSID: " QDF_MAC_ADDR_FMT ", SAE address conversion failure",
@@ -2459,7 +2613,7 @@ QDF_STATUS lim_process_auth_frame_no_session(struct mac_context *mac,
 	tSirMacAuthFrameBody *rx_auth_frame;
 	QDF_STATUS ret_status = QDF_STATUS_E_FAILURE;
 	int i;
-	bool sae_auth_frame;
+	bool external_auth_frame;
 
 	mac_hdr = WMA_GET_RX_MAC_HEADER(pBd);
 	pBody = WMA_GET_RX_MPDU_DATA(pBd);
@@ -2491,8 +2645,8 @@ QDF_STATUS lim_process_auth_frame_no_session(struct mac_context *mac,
 			pe_session = &mac->lim.gpSession[i];
 	}
 
-	sae_auth_frame = lim_process_sae_preauth_frame(mac, pBd);
-	if (sae_auth_frame) {
+	external_auth_frame = lim_process_external_preauth_frame(mac, pBd);
+	if (external_auth_frame) {
 		lim_process_ft_sae_auth_frame(mac, pe_session, pBody, frameLen);
 		return QDF_STATUS_SUCCESS;
 	}
@@ -2509,8 +2663,14 @@ QDF_STATUS lim_process_auth_frame_no_session(struct mac_context *mac,
 							mac_hdr->bssId,
 							WLAN_MGMT_RX_ID);
 			if (vdev_id == WLAN_UMAC_VDEV_ID_MAX) {
-				pe_err("NAN vdev_id not found");
-				return QDF_STATUS_E_FAILURE;
+				pe_debug("vdev_id not found");
+				/*
+				 * If the mac address based vdev lookup fails,
+				 * this could be PASN frame for USD ranging.
+				 * Forward the frame to userspace in any
+				 * available interface.
+				 */
+				vdev_id = SME_SESSION_ID_ANY;
 			}
 		}
 

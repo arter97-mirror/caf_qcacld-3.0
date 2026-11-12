@@ -439,6 +439,9 @@ typedef struct sSirAssocReq {
 #ifdef WLAN_FEATURE_11BN
 	struct wlan_uhr_cap_info uhr_cap_ie;
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+	struct wlan_smd_ie smd_ie;
+#endif
 } tSirAssocReq, *tpSirAssocReq;
 
 #define FTIE_SUBELEM_R1KH_ID 1
@@ -565,6 +568,13 @@ typedef struct sSirAssocRsp {
 #ifdef WLAN_FEATURE_11BN
 	struct wlan_uhr_op_ie uhr_op_ie;
 	struct wlan_uhr_cap_info uhr_cap_ie;
+	struct wlan_npca_caps npca_cap_info;
+#endif
+#ifdef WLAN_FEATURE_11BN_SMD
+	struct wlan_smd_ie smd_ie;
+#endif
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	tDot11fIEsecurity_profile security_profile;
 #endif
 } tSirAssocRsp, *tpSirAssocRsp;
 
@@ -911,7 +921,8 @@ populate_dot11f_tx_power_env(struct mac_context *mac,
 			     struct pe_session *session,
 			     tDot11fIEtransmit_power_env *pDot11f,
 			     enum phy_ch_width ch_width, uint32_t chan_freq,
-			     uint16_t *num_tpe, bool is_ch_switch);
+			     uint16_t *num_tpe, bool is_ch_switch,
+			     bool set_gvp_tx_power);
 
 /* / Populate a tDot11fIEChannelSwitchWrapper */
 void
@@ -1350,6 +1361,22 @@ void lim_extract_ht_caps_txrx_nss(uint8_t *mcs_set, uint8_t *tx_nss,
  */
 void lim_update_dot11f_vht_caps_for_nss(tDot11fIEVHTCaps *vht_cap,
 					uint8_t tx_nss, uint8_t rx_nss);
+
+/**
+ * lim_sym_dot11f_vht_mcs_nss() - Symmetrize VHT MCS-NSS to max of Tx/Rx
+ * @vht_cap: Pointer to VHT capabilities IE to update in-place
+ * @tx_nss: Number of Spatial Streams for TX
+ * @rx_nss: Number of Spatial Streams for RX
+ *
+ * Copies the MCS map and data rate of the higher-NSS direction onto the
+ * lower-NSS direction so both Tx and Rx advertise the same (max) NSS.
+ * Unlike lim_update_dot11f_vht_caps_for_nss(), this does not use |= so
+ * it can restore streams that were previously disabled.
+ *
+ * Return: None
+ */
+void lim_sym_dot11f_vht_mcs_nss(tDot11fIEVHTCaps *vht_cap,
+				uint8_t tx_nss, uint8_t rx_nss);
 
 /**
  * lim_extract_vht_caps_txrx_nss() - API to extract Tx/Rx NSS from VHT caps
@@ -2262,22 +2289,31 @@ void populate_dot11f_ecsa_param_set_for_ll_sap(
 }
 #endif
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+void
+sir_copy_assoc_rsp_security_profile(tDot11fAssocResponse *ar,
+				    tpSirAssocRsp pAssocRsp);
+#else
+static inline void
+sir_copy_assoc_rsp_security_profile(tDot11fAssocResponse *ar,
+				    tpSirAssocRsp pAssocRsp)
+{
+}
+#endif
+
 #ifdef WLAN_FEATURE_11BN
 void
 sir_convert_assoc_resp_frame2_uhr_op_struct(uint8_t *frame,
 					    uint32_t frame_len,
-					    tDot11fAssocResponse *ar,
 					    tpSirAssocRsp p_assoc_rsp);
 
 void
 sir_convert_probe_frame2_uhr_op_struct(uint8_t *pframe,
 				       uint32_t nframe,
-				       tDot11fProbeResponse *pr,
 				       tpSirProbeRespBeacon p_probe_resp);
 
 void
 sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
-					tDot11fBeacon *bcn_frm,
 					tpSirProbeRespBeacon bcn_struct);
 
 QDF_STATUS
@@ -2288,25 +2324,21 @@ lim_unpack_ieee80211_uhr_op_payload(uint8_t *uhr_op_payload,
 void
 sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 					     uint32_t frame_len,
-					     tDot11fAssocResponse *ar,
 					     tpSirAssocRsp p_assoc_rsp);
 
 void
 sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 					    uint32_t nframe,
-					    tDot11fAssocRequest *ar,
 					    tpSirAssocReq p_assoc_req);
 
 void
 sir_convert_probe_frame2_uhr_cap_struct(uint8_t *pframe,
 					uint32_t nframe,
-					tDot11fProbeResponse *pr,
 					tpSirProbeRespBeacon p_probe_resp);
 #else
 static inline void
 sir_convert_assoc_resp_frame2_uhr_op_struct(uint8_t *frame,
 					    uint32_t frame_len,
-					    tDot11fAssocResponse *ar,
 					    tpSirAssocRsp p_assoc_rsp)
 {
 }
@@ -2314,14 +2346,12 @@ sir_convert_assoc_resp_frame2_uhr_op_struct(uint8_t *frame,
 static inline void
 sir_convert_probe_frame2_uhr_op_struct(uint8_t *pframe,
 				       uint32_t nframe,
-				       tDot11fProbeResponse *pr,
 				       tpSirProbeRespBeacon p_probe_resp)
 {
 }
 
 static inline void
 sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
-					tDot11fBeacon *bcn_frm,
 					tpSirProbeRespBeacon bcn_struct)
 {
 }
@@ -2329,7 +2359,6 @@ sir_convert_beacon_frame2_uhr_op_struct(uint8_t *pframe, uint32_t nframe,
 static inline void
 sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 					     uint32_t frame_len,
-					     tDot11fAssocResponse *ar,
 					     tpSirAssocRsp p_assoc_rsp)
 {
 }
@@ -2337,7 +2366,6 @@ sir_convert_assoc_resp_frame2_uhr_cap_struct(uint8_t *frame,
 static inline void
 sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 					    uint32_t nframe,
-					    tDot11fAssocRequest *ar,
 					    tpSirAssocReq p_assoc_req)
 {
 }
@@ -2345,9 +2373,79 @@ sir_convert_assoc_req_frame2_uhr_cap_struct(uint8_t *pframe,
 static inline void
 sir_convert_probe_frame2_uhr_cap_struct(uint8_t *pframe,
 					uint32_t nframe,
-					tDot11fProbeResponse *pr,
 					tpSirProbeRespBeacon p_probe_resp)
 {
 }
 #endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * populate_smd_bss_transition_params() - Populate SMD BSS Transition Params IE
+ * @session: PE session
+ * @req: Link reconfiguration request
+ * @ie_buf: Buffer to write IE
+ * @ie_len: Length of IE written
+ *
+ * This function populates the SMD BSS Transition Parameters element
+ * for ST Preparation Request (Type=0) as defined in IEEE 802.11bn
+ * Section 9.4.2.357
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+populate_smd_bss_transition_params(
+	struct pe_session *session,
+	struct mlo_link_recfg_state_req *req,
+	uint8_t *ie_buf,
+	uint16_t *ie_len);
+
+/**
+ * populate_rv_mlo_ie_smd() - populate Reconfig MLO IE for SMD roaming
+ * @vdev: Pointer to vdev
+ * @session: Pointer to pe session
+ * @req: Pointer to MLO Reconfig request
+ *
+ * Populate the Reconfig MLO IE for SMD roaming in UHR Link Reconfig
+ * ST Preparation Request frame (Type=0). This function builds the
+ * Reconfig Multi-Link element with SMD-specific parameters including
+ * BSS Transition Parameters.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS populate_rv_mlo_ie_smd(struct wlan_objmgr_vdev *vdev,
+				  struct pe_session *session,
+				  struct mlo_link_recfg_state_req *req);
+
+QDF_STATUS
+lim_unpack_ieee80211_uhr_link_reconfig_req_payload(
+	uint8_t *frame, uint32_t frame_len,
+	struct wlan_uhr_link_reconfig_req *req);
+
+/**
+ * lim_unpack_ieee80211_smd_payload() - Unpack SMD IE payload
+ * @smd_ie: Pointer to SMD IE
+ * @ie_len: IE length
+ * @smd: Output structure for parsed SMD IE
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+QDF_STATUS
+lim_unpack_ieee80211_smd_payload(uint8_t *smd_ie, qdf_size_t ie_len,
+				 struct wlan_smd_ie *smd);
+#else
+static inline QDF_STATUS
+lim_unpack_ieee80211_uhr_link_reconfig_req_payload(
+	uint8_t *frame, uint32_t frame_len,
+	void *req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+lim_unpack_ieee80211_smd_payload(uint8_t *smd_ie, qdf_size_t ie_len,
+				 void *smd)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 #endif /* __PARSE_H__ */

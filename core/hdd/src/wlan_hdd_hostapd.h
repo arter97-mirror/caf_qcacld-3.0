@@ -228,6 +228,19 @@ wlan_get_ap_prefer_conc_ch_params(
 		struct ch_params *ch_params);
 
 /**
+ * hdd_chan_change_started_notify() - Notify channel switch started to
+ * userspace
+ * @link_info: pointer to link_info
+ * @freq: channel frequency
+ * @ch_params: channel params
+ *
+ * Return: None
+ */
+void hdd_chan_change_started_notify(struct wlan_hdd_link_info *link_info,
+				    qdf_freq_t freq,
+				    struct ch_params *ch_params);
+
+/**
  * hdd_get_ap_6ghz_capable() - Get ap vdev 6ghz capable flags
  * @psoc: PSOC object information
  * @vdev_id: vdev id
@@ -346,18 +359,6 @@ bool hdd_sap_create_ctx(struct wlan_hdd_link_info *link_info);
  * Return: true or false based on overall success or failure
  */
 bool hdd_sap_destroy_ctx(struct wlan_hdd_link_info *link_info);
-/**
- * hdd_sap_destroy_ctx_all() - Wrapper API to destroy all SAP context
- * @hdd_ctx: pointer to HDD context
- * @is_ssr: true if SSR is in progress
- *
- * This wrapper API can be called to destroy all the sap context.
- * if is_ssr is true, it will return as sap_ctx will be used when
- * restart sap.
- *
- * Return: none
- */
-void hdd_sap_destroy_ctx_all(struct hdd_context *hdd_ctx, bool is_ssr);
 
 /**
  * hdd_hostapd_stop_no_trans() - hdd stop function for hostapd interface
@@ -415,11 +416,20 @@ static inline QDF_STATUS hdd_get_sap_ht2040_mode(
  * @wiphy: Pointer to wiphy
  * @dev: Pointer to netdev
  * @link_id: Link id for which this stop_ap is received.
+ * @settings: (CONFIG_ML_RECONFIG_SINGLE_WIPHY only) AP settings for the
+ *            reconfigure link removal path — unused by qcacld but present
+ *            to match cfg80211_ops.stop_ap slot signature.
  *
  * Return: zero for success non-zero for failure
  */
+#ifdef CONFIG_ML_RECONFIG_SINGLE_WIPHY
+int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+			      unsigned int link_id,
+			      struct cfg80211_ap_settings *settings);
+#else
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
 			      unsigned int link_id);
+#endif
 #else
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
 			      struct net_device *dev);
@@ -798,6 +808,21 @@ static inline void hdd_fils_hlp_workqueue_init(struct hdd_context *hdd_ctx)
 	INIT_WORK(&hdd_ctx->hlp_processing_work,
 		  hdd_hlp_work_queue);
 }
+
+/**
+ * hdd_send_hlp_data() - Send FILS HLP data to network stack
+ * @vdev_id: vdev id
+ * @hlp_data: Pointer to HLP data buffer
+ * @hlp_data_len: Length of HLP data
+ * @src_mac: Source MAC address
+ * @dst_mac: Destination MAC address
+ *
+ * Return: None
+ */
+void hdd_send_hlp_data(uint8_t vdev_id, uint8_t *hlp_data,
+		       uint16_t hlp_data_len, struct qdf_mac_addr *src_mac,
+		       struct qdf_mac_addr *dst_mac);
+
 #else
 static inline void hdd_fils_hlp_init(struct hdd_context *hdd_ctx)
 {}
@@ -810,6 +835,12 @@ static inline void hdd_fils_hlp_rx(uint8_t vdev_id, hdd_cb_handle ctx,
 {}
 
 static inline void hdd_fils_hlp_workqueue_init(struct hdd_context *hdd_ctx)
+{}
+
+static inline void hdd_send_hlp_data(uint8_t vdev_id, uint8_t *hlp_data,
+				     uint16_t hlp_data_len,
+				     struct qdf_mac_addr *src_mac,
+				     struct qdf_mac_addr *dst_mac)
 {}
 #endif
 

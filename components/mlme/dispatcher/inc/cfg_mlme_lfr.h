@@ -1628,7 +1628,7 @@ enum roam_bg_scan {
 
 /*
  * <ini>
- * gNeighborLookupThreshold/RoamRSSI_Trigger - Set neighbor lookup rssi
+ * gNeighborLookupThreshold/RoamRSSI_Trigger/RoamRSSI_2G_Trigger - Set neighbor lookup rssi
  * threshold
  * @Min: -100
  * @Max: -50
@@ -1645,12 +1645,63 @@ enum roam_bg_scan {
  * </ini>
  */
 #define CFG_LFR_NEIGHBOR_LOOKUP_RSSI_THRESHOLD CFG_INI_INT( \
-	"gNeighborLookupThreshold RoamRSSI_Trigger", \
+	"gNeighborLookupThreshold RoamRSSI_Trigger RoamRSSI_2G_Trigger", \
 	RoamRSSI_Trigger_min, \
 	RoamRSSI_Trigger_max, \
 	RoamRSSI_Trigger_default, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Neighbor lookup rssi threshold")
+
+
+/*
+ * <ini>
+ * gNeighborLookupThreshold5ghz/RoamRSSI_5G_Trigger - Set neighbor lookup rssi threshold for 5GHz
+ * @Min: -100
+ * @Max: -50
+ * @Default: -76
+ *
+ * This is used to set the RSSI threshold for neighbor lookup in 5GHz band.
+ *
+ * Related: None
+ *
+ * Supported Feature: LFR Scan
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_NEIGHBOR_LOOKUP_RSSI_THRESHOLD_5GHZ CFG_INI_INT( \
+	"gNeighborLookupThreshold5ghz RoamRSSI_5G_Trigger", \
+	RoamRSSI_Trigger_min, \
+	RoamRSSI_Trigger_max, \
+	RoamRSSI_Trigger_default, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Neighbor lookup rssi threshold for 5GHz")
+
+/*
+ * <ini>
+ * gNeighborLookupThreshold6ghz/RoamRSSI_6G_Trigger - Set neighbor lookup rssi threshold for 6GHz
+ * @Min: -100
+ * @Max: -50
+ * @Default: -76
+ *
+ * This is used to set the RSSI threshold for neighbor lookup in 6GHz band.
+ *
+ * Related: None
+ *
+ * Supported Feature: LFR Scan
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_NEIGHBOR_LOOKUP_RSSI_THRESHOLD_6GHZ CFG_INI_INT( \
+	"gNeighborLookupThreshold6ghz RoamRSSI_6G_Trigger", \
+	RoamRSSI_Trigger_min, \
+	RoamRSSI_Trigger_max, \
+	RoamRSSI_Trigger_default, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Neighbor lookup rssi threshold for 6GHz")
 
 /*
  * <ini>
@@ -2164,6 +2215,107 @@ enum roam_bg_scan {
 	-30, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Upper bound after which 5GHz scan")
+
+/*
+ * <ini>
+ * hbr_periodic_scan_enable - Enable periodic High-Band Roaming scan
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to enable periodic scanning for High-Band Roaming (HBR).
+ * Only enabled for pixel devices.
+ *
+ * Related: None
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_HBR_PERIODIC_SCAN_ENABLE CFG_INI_BOOL( \
+	"hbr_periodic_scan_enable", \
+	0, \
+	"Enable periodic High-Band Roaming scan")
+
+/*
+ * <ini>
+ * hbr_periodic_rssi_delta - RSSI delta for HBR periodic scan trigger
+ * @Min: 0
+ * @Max: 50
+ * @Default: 5
+ *
+ * This ini is used to configure the RSSI delta used to trigger an HBR
+ * periodic scan.
+ *
+ * Related: hbr_periodic_scan_enable
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_HBR_PERIODIC_RSSI_DELTA CFG_INI_UINT( \
+	"hbr_periodic_rssi_delta", \
+	0, \
+	50, \
+	5, \
+	CFG_VALUE_OR_DEFAULT, \
+	"RSSI delta for HBR periodic scan trigger")
+
+/*
+ * <ini>
+ * hbr_periodic_2g_scan_interval - HBR periodic 2G scan interval
+ * @Min: 0
+ * @Max: 6000
+ * @Default: 60
+ *
+ * This ini is used to configure the periodic scan interval, in seconds,
+ * for 2.4GHz when HBR periodic scan is enabled.
+ *
+ * Related: hbr_periodic_scan_enable
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_HBR_PERIODIC_2G_SCAN_INTERVAL CFG_INI_UINT( \
+	"hbr_periodic_2g_scan_interval", \
+	0, \
+	6000, \
+	60, \
+	CFG_VALUE_OR_DEFAULT, \
+	"HBR periodic 2G scan interval in seconds")
+
+/*
+ * <ini>
+ * hbr_periodic_5g_scan_interval - HBR periodic 5G scan interval
+ * @Min: 0
+ * @Max: 6000
+ * @Default: 240
+ *
+ * This ini is used to configure the periodic scan interval, in seconds,
+ * for 5GHz when HBR periodic scan is enabled.
+ *
+ * Related: hbr_periodic_scan_enable
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LFR_HBR_PERIODIC_5G_SCAN_INTERVAL CFG_INI_UINT( \
+	"hbr_periodic_5g_scan_interval", \
+	0, \
+	6000, \
+	240, \
+	CFG_VALUE_OR_DEFAULT, \
+	"HBR periodic 5G scan interval in seconds")
 
 /*
  * <ini>
@@ -3607,6 +3759,10 @@ enum roam_bg_scan {
 	CFG(CFG_LFR_ROAM_SCAN_HI_RSSI_DELTA) \
 	CFG(CFG_LFR_ROAM_SCAN_HI_RSSI_DELAY) \
 	CFG(CFG_LFR_ROAM_SCAN_HI_RSSI_UB) \
+	CFG(CFG_LFR_HBR_PERIODIC_SCAN_ENABLE) \
+	CFG(CFG_LFR_HBR_PERIODIC_RSSI_DELTA) \
+	CFG(CFG_LFR_HBR_PERIODIC_2G_SCAN_INTERVAL) \
+	CFG(CFG_LFR_HBR_PERIODIC_5G_SCAN_INTERVAL) \
 	CFG(CFG_LFR_ROAM_PREFER_5GHZ) \
 	CFG(CFG_LFR_ROAM_INTRA_BAND) \
 	CFG(CFG_LFR_ROAM_SCAN_N_PROBES) \
@@ -3645,6 +3801,8 @@ enum roam_bg_scan {
 	CFG(CFG_LFR3_ROAM_INFO_STATS_NUM) \
 	CFG(CFG_HS_20_BTM_OFFLOAD_DISABLE) \
 	CFG(CFG_LFR_AGGRESSIVE_NEIGHBOR_LOOKUP_RSSI_THRESHOLD) \
+	CFG(CFG_LFR_NEIGHBOR_LOOKUP_RSSI_THRESHOLD_5GHZ) \
+	CFG(CFG_LFR_NEIGHBOR_LOOKUP_RSSI_THRESHOLD_6GHZ) \
 	CFG_CONNECTION_ROAMING_CFG
 
 #endif /* CFG_MLME_LFR_H__ */

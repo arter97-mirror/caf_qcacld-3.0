@@ -1109,6 +1109,18 @@ QDF_STATUS ucfg_pmo_psoc_bus_runtime_suspend(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS ucfg_pmo_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 					    pmo_pld_auto_resume_cb pld_cb);
+
+/**
+ * ucfg_pmo_psoc_apply_tbtt_nack_rtpm_delay(): arm RTPM TBTT-nack delay
+ * @psoc: objmgr psoc
+ *
+ * Call only after ucfg_pmo_psoc_bus_runtime_suspend() has returned, so
+ * the shortened delay it may arm is not immediately reset by that same
+ * suspend attempt's own WMI traffic.
+ *
+ * Return: none
+ */
+void ucfg_pmo_psoc_apply_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc);
 #endif
 
 /**
@@ -2017,6 +2029,11 @@ ucfg_pmo_psoc_bus_runtime_resume(
 {
 	return QDF_STATUS_SUCCESS;
 }
+
+static inline void
+ucfg_pmo_psoc_apply_tbtt_nack_rtpm_delay(struct wlan_objmgr_psoc *psoc)
+{
+}
 #endif
 
 static inline QDF_STATUS
@@ -2678,4 +2695,14 @@ QDF_STATUS
 ucfg_pmo_send_vdev_sta_ps_param(struct wlan_objmgr_vdev *vdev,
 				enum pmo_sta_powersave_param ps_param,
 				uint32_t param_value);
+
+/**
+ * ucfg_pmo_get_beacon_lio_update_on_screen_on_off() - Get beacon LIO screen
+ * state update configuration
+ * @psoc: objmgr psoc handle
+ *
+ * Return: true if enabled, false otherwise
+ */
+bool
+ucfg_pmo_get_beacon_lio_update_on_screen_on_off(struct wlan_objmgr_psoc *psoc);
 #endif /* end  of _WLAN_PMO_UCFG_API_H_ */

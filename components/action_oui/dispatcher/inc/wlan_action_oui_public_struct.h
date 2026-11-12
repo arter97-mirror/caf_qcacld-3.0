@@ -38,6 +38,12 @@
 #define ACTION_OUI_MAX_STR_LEN 840
 
 /*
+ * Maximum number of action oui extensions supported for
+ * dynamic action ids category.
+ */
+#define ACTION_OUI_MAX_HOST_FW_EXT 30
+
+/*
  * Maximum number of action oui extensions supported in
  * each action oui category to F/W
  */
@@ -131,6 +137,15 @@ struct action_oui_mac_exclusion {
 #define ACTION_OUI_OPERATOR_OR  "||"
 
 /**
+ * enum action_oui_arbitrator_type - arbitrator type for action oui
+ * @ACTION_OUI_ARBITRATOR_TYPE_NSS: NSS arbitrator
+ * @ACTION_OUI_ARBITRATOR_TYPE_MAX: maximum arbitrator types
+ */
+enum action_oui_arbitrator_type {
+	ACTION_OUI_ARBITRATOR_TYPE_NSS = 0,
+	ACTION_OUI_ARBITRATOR_TYPE_MAX,
+};
+/**
  * enum action_oui_id - to identify type of action oui
  * @ACTION_OUI_CONNECT_1X1: for 1x1 connection only
  * @ACTION_OUI_ITO_EXTENSION: for extending inactivity time of station
@@ -157,6 +172,11 @@ struct action_oui_mac_exclusion {
  *                                     build present.
  * @ACTION_OUI_DISABLE_DYNAMIC_SMPS: Disable Dynamic SMPS for specified AP
  * @ACTION_OUI_FORCE_TX_NULL_FRAME_ON_P2P: Force tx null frame on p2p Go
+ * @ACTION_OUI_MAXIMUM_STATIC_ID: Static length OUI end placeholder
+ * @ACTION_OUI_HOST_FW_EXT_START: Dynamic length OUI start here- placeholder
+ * @ACTION_OUI_ALLOW_NSS_GREATER_THAN_2: Allow NSS > 2 for specified APs
+ * @ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2: Disallow NSS > 2 for specified APs
+ * @ACTION_OUI_ALLOW_UL_TX_BEAMFORMER: Allow UL TX Beamformer for specified APs
  * @ACTION_OUI_HOST_ONLY: host only action id start - placeholder.
  * New Firmware related "ACTION" needs to be added before this placeholder.
  * @ACTION_OUI_HOST_RECONN: reconnect to the same BSSID when wait for
@@ -176,6 +196,8 @@ struct action_oui_mac_exclusion {
  * @ACTION_OUI_ENABLE_DSMPS_BY_RSSI: Enable DSMPS based on AP RSSI
  * @ACTION_OUI_ENABLE_AMSDU_2G: Enable AMSDU for 2.4 GHz STA connections with specified APs
  * @ACTION_OUI_EARLY_RX: Enable early RX based on specified AP
+ * @ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE: Disable FW's OUI BPCC-triggered
+ * WOW wakeup for specified AP that changes BPCC very frequently
  * @ACTION_OUI_MAXIMUM_ID: maximum number of action oui types
  */
 enum action_oui_id {
@@ -198,7 +220,18 @@ enum action_oui_id {
 	ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ = 17,
 	ACTION_OUI_DISABLE_DYNAMIC_SMPS = 18,
 	ACTION_OUI_FORCE_TX_NULL_FRAME_ON_P2P = 19,
+	ACTION_OUI_MAXIMUM_STATIC_ID,
 
+	/* 0-127 is reserved for action ids for which the data is static.
+	 * Size of the data is fixed and is not configurable.
+	 */
+
+	/* Dynamic length OUIs starts below */
+	ACTION_OUI_HOST_FW_EXT_START = 128,
+	ACTION_OUI_ALLOW_NSS_GREATER_THAN_2 =
+				ACTION_OUI_HOST_FW_EXT_START,
+	ACTION_OUI_DISALLOW_NSS_GREATER_THAN_2 = 129,
+	ACTION_OUI_ALLOW_UL_TX_BEAMFORMER = 130,
 	/* host&fw interface add above here */
 	ACTION_OUI_HOST_ONLY,
 	ACTION_OUI_HOST_RECONN = ACTION_OUI_HOST_ONLY,
@@ -213,6 +246,7 @@ enum action_oui_id {
 	ACTION_OUI_ENABLE_DSMPS_BY_RSSI,
 	ACTION_OUI_ENABLE_AMSDU_2G,
 	ACTION_OUI_EARLY_RX,
+	ACTION_OUI_DISABLE_OUI_BPCC_WOW_WAKE,
 	ACTION_OUI_MAXIMUM_ID
 };
 
@@ -290,6 +324,7 @@ struct action_oui_extension {
  * struct action_oui_request - Contains specific action oui information
  * @action_id: type of action from enum action_oui_info
  * @is_action_oui_v2_enabled: Is action oui v2 enabled
+ * @is_action_oui_dynamic: Indicates if the action OUI ID is dynamic
  * @no_oui_extensions: number of action oui extensions of type @action_id
  * @total_no_oui_extensions: total no of oui extensions from all
  * action oui types, this is just a total count needed by firmware
@@ -300,6 +335,7 @@ struct action_oui_extension {
 struct action_oui_request {
 	enum action_oui_id action_id;
 	bool is_action_oui_v2_enabled;
+	bool is_action_oui_dynamic;
 	uint32_t no_oui_extensions;
 	uint32_t total_no_oui_extensions;
 	struct action_oui_extension extension[];
@@ -316,6 +352,8 @@ struct action_oui_request {
  * @vht_cap: Whether AP is VHT capable
  * @enable_2g: Whether 2.4GHz band is enabled in AP
  * @enable_5g: Whether 5GHz band is enabled in AP
+ * @ignore_wildcards: when true, skip extensions whose info_mask has the OUI
+ * bit clear (wildcard OUI)
  */
 struct action_oui_search_attr {
 	uint8_t *ie_data;
@@ -326,6 +364,7 @@ struct action_oui_search_attr {
 	bool vht_cap;
 	bool enable_2g;
 	bool enable_5g;
+	bool ignore_wildcards;
 };
 
 /**

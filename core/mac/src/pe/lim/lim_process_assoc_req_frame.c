@@ -101,12 +101,17 @@ static void lim_convert_supported_channels(struct mac_context *mac_ctx,
 		chan_freq = wlan_reg_legacy_chan_to_freq(mac_ctx->pdev,
 			first_ch_no);
 
-		if (REG_BAND_5G == lim_get_rf_band(chan_freq))
+		if (REG_BAND_5G == lim_get_rf_band(chan_freq)) {
 			channel_offset =  SIR_11A_FREQUENCY_OFFSET;
-		else if (REG_BAND_2G == lim_get_rf_band(chan_freq))
+			if (!(assoc_ind->supported_band & BIT(REG_BAND_5G)))
+				assoc_ind->supported_band |= BIT(REG_BAND_5G);
+		} else if (REG_BAND_2G == lim_get_rf_band(chan_freq)) {
 			channel_offset = SIR_11B_FREQUENCY_OFFSET;
-		else
+			if (!(assoc_ind->supported_band & BIT(REG_BAND_2G)))
+				assoc_ind->supported_band |= BIT(REG_BAND_2G);
+		} else {
 			continue;
+		}
 
 		for (j = 1; j < chn_count; j++) {
 			next_ch_no += channel_offset;
@@ -128,8 +133,8 @@ static void lim_convert_supported_channels(struct mac_context *mac_ctx,
 		assoc_ind->supportedChannels.numChnl);
 
 	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
-			   assoc_req->supportedChannels.supportedChannels,
-			   assoc_req->supportedChannels.length);
+			   assoc_ind->supportedChannels.channelList,
+			   assoc_ind->supportedChannels.numChnl);
 }
 
 /**
@@ -1763,6 +1768,7 @@ static QDF_STATUS lim_ap_determine_nss_for_sta_ds(struct mac_context *mac_ctx,
 	sta_ds->cap_rx_nss = QDF_MIN(nss_ies.cap_tx_nss, min_rx_nss);
 	sta_ds->op_tx_nss = QDF_MIN(nss_ies.op_rx_nss, sta_ds->cap_tx_nss);
 	sta_ds->op_rx_nss = QDF_MIN(nss_ies.op_tx_nss, sta_ds->cap_rx_nss);
+	sta_ds->nss_hw_restricted = limit_to_min_nss;
 
 	/*
 	 * sta_ds holds the NSS fields of self hence logging the peer's
@@ -2362,6 +2368,15 @@ static void lim_defer_sme_indication(struct mac_context *mac_ctx,
 	/* Extract pre-auth context for the STA, if any. */
 	sta_pre_auth_ctx = lim_search_pre_auth_list(mac_ctx, sa);
 	if (sta_pre_auth_ctx->assoc_req.present) {
+		if (sta_pre_auth_ctx->fils_info &&
+		    sta_pre_auth_ctx->fils_info->is_fils_connection &&
+		    sta_pre_auth_ctx->mlmState == LIM_MLM_WT_FILS_HLP_STATE) {
+			pe_debug("Assoc req already cached for HLP vdev: %d peer:"
+				 QDF_MAC_ADDR_FMT,
+				 session->vdev_id,
+				 QDF_MAC_ADDR_REF(sa));
+			return;
+		}
 		pe_debug("Free the cached assoc req as a new one is received");
 		cached_req = &sta_pre_auth_ctx->assoc_req;
 		lim_process_assoc_cleanup(mac_ctx, session,
@@ -2460,6 +2475,66 @@ lim_pmkid_cache_search_partner_link(struct mac_context *mac_ctx,
 }
 #endif
 
+#if defined(WLAN_FEATURE_NAN) && \
+    (defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+     defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+/**
+ * lim_lookup_pmkid_only() - Fallback PMKID-only PMKSA lookup
+ * @psoc: pointer to psoc object
+ * @vdev_id: vdev id for the session
+ * @pmkid: pointer to the PMKID(s) from the association request
+ * @pmkid_count: number of PMKIDs in the request
+ * @pmkid_cache: output PMKSA cache entry to populate on success
+ *
+ * Performs a PMKID-only lookup when the BSSID-based lookup fails. This
+ * handles NAN IDP scenarios where the PMKSA is cached against the NMI but
+ * the association request arrives on a different interface MAC, causing the
+ * BSSID lookup to miss. On success, copies the PMKID, PMK and PMK length
+ * into pmkid_cache.
+ *
+ * Return: true if a matching PMKSA was found, false otherwise
+ */
+static bool lim_lookup_pmkid_only(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id, uint8_t *pmkid,
+				   uint16_t pmkid_count,
+				   struct wlan_crypto_pmksa *pmkid_cache)
+{
+	struct wlan_crypto_pmksa *pmksa_by_pmkid = NULL;
+	struct wlan_objmgr_vdev *vdev;
+	bool found = false;
+
+	if (!pmkid_count)
+		return false;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						     WLAN_MLME_CM_ID);
+	if (!vdev)
+		return false;
+
+	pmksa_by_pmkid = wlan_crypto_get_pmksa_by_pmkid(vdev, pmkid);
+	if (pmksa_by_pmkid) {
+		pe_debug("PMKID-only lookup succeeded");
+		qdf_mem_copy(pmkid_cache->pmkid, pmksa_by_pmkid->pmkid,
+			     sizeof(pmkid_cache->pmkid));
+		qdf_mem_copy(pmkid_cache->pmk, pmksa_by_pmkid->pmk,
+			     pmksa_by_pmkid->pmk_len);
+		pmkid_cache->pmk_len = pmksa_by_pmkid->pmk_len;
+		found = true;
+	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+	return found;
+}
+#else
+static inline bool lim_lookup_pmkid_only(struct wlan_objmgr_psoc *psoc,
+					  uint8_t vdev_id, uint8_t *pmkid,
+					  uint16_t pmkid_count,
+					  struct wlan_crypto_pmksa *pmkid_cache)
+{
+	return false;
+}
+#endif
+
 static bool lim_is_pmkid_found_for_peer(struct mac_context *mac_ctx,
 					tSirMacAddr peer_mac_addr,
 					struct pe_session *session,
@@ -2491,8 +2566,17 @@ static bool lim_is_pmkid_found_for_peer(struct mac_context *mac_ctx,
 	if (!found &&
 	    !cm_lookup_pmkid_using_bssid(mac_ctx->psoc, session->vdev_id,
 					 pmkid_cache)) {
-		qdf_mem_free(pmkid_cache);
-		return false;
+		/*
+		 * BSSID lookup failed. Try PMKID-only lookup as fallback for
+		 * NAN IDP where PMKSA is cached with NMI but connection arrives
+		 * on a different interface MAC.
+		 */
+		found = lim_lookup_pmkid_only(mac_ctx->psoc, session->vdev_id,
+					      pmkid, pmkid_count, pmkid_cache);
+		if (!found) {
+			qdf_mem_free(pmkid_cache);
+			return false;
+		}
 	}
 
 	session_pmkid = pmkid_cache->pmkid;
@@ -3165,7 +3249,7 @@ QDF_STATUS lim_proc_assoc_req_frm_cmn(struct mac_context *mac_ctx,
 	 */
 	if (sta_pre_auth_ctx &&
 	    sta_pre_auth_ctx->authType == eSIR_AUTH_TYPE_SAE &&
-	    sta_pre_auth_ctx->mlmState == eLIM_MLM_WT_SAE_AUTH_STATE) {
+	    sta_pre_auth_ctx->mlmState == eLIM_MLM_WT_EXTERNAL_AUTH_STATE) {
 		pe_debug("Received assoc request frame while SAE authentication is in progress; Defer association request handling till SAE auth status is received");
 		lim_defer_sme_indication(mac_ctx, session, sub_type, sa,
 					 assoc_req, pmf_connection,
@@ -3174,7 +3258,21 @@ QDF_STATUS lim_proc_assoc_req_frm_cmn(struct mac_context *mac_ctx,
 
 		return QDF_STATUS_SUCCESS;
 	}
-
+	/* HLP Processing needs to be done. Defer Assoc Request handling
+	 * until HLP processing is done
+	 */
+	if (sta_pre_auth_ctx &&
+	    sta_pre_auth_ctx->authType == SIR_FILS_SK_WITHOUT_PFS &&
+	    sta_pre_auth_ctx->mlmState == LIM_MLM_WT_FILS_HLP_STATE) {
+		pe_debug("Defer FILS assoc request with HLP data from peer_addr:"
+			 QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(sa));
+		lim_defer_sme_indication(mac_ctx, session, sub_type, sa,
+					 assoc_req, pmf_connection,
+					 assoc_req_copied, dup_entry, sta_ds,
+					 peer_aid);
+		return QDF_STATUS_SUCCESS;
+	}
 	if (session->opmode == QDF_P2P_GO_MODE) {
 		/*
 		 * WAR: In P2P GO mode, if the P2P client device
@@ -4015,11 +4113,12 @@ bool lim_fill_lim_assoc_ind_params(
 
 	lim_fill_assoc_ind_info(mac_ctx, session_entry, assoc_req,
 				assoc_ind, sta_ds);
-	pe_debug("ch_width: %d vht_cap %d ht_cap %d chan_info %d center_freq1 %d",
+	pe_debug("ch_width: %d vht_cap %d ht_cap %d chan_info %d center_freq1 %d supp_bands 0x%x",
 		 session_entry->ch_width,
 		 session_entry->vhtCapability, session_entry->htCapability,
 		 assoc_ind->chan_info.info,
-		 assoc_ind->chan_info.band_center_freq1);
+		 assoc_ind->chan_info.band_center_freq1,
+		 assoc_ind->supported_band);
 	assoc_ind->he_caps_present = assoc_req->he_cap.present;
 	assoc_ind->eht_caps_present = assoc_req->eht_cap.present;
 	assoc_ind->is_sae_authenticated =

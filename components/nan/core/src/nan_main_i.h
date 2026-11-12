@@ -158,6 +158,12 @@ struct nan_cfg_params {
  * @fw_nan_addr: NAN MAC address which is randomized by target
  * @ndp_peer_mac_addr: array of NDP peer MAC address
  * @num_ndp_peers: Num of existing NDP peers
+ * @phy_caps: Cached NAN HT/VHT PHY capability intersection result
+ * @nan_local_sched_ctx: NAN local schedule request context
+ * @nan_peer_sched_ctx: NAN peer schedule request context
+ * @nan_peer_params_ctx: NAN peer params request context
+ * @ndp_peer_create_ctx: NDI peer create request context
+ * @ndp_peer_delete_ctx: NDI peer delete request context
  */
 struct nan_psoc_priv_obj {
 	qdf_spinlock_t lock;
@@ -179,6 +185,14 @@ struct nan_psoc_priv_obj {
 	struct qdf_mac_addr fw_nan_addr;
 	struct qdf_mac_addr ndp_peer_mac_addr[MAX_NDP_PEERS];
 	uint8_t num_ndp_peers;
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+	struct nan_phy_caps phy_caps;
+	void *nan_local_sched_ctx;
+	void *nan_peer_sched_ctx;
+	void *nan_peer_params_ctx;
+	void *ndp_peer_create_ctx;
+	void *ndp_peer_delete_ctx;
+#endif
 };
 
 /**
@@ -202,6 +216,9 @@ struct nan_psoc_priv_obj {
  * @peer_migrated_addr_list: list containing migrated peer mac address
  * @nan_disable_req_info: NAN disable request info
  * @migration_complete_event: NAN migration complete event
+ * @local_sched_rsp_status: status of the most recent NAN local schedule rsp
+ * @peer_sched_rsp_status: status of the most recent NAN peer schedule rsp
+ * @peer_params_rsp_status: status of the most recent NAN peer params rsp
  */
 struct nan_vdev_priv_obj {
 	qdf_spinlock_t lock;
@@ -221,6 +238,9 @@ struct nan_vdev_priv_obj {
 	struct qdf_mac_addr peer_migrated_addr_list[MAX_NDP_SESSIONS];
 	uint8_t nan_disable_req_info;
 	qdf_event_t migration_complete_event;
+	uint32_t local_sched_rsp_status;
+	uint32_t peer_sched_rsp_status;
+	uint32_t peer_params_rsp_status;
 };
 
 /**
@@ -240,28 +260,6 @@ struct nan_peer_priv_obj {
 };
 
 /**
- * struct nan_ser_enable_req - Serialization request structure for NAN enable
- * @psoc: psoc object
- * @social_chan_2g_freq: Social channel in 2G band
- * @social_chan_5g_freq: Social channel in 5G band
- * @pdev: PDEV object
- * @request_data_len: Length of request data
- * @rtt_cap: RTT capability
- * @disable_6g_nan: Disable 6G NAN flag
- * @request_data_copy: Deep copy of request data
- */
-struct nan_ser_enable_req {
-	struct wlan_objmgr_psoc *psoc;
-	uint32_t social_chan_2g_freq;
-	uint32_t social_chan_5g_freq;
-	struct wlan_objmgr_pdev *pdev;
-	uint16_t request_data_len;
-	uint32_t rtt_cap;
-	bool disable_6g_nan;
-	uint8_t *request_data_copy;
-};
-
-/**
  * nan_release_cmd: frees resources for NAN command.
  * @in_req: pointer to msg buffer to be freed
  * @req_type: type of request
@@ -278,6 +276,14 @@ void nan_release_cmd(void *in_req, uint32_t req_type);
  * Return: status of operation
  */
 QDF_STATUS nan_scheduled_msg_handler(struct scheduler_msg *msg);
+
+/**
+ * nan_sch_msg_flush_cb: callback to flush the NAN scheduler msg
+ * @msg: pointer to msg
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_sch_msg_flush_cb(struct scheduler_msg *msg);
 
 /**
  * nan_discovery_flush_callback: callback to flush the NAN scheduler msg
@@ -323,6 +329,14 @@ QDF_STATUS nan_set_discovery_state(struct wlan_objmgr_psoc *psoc,
 				   enum nan_disc_state new_state);
 
 /*
+ * nan_vdev_delete: Deletes NAN vdev
+ * @psoc: PSOC object
+ *
+ * Return: status of operation
+ */
+QDF_STATUS nan_vdev_delete(struct wlan_objmgr_psoc *psoc);
+
+/*
  * nan_discovery_pre_enable: Takes steps before sending NAN Enable to Firmware
  * @pdev: pdev object
  * @nan_ch_freq: Primary social channel for NAN Discovery
@@ -358,6 +372,14 @@ bool nan_is_enable_allowed(struct wlan_objmgr_psoc *psoc, uint32_t nan_ch_freq,
  * Return: True if NAN Disc is active, False otherwise
  */
 bool nan_is_disc_active(struct wlan_objmgr_psoc *psoc);
+
+/*
+ * nan_is_beamforming_supported: Check if beamforming is supported on NDI
+ * @psoc: PSOC object
+ *
+ * Return: True if ndi_txbf_supported capability is set, False otherwise
+ */
+bool nan_is_beamforming_supported(struct wlan_objmgr_psoc *psoc);
 
 /*
  * nan_get_connection_info: Gets connection info of the NAN Discovery interface
@@ -424,6 +446,27 @@ bool nan_is_peer_exist_for_opmode(struct wlan_objmgr_psoc *psoc,
  */
 void nan_update_pasn_peer_count(struct wlan_objmgr_vdev *vdev,
 				bool is_increment);
+
+/**
+ * nan_get_pasn_peer_count() - Return the pasn peer count
+ * @vdev: Pointer to vdev object
+ * @val: pointer to pasn peer count
+ *
+ * Return: QDF_STATUS
+ */
+
+QDF_STATUS nan_get_pasn_peer_count(struct wlan_objmgr_vdev *vdev,
+				   uint32_t *val);
+
+/**
+ * nan_get_max_pairing_sessions() - Get maximum NAN pairing sessions supported
+ * @psoc: psoc pointer
+ * @val: pointer to max pairing session value
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_get_max_pairing_sessions(struct wlan_objmgr_psoc *psoc,
+					uint32_t *val);
 
 /*
  * nan_pasn_flush_callback: callback to flush the NAN PASN scheduler msg
@@ -600,18 +643,20 @@ QDF_STATUS nan_get_disable_req_info(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS nan_wait_for_peer_migration_complete(struct wlan_objmgr_psoc *psoc,
 						uint8_t vdev_id);
+
 /**
- * nan_ser_enable_req() - Serialize NAN enable request
+ * nan_add_peer_in_migrated_addr_list() - add peer address in the migrated
+ * list
+ * @psoc: pointer to psoc object
  * @vdev_id: VDEV ID
- * @nan_req: NAN enable request
+ * @peer_mac_addr: peer mac address
  *
- * This function serializes the NAN enable request to ensure proper
- * sequencing with other commands.
- *
- * Return: QDF_STATUS
+ * Return: QDF status
  */
-QDF_STATUS nan_ser_enable_req(uint8_t vdev_id,
-			      struct nan_enable_req *nan_req);
+QDF_STATUS
+nan_add_peer_in_migrated_addr_list(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   struct qdf_mac_addr *peer_mac_addr);
 
 #if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
@@ -622,6 +667,76 @@ QDF_STATUS nan_ser_enable_req(uint8_t vdev_id,
  * Return: true if NAN standard mode supported by FW otherwise false
  */
 bool nan_is_fw_support_standard_mode(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * nan_set_peer_schedule() - Set NAN peer schedule
+ * @params: pointer to peer schedule parameters
+ *
+ * This function sends NAN peer schedule configuration to firmware
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_set_peer_schedule(struct nan_peer_sched_params *params);
+
+/**
+ * nan_req_peer_params() - Request NAN peer parameters
+ * @req: pointer to NAN peer parameters request
+ *
+ * This function sends NAN peer parameters configuration to firmware
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_req_peer_params(struct nan_peer_params_req *req);
+
+/**
+ * nan_ndi_peer_create_req() - Process NDI peer create request
+ * @psoc: pointer to psoc object
+ * @vdev_id: vdev ID
+ * @peer_mac: peer MAC address
+ *
+ * This function processes the NDI peer create request by calling the
+ * registered callback (lim_add_ndi_peer_converged) which handles the
+ * actual peer creation including WMI command to firmware.
+ *
+ * Return: QDF_STATUS - Success or appropriate error code
+ */
+QDF_STATUS nan_ndi_peer_create_req(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   struct qdf_mac_addr *peer_mac);
+
+/**
+ * nan_del_sta() - Delete NAN data path peer
+ * @params: Pointer to station deletion parameters
+ *
+ * This function handles the deletion of a NAN datapath peer by calling
+ * the existing lim_ndp_delete_peers_by_addr_converged callback.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS nan_del_sta(struct nan_del_sta_params *params);
+
+/**
+ * nan_handle_ndi_peer_departed() - policy_mgr and primary connection
+ * cleanup on NDI STA deletion
+ * @vdev: vdev on which the peer departed
+ * @peer_mac: MAC address of the departing peer
+ *
+ * Mirrors the cleanup done by nan_handle_end_ind() when a STA deletion
+ * event (NDP_PEER_DEPARTED) is received on the NDI interface.
+ *
+ * Return: none
+ */
+void nan_handle_ndi_peer_departed(struct wlan_objmgr_vdev *vdev,
+				  const struct qdf_mac_addr *peer_mac);
+
+/**
+ * nan_is_fw_support_ap_assisted_dfs() - wrapper API for function
+ * tgt_nan_is_fw_support_ap_assisted_dfs()
+ * @psoc: pointer to PSOC object
+ *
+ * Return: true if NAN AP-assisted DFS operation supported by FW else false
+ */
+bool nan_is_fw_support_ap_assisted_dfs(struct wlan_objmgr_psoc *psoc);
 #endif /* FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
 #endif /* _WLAN_NAN_MAIN_I_H_ */
 #endif /* WLAN_FEATURE_NAN */

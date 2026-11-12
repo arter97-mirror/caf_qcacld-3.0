@@ -213,6 +213,57 @@ struct ext_mld_capab_and_op {
 	uint16_t reserved:8;
 };
 
+#ifdef WLAN_FEATURE_11BN_ECU
+/**
+ * struct enhanced_critical_update_info - ECU info from ML element
+ * @present: ECU info present flag
+ * @param_change_count: ECU parameter change count
+ * @type: ECU type
+ * @all_updates_included: all updates included flag
+ */
+struct enhanced_critical_update_info {
+	bool present;
+	uint8_t param_change_count:4;
+	uint8_t type:3;
+	uint8_t all_updates_included:1;
+};
+
+/**
+ * struct persta_ecu_info_entry - Per-STA ECU info entry
+ * @link_id: link ID of the STA
+ * @ecu_info: ECU info for this STA
+ */
+struct persta_ecu_info_entry {
+	uint8_t link_id;
+	struct enhanced_critical_update_info ecu_info;
+};
+
+/**
+ * struct lim_ecu_info - ECU parameters extracted from a single RNR TBTT entry
+ * @enhanced_bss_param_change_cnt: EBPCC from bits 3:0 of the ECU byte
+ * @critical_update_type: ECU type from bits 6:4 (1 = UHR Parameter Update)
+ * @enhanced_all_updates_included: all-updates flag from bit 7
+ * @valid: true when critical_update_type is a recognised value
+ */
+struct lim_ecu_info {
+	uint8_t enhanced_bss_param_change_cnt:4;
+	uint8_t critical_update_type:3;
+	uint8_t enhanced_all_updates_included:1;
+	bool valid;
+} qdf_packed;
+
+#define ECU_TYPE_UHR_PARAM_UPDATE    1
+
+/* Bit positions and widths within the ECU Parameters subfield (802.11bn) */
+#define ECU_EBPCC_BIT_POS           0
+#define ECU_EBPCC_BIT_WIDTH         4
+#define ECU_CU_TYPE_BIT_POS         4
+#define ECU_CU_TYPE_BIT_WIDTH       3
+#define ECU_ALL_UPDATES_BIT_POS     7
+#define ECU_ALL_UPDATES_BIT_WIDTH   1
+
+#endif
+
 /**
  * struct wlan_mlo_ie - wlan ML IE info
  * @type: the variant of the ML IE
@@ -226,9 +277,11 @@ struct ext_mld_capab_and_op {
  * @ext_mld_capab_and_op_present: Extended MLD Capabilities And
  *                                Operations Present
  * @mld_mac_address_present: MLD MAC address Present
+ * @target_ap_mld_mac_address_present: Target AP MLD MAC address Present
  * @reserved_1: reserved
  * @common_info_length: common info length
  * @mld_mac_addr: MLD mac address
+ * @target_ap_mld_mac_addr: Target AP MLD mac address
  * @link_id: link id
  * @bss_param_change_count: bss param change count
  * @medium_sync_delay_info: structure of medium_sync_delay
@@ -238,6 +291,9 @@ struct ext_mld_capab_and_op {
  * @ext_mld_capab_and_op_info: structure of ext_mld_capab_and operations
  * @num_sta_profile: the number of sta profile
  * @sta_profile: structure of wlan_mlo_sta_profile
+ * @ecu_info: ECU info for this link
+ * @num_persta_ecu_info: number of per-STA ECU info entries
+ * @persta_ecu_info: per-STA ECU info entries
  * @num_data: the length of data
  * @data: the ML IE data, includes element ID + length + extension element ID +
  * multi-link control and common info.
@@ -253,9 +309,11 @@ struct wlan_mlo_ie {
 	uint16_t mld_id_present: 1;
 	uint16_t ext_mld_capab_and_op_present: 1;
 	uint16_t mld_mac_address_present: 1;
-	uint16_t reserved_1:4;
+	uint16_t target_ap_mld_mac_address_present:1;
+	uint16_t reserved_1:3;
 	uint8_t common_info_length;
 	uint8_t mld_mac_addr[6];
+	uint8_t target_ap_mld_mac_addr[6];
 	uint8_t link_id;
 	uint8_t bss_param_change_count;
 	struct medium_sync_delay medium_sync_delay_info;
@@ -265,6 +323,11 @@ struct wlan_mlo_ie {
 	struct ext_mld_capab_and_op ext_mld_capab_and_op_info;
 	uint16_t num_sta_profile;
 	struct wlan_mlo_sta_profile sta_profile[WLAN_MAX_ML_BSS_LINKS + 1];
+#ifdef WLAN_FEATURE_11BN_ECU
+	struct enhanced_critical_update_info ecu_info;
+	uint8_t num_persta_ecu_info;
+	struct persta_ecu_info_entry persta_ecu_info[WLAN_MAX_ML_BSS_LINKS];
+#endif
 	uint16_t num_data;
 	uint8_t data[WLAN_MLO_IE_COM_MAX_LEN];
 };
@@ -504,6 +567,7 @@ struct punc_chan_info {
  * @assoc_req: Used to store association request frame
  * @assocRspLen: Length of @assocRsp
  * @assocRsp: Used to store association response received while associating
+ * @assoc_rsp_protected: Protected bit set in (re)assoc response frame
  * @dph:
  * @parsedAssocReq: Used to store parsed assoc req from various requesting
  *                  station
@@ -634,6 +698,9 @@ struct punc_chan_info {
  * @dfsIncludeChanWrapperIe: Flag to indicate Chan Wrapper Element is required
  * @bw_update_include_ch_sw_ie: Flag to indicate chan switch Element is required
  *                              due to bandwidth update
+ * @mcstie_send_in_cac: sap send mcst ie in cac
+ * @cac_radar_csa_in_progress: CSA beacon countdown running after radar in CAC
+ * @mlo_sta_cac_info: MLO STA related info
  * @cc_switch_mode:
  * @isCiscoVendorAP:
  * @add_ie_params:
@@ -755,6 +822,12 @@ struct punc_chan_info {
  * @uhr_op_ie: UHR op
  * @uhr_op_ie_len: UHR OP IE len
  * @uhr_cap_ie_len: Length of UHR capability IE
+ * @ap_uhr_cap: UHR capabilities advertised by the AP
+ * @passthru_pending_create_only: one-shot flag set before
+ *   lim_add_sta() for passthru NEW action, cleared after
+ * @uhr_nontx_mbssid_probe_to_tx_ap: probe req sent to TX AP BSSID
+ * @saved_nontx_bssid: saved non-TX BSSID during UHR MBSSID probe redirect
+ * @sec_profile_num: selected Security Profile number (-1 if not used)
  */
 struct pe_session {
 	uint8_t available;
@@ -829,6 +902,9 @@ struct pe_session {
 
 	uint32_t assocRspLen;
 	uint8_t *assocRsp;
+#ifdef WLAN_FEATURE_11BI_SECURITY
+	bool assoc_rsp_protected;
+#endif
 	tAniSirDph dph;
 	void **parsedAssocReq;
 	uint32_t RICDataLen;
@@ -965,6 +1041,9 @@ struct pe_session {
 
 	uint8_t dfsIncludeChanWrapperIe;
 	uint8_t bw_update_include_ch_sw_ie;
+	bool mcstie_send_in_cac;
+	bool cac_radar_csa_in_progress;
+	struct mlo_cac_info mlo_sta_cac_info;
 
 #ifdef FEATURE_WLAN_MCC_TO_SCC_SWITCH
 	uint8_t cc_switch_mode;
@@ -1104,6 +1183,17 @@ struct pe_session {
 	struct wlan_uhr_op_ie uhr_op_ie;
 	uint16_t uhr_op_ie_len;
 	uint16_t uhr_cap_ie_len;
+	struct wlan_uhr_cap_info ap_uhr_cap;
+	/* UHR MBSSID non-TX AP probe redirect state */
+	bool uhr_nontx_mbssid_probe_to_tx_ap;
+	tSirMacAddr saved_nontx_bssid;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	/* one-shot flag set before lim_add_sta(NEW), cleared after */
+	uint8_t passthru_pending_create_only;
+#endif
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	int8_t sec_profile_num;
 #endif
 };
 
@@ -1322,6 +1412,7 @@ QDF_STATUS lim_fill_session_nss_params_on_create(struct mac_context *mac_ctx,
 /**
  * lim_update_ap_session_nss() - Update NSS parameters for AP session
  * @session: PE session entry
+ * @bypass_hw_mode: Bypass HW mode limits while update of NSS
  *
  * This function updates the NSS (Number of Spatial Streams) parameters for
  * an AP session based on current hardware mode and vdev capabilities.
@@ -1330,9 +1421,13 @@ QDF_STATUS lim_fill_session_nss_params_on_create(struct mac_context *mac_ctx,
  * a change in NSS values.
  * It also updates HE and EHT MCS sets according to the new NSS values.
  *
+ * If @bypass_hw_mode is set, then logic to limit the session NSS to current
+ * hwmode will be by-passed.
+ *
  * Return: true if NSS was updated and vdev is in active state, false otherwise
  */
-bool lim_update_ap_session_nss(struct pe_session *session);
+bool lim_update_ap_session_nss(struct pe_session *session,
+			       bool bypass_hw_mode);
 
 /**
  * lim_dump_session_info() - Dump the key parameters of PE session

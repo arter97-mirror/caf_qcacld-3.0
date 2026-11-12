@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -33,6 +32,7 @@
 #ifndef __SIRPARAMS_H
 #define __SIRPARAMS_H
 
+#include <linux/types.h>
 #include "sir_types.h"
 
 #define WAKELOCK_DURATION_RECOMMENDED	1000
@@ -161,12 +161,14 @@ typedef struct sSirMbMsg {
  * struct sir_mgmt_msg - Structure used to send auth frame from CSR to LIM
  * @type: Message type
  * @msg_len: Message length
+ * @cookie: nl80211 cookie for mgmt tx status
  * @vdev_id: vdev id
  * @data: Pointer to data tobe transmitted
  */
 struct sir_mgmt_msg {
 	uint16_t type;
 	uint16_t msg_len;
+	uint64_t cookie;
 	uint8_t vdev_id;
 	uint8_t *data;
 };
@@ -540,6 +542,9 @@ enum halmsgtype {
 #define SIR_LIM_UPDATE_BEACON          (SIR_LIM_ITC_MSG_TYPES_BEGIN + 0x13)
 /* Indication from HAL to handle RX invalid peer */
 #define SIR_LIM_RX_INVALID_PEER        (SIR_LIM_ITC_MSG_TYPES_BEGIN + 0x15)
+
+#define SIR_LIM_SEND_BCN_TMPL_IN_CAC   (SIR_LIM_ITC_MSG_TYPES_BEGIN + 0x16)
+#define SIR_LIM_SET_CAC_CHAN_SWITCH_INFO (SIR_LIM_ITC_MSG_TYPES_BEGIN + 0x17)
 
 /* LIM Timeout messages */
 #define SIR_LIM_TIMEOUT_MSG_START      ((SIR_LIM_MODULE_ID << 8) + 0xD0)

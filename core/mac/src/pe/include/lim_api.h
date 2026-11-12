@@ -211,6 +211,19 @@ bool is_mgmt_protected(uint32_t vdev_id, const uint8_t *peer_mac_addr);
 void lim_check_ap_assist_dfs_p2p_group(bool is_incr_session);
 
 /**
+ * lim_handle_sap_user_nss_update_req() - Update NSS and beacon template
+ * for one AP vdev
+ * @vdev_id: VDEV id
+ *
+ * Find the active PE session matching @vdev_id, update the AP session NSS
+ * while bypassing HW mode NSS limits, and push the updated beacon template
+ * to firmware.
+ *
+ * Return: None
+ */
+void lim_handle_sap_user_nss_update_req(uint8_t vdev_id);
+
+/**
  * lim_fill_dfs_p2p_group_params() - Fill the params of P2P group operating
  * in DFS channel.
  * @pe_session: Session
@@ -661,6 +674,23 @@ void lim_set_twt_ext_capabilities(struct mac_context *mac_ctx,
 void lim_get_basic_rates(tSirMacRateSet *b_rates, uint32_t chan_freq);
 
 /**
+ * lim_disable_ht_dynamic_smps() - Disable HT dynamic SMPS
+ * @session: pointer to PE session
+ */
+void lim_disable_ht_dynamic_smps(struct pe_session *session);
+
+#ifdef WLAN_FEATURE_11AX
+/**
+ * lim_disable_he_dynamic_smps() - Disable HE dynamic SMPS
+ * @session: pointer to PE session
+ */
+void lim_disable_he_dynamic_smps(struct pe_session *session);
+#else
+static inline
+void lim_disable_he_dynamic_smps(struct pe_session *session)
+{}
+#endif
+/**
  * lim_disable_ht_he_dynamic_smps() - disable dynamic SMPS for STA/P2P client
  *@session: pe session
  *@chan_freq: channel frequency
@@ -1032,6 +1062,26 @@ lim_mlo_roam_delete_link_peer(struct pe_session *pe_session,
 }
 #endif /* WLAN_FEATURE_ROAM_OFFLOAD && WLAN_FEATURE_11BE_MLO */
 
+/**
+ * lim_cm_update_gen_link_probe_resp_rnr() - Update the RNR fields of generated
+ * link probe response.
+ * @gen_link: Pointer to generated probe response
+ * @reporting_bssid: BSSID of reporting BSSID
+ * @reporting_chan_num: Chan num (index) of reporting link
+ * @reporting_op_class: Operating class of reporting link
+ * @reporting_link_id: Link ID of reporting link
+ *
+ * Wrapper API which updates the generated link's RNR by replacing generated
+ * BSS's params with reporting link params in RNR.
+ *
+ * Returns: void
+ */
+void lim_cm_update_gen_link_probe_resp_rnr(struct element_info *gen_link,
+					   struct qdf_mac_addr *reporting_bssid,
+					   uint8_t reporting_chan_num,
+					   uint8_t reporting_op_class,
+					   uint8_t reporting_link_id);
+
 #if defined(WLAN_FEATURE_11BE_MLO)
 /**
  * lim_update_cuflag_bpcc_each_link() - Update cu flag and bpcc from
@@ -1170,6 +1220,24 @@ void lim_set_amsdu_for_2g_oui(struct mac_context *mac_ctx,
 			      struct bss_description *bss_desc);
 
 /**
+ * lim_cfg_disable_bpcc_wow_wake_for_iot_ap() - Configure OUI BPCC WOW
+ * wake for IOT AP
+ * @mac_ctx: mac context
+ * @session: pe session
+ * @bss_desc: bss descriptor
+ *
+ * Query action OUI database for IoT AP, send VDEV param to FW to
+ * disable WOW wakeup triggered by BPCC change for the connected AP
+ * if it matches the configured OUI list.
+ *
+ * Return: None
+ */
+void
+lim_cfg_disable_bpcc_wow_wake_for_iot_ap(struct mac_context *mac_ctx,
+					 struct pe_session *session,
+					 struct bss_description *bss_desc);
+
+/**
  * lim_cfg_early_rx_check_oui() - Configure early RX for AP with beacon drift
  * @mac_ctx: mac context
  * @session: pe session
@@ -1212,16 +1280,51 @@ void lim_passthrough_init_session(struct mac_context *mac_ptr,
  */
 void lim_passthrough_deinit_session(struct mac_context *mac_ptr,
 				    struct sir_delete_session *msg);
+/**
+ * lim_passthrough_peer_setup() - peer setup/update for passthrough mode
+ * @mac: pointer to global MAC context
+ * @msg: pointer to peer setup message (create_only=1 for NEW, 0 for UPDATE)
+ *
+ * Handles both NEW (create DPH entry, WMI_PEER_CREATE) and UPDATE (update
+ * caps in DPH entry, WMI_PEER_ASSOC) actions from set_station_info.
+ *
+ * Return: None
+ */
+void lim_passthrough_peer_setup(struct mac_context *mac,
+				struct sir_passthru_peer_setup_msg *msg);
+
+/**
+ * lim_passthru_peer_del() - delete a passthru peer by MAC address
+ * @mac: pointer to global MAC context
+ * @msg: pointer to peer deletion message
+ *
+ * Looks up the DPH entry by MAC address and calls lim_del_sta() to post
+ * WMA_DELETE_STA_REQ, then removes the DPH entry and releases the AID.
+ *
+ * Return: None
+ */
+void lim_passthru_peer_del(struct mac_context *mac,
+			   struct sir_passthru_peer_del_msg *msg);
 #else
 static inline
 void lim_passthrough_init_session(struct mac_context *mac_ptr,
 				  struct sir_create_session *msg)
 {
 }
-
 static inline
 void lim_passthrough_deinit_session(struct mac_context *mac_ptr,
 				    struct sir_delete_session *msg)
+{
+}
+static inline
+void lim_passthrough_peer_setup(struct mac_context *mac,
+				struct sir_passthru_peer_setup_msg *msg)
+{
+}
+
+static inline
+void lim_passthru_peer_del(struct mac_context *mac,
+			   struct sir_passthru_peer_del_msg *msg)
 {
 }
 #endif

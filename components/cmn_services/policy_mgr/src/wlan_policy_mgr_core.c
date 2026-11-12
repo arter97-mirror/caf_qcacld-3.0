@@ -4822,6 +4822,126 @@ rel_ref:
 }
 
 /**
+ * policy_mgr_update_band_info_for_p2p() - Check band preference for P2P GO
+ * @pm_ctx: Pointer to pm_ctx
+ * @sap_ch_freq: sap/go channel starting channel frequency
+ * @vdev_id: vdev id
+ * @allow_6ghz: if 6 Ghz can be allowed
+ * @allow_2ghz_only: if only 2.4 Ghz is allowed
+ *
+ * Return: void.
+ */
+static void
+policy_mgr_update_band_info_for_p2p(struct policy_mgr_psoc_priv_obj *pm_ctx,
+				    qdf_freq_t sap_ch_freq,
+				    uint8_t vdev_id, bool *allow_6ghz,
+				    bool *allow_2ghz_only)
+{
+	uint8_t peer_band = 0;
+	qdf_freq_t user_freq;
+
+	user_freq = policy_mgr_get_user_config_sap_freq(pm_ctx->psoc, vdev_id);
+	if (!user_freq)
+		user_freq = sap_ch_freq;
+
+	if (pm_ctx->hdd_cbacks.hdd_get_sap_connected_sta_band)
+		peer_band =
+		 pm_ctx->hdd_cbacks.hdd_get_sap_connected_sta_band(pm_ctx->psoc,
+								   vdev_id);
+	/*
+	 * If peer_band is 0, it mean no peer is connected OR
+	 * peer didn't advertised band info OR GO is starting.
+	 * so allow only the original user or lower bands.
+	 */
+	if (!peer_band) {
+		if (WLAN_REG_IS_24GHZ_CH_FREQ(user_freq))
+			*allow_2ghz_only = true;
+		else if (WLAN_REG_IS_5GHZ_CH_FREQ(user_freq))
+			*allow_6ghz = false;
+	}
+
+	/* If peer_band does not support the band, skip the band */
+	if (peer_band && !(peer_band & BIT(REG_BAND_5G)))
+		*allow_2ghz_only = true;
+	if (peer_band && !(peer_band & BIT(REG_BAND_6G)))
+		*allow_6ghz = false;
+}
+
+/**
+ * policy_mgr_get_mlo_sap_scc_freq_on_empty_pcl() - Get MLO SAP force SCC
+ * frequency when PCL is empty
+ * @psoc: Pointer to Psoc
+ * @vdev_id: vdev id
+ * @sap_ch_freq: sap/go channel starting channel frequency
+ * @ml_sap_vdev: whether the vdev is an ML SAP vdev
+ * @intf_ch_freq: prefer force scc frequency
+ *
+ * For MLO SAP with non-2G channel, when PCL is empty
+ * (e.g., ML STA 2G+6G + SAP 2G -> new SAP 5G),
+ * hardware can only support 2 channels simultaneously:
+ *   MAC0: 2GHz (STA 2G + SAP 2G)
+ *   MAC1: 6GHz (STA 6G + SAP 5G -> must SCC to 6G)
+ * Force SCC of SAP's non-2G link to ML STA's non-2G channel.
+ *
+ * Return: QDF_STATUS_SUCCESS if force SCC channel is found.
+ */
+static QDF_STATUS
+policy_mgr_get_mlo_sap_scc_freq_on_empty_pcl(struct wlan_objmgr_psoc *psoc,
+					     uint8_t vdev_id,
+					     qdf_freq_t sap_ch_freq,
+					     bool ml_sap_vdev,
+					     qdf_freq_t *intf_ch_freq)
+{
+	uint32_t conn_index;
+	struct wlan_objmgr_vdev *vdev;
+	struct policy_mgr_psoc_priv_obj *pm_ctx;
+
+	if (!ml_sap_vdev || WLAN_REG_IS_24GHZ_CH_FREQ(sap_ch_freq))
+		return QDF_STATUS_E_INVAL;
+
+	pm_ctx = policy_mgr_get_context(psoc);
+	if (!pm_ctx) {
+		policy_mgr_err("Invalid Context");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_mutex_acquire(&pm_ctx->qdf_conc_list_lock);
+	for (conn_index = 0;
+	     conn_index < MAX_NUMBER_OF_CONC_CONNECTIONS;
+	     conn_index++) {
+		if (!pm_conc_connection_list[conn_index].in_use ||
+		    pm_conc_connection_list[conn_index].mode != PM_STA_MODE ||
+		    WLAN_REG_IS_24GHZ_CH_FREQ(
+		    pm_conc_connection_list[conn_index].freq))
+			continue;
+
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(
+				psoc,
+				pm_conc_connection_list[conn_index].vdev_id,
+				WLAN_POLICY_MGR_ID);
+
+		if (!vdev)
+			continue;
+
+		if (wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+			*intf_ch_freq =
+			pm_conc_connection_list[conn_index].freq;
+			wlan_objmgr_vdev_release_ref(vdev,
+						     WLAN_POLICY_MGR_ID);
+			policy_mgr_debug("MLO SAP vdev %d: force SCC to ML STA freq %d",
+					 vdev_id, *intf_ch_freq);
+			qdf_mutex_release(&pm_ctx->qdf_conc_list_lock);
+			return QDF_STATUS_SUCCESS;
+		}
+		wlan_objmgr_vdev_release_ref(vdev,
+					     WLAN_POLICY_MGR_ID);
+	}
+	qdf_mutex_release(&pm_ctx->qdf_conc_list_lock);
+
+	return QDF_STATUS_E_INVAL;
+}
+
+/**
  * policy_mgr_get_pref_force_scc_freq() - Get preferred force SCC
  * channel frequency
  * @psoc: Pointer to Psoc
@@ -4900,7 +5020,10 @@ policy_mgr_get_pref_force_scc_freq(struct wlan_objmgr_psoc *psoc,
 	if (QDF_IS_STATUS_ERROR(status) || !pcl.pcl_len) {
 		policy_mgr_err("get pcl failed for mode: %d, pcl len %d", mode,
 			       pcl.pcl_len);
-		return QDF_STATUS_E_INVAL;
+		return policy_mgr_get_mlo_sap_scc_freq_on_empty_pcl(
+					psoc, vdev_id,
+					sap_ch_freq, ml_sap_vdev,
+					intf_ch_freq);
 	}
 
 	/*
@@ -4934,6 +5057,16 @@ policy_mgr_get_pref_force_scc_freq(struct wlan_objmgr_psoc *psoc,
 
 	if (wlan_nan_is_disc_active(psoc))
 		nan_scc_freq = policy_mgr_get_sap_scc_freq_nan_present(psoc);
+
+	/*
+	 * Update band pref for GO in non-DBS, to avoid GO moving
+	 * to band which is not supported by CLI.
+	 * If CLI is not connected, avoid upgrading the band.
+	 */
+	if (!is_dbs && op_mode == QDF_P2P_GO_MODE)
+		policy_mgr_update_band_info_for_p2p(pm_ctx, sap_ch_freq,
+						    vdev_id, &allow_6ghz,
+						    &allow_2ghz_only);
 
 	/*
 	 * The preferred force SCC channel is SAP original channel,
@@ -5448,10 +5581,17 @@ void policy_mgr_check_scc_channel(struct wlan_objmgr_psoc *psoc,
 					 num_connections);
 			break;
 		}
-		/* Use PCL and concurrency combo to get the best channel */
-		policy_mgr_get_pref_force_scc_freq(psoc, vdev_id, intf_ch_freq,
-						   sap_ch_freq, acs_band,
-						   allow_6ghz);
+		/* Use PCL and concurrency combo to get the best channel. */
+		if (QDF_IS_STATUS_ERROR(
+			policy_mgr_get_pref_force_scc_freq(psoc,
+							   vdev_id,
+							   intf_ch_freq,
+							   sap_ch_freq,
+							   acs_band,
+							   allow_6ghz))) {
+			policy_mgr_debug("get_pref_force_scc_freq failed vdev %d",
+					 vdev_id);
+		}
 		break;
 	}
 
@@ -5537,8 +5677,9 @@ policy_mgr_sap_ch_width_update(struct wlan_objmgr_psoc *psoc,
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	struct policy_mgr_psoc_priv_obj *pm_ctx;
 	uint8_t sap_vdev_id[MAX_NUMBER_OF_CONC_CONNECTIONS];
+	uint32_t sap_freq_list[MAX_NUMBER_OF_CONC_CONNECTIONS];
 	enum phy_ch_width target_bw;
-	uint32_t sap_cnt;
+	uint32_t sap_cnt, i;
 
 	pm_ctx = policy_mgr_get_context(psoc);
 	if (!pm_ctx) {
@@ -5548,7 +5689,7 @@ policy_mgr_sap_ch_width_update(struct wlan_objmgr_psoc *psoc,
 
 	policy_mgr_debug("action: %d reason: %d", next_action, reason);
 
-	sap_cnt = policy_mgr_get_mode_specific_conn_info(psoc, NULL,
+	sap_cnt = policy_mgr_get_mode_specific_conn_info(psoc, sap_freq_list,
 							 sap_vdev_id,
 							 PM_SAP_MODE);
 	if (!sap_cnt) {
@@ -5561,14 +5702,22 @@ policy_mgr_sap_ch_width_update(struct wlan_objmgr_psoc *psoc,
 	else
 		target_bw = CH_WIDTH_320MHZ;
 
-	status = pm_ctx->sme_cbacks.sme_sap_update_ch_width(psoc,
-							    sap_vdev_id[0],
-							    target_bw, reason,
-							    conc_vdev_id,
-							    request_id);
-	if (QDF_IS_STATUS_ERROR(status))
-		policy_mgr_err("vdev %d failed to set BW to %d",
-			       sap_vdev_id[0], target_bw);
+	for (i = 0; i < sap_cnt; i++) {
+		if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(sap_freq_list[i]))
+			continue;
+
+		if (policy_mgr_get_bw_by_session_id(psoc, sap_vdev_id[i]) !=
+		    CH_WIDTH_320MHZ)
+			continue;
+
+		status = pm_ctx->sme_cbacks.sme_sap_update_ch_width(
+						psoc, sap_vdev_id[i],
+						target_bw, reason,
+						conc_vdev_id, request_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			policy_mgr_err("vdev %d failed to set BW to %d",
+				       sap_vdev_id[i], target_bw);
+	}
 
 	return status;
 }
