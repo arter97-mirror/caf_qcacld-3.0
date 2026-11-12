@@ -256,19 +256,27 @@ lim_convert_assoc_req_frame_to_struct(struct mac_context *mac_ctx,
 	enum wlan_status_code wlan_status;
 	uint32_t offset;
 
-	if (sub_type == LIM_ASSOC) {
+	if (sub_type == LIM_ASSOC)
 		offset = WLAN_ASSOC_REQ_IES_OFFSET;
+	else
+		offset = WLAN_REASSOC_REQ_IES_OFFSET;
+
+	if (frame_len < offset) {
+		pe_err("Frame len %d is less than IE offset %d",
+		       frame_len, offset);
+		return STATUS_UNSPECIFIED_FAILURE;
+	}
+
+	if (sub_type == LIM_ASSOC)
 		wlan_status = sir_convert_assoc_req_frame2_struct(mac_ctx,
 								  frame_buf,
 								  frame_len,
 								  assoc_req);
-	} else {
-		offset = WLAN_REASSOC_REQ_IES_OFFSET;
+	else
 		wlan_status = sir_convert_reassoc_req_frame2_struct(mac_ctx,
 								    frame_buf,
 								    frame_len,
 								    assoc_req);
-	}
 
 	if (wlan_status != STATUS_SUCCESS)
 		return wlan_status;
