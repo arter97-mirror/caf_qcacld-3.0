@@ -1606,7 +1606,7 @@ ucfg_dp_update_bss_peer_info_for_tdls_ctrl(struct wlan_objmgr_psoc *psoc,
 }
 #endif /* CONFIG_BORON */
 
-#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+#if defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK) || defined(WLAN_L2L_FAST_TX)
 QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
 {
 	struct wlan_dp_link *dp_link;
@@ -1672,7 +1672,7 @@ drop:
 	qdf_nbuf_kfree(nbuf);
 	return QDF_STATUS_E_FAILURE;
 }
-#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK || WLAN_L2L_FAST_TX */
 
 QDF_STATUS ucfg_dp_start_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
 {

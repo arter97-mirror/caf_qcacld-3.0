@@ -353,7 +353,7 @@ QDF_STATUS ucfg_dp_rx_ol_init(struct wlan_objmgr_psoc *psoc,
  */
 uint8_t ucfg_dp_get_def_link(struct wlan_objmgr_vdev *vdev);
 
-#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+#if defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK) || defined(WLAN_L2L_FAST_TX)
 /**
  * ucfg_dp_fast_xmit() - Fast TX path for L2L SFE-forwarded frames
  * @nbuf: n/w buffer to transmit
@@ -366,7 +366,7 @@ uint8_t ucfg_dp_get_def_link(struct wlan_objmgr_vdev *vdev);
  * Return: QDF_STATUS_SUCCESS on success, error code otherwise.
  */
 QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev);
-#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK || WLAN_L2L_FAST_TX */
 
 /**
  * ucfg_dp_start_xmit() - Transmit packet on STA interface

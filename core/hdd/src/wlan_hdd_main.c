@@ -8234,7 +8234,7 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 
 	switch (session_type) {
 	case QDF_STA_MODE:
-		num_tx_queues = hdd_get_sta_num_tx_queues();
+		num_tx_queues = hdd_get_num_tx_queues(NDP_NUM_TX_QUEUES);
 		hdd_debug("STA num_tx_queues %u", num_tx_queues);
 		break;
 	case QDF_PASSTHRU_MODE:

@@ -1475,6 +1475,18 @@ config QCA_DP_TX_NBUF_LIST_FREE
 	  by amortising the cost of the network stack SKB reclaim path across
 	  a full ring poll burst.
 
+config WLAN_L2L_FAST_TX
+	bool "Enable fast TX path for L2L IPv4/IPv6 unicast frames"
+	default n
+	help
+	  Route forwarded (non locally generated), linear, IPv4/IPv6 unicast
+	  frames through the DP fast TX handler (dp_tx_fast_send_be/bn)
+	  without requiring SFE or the recycler specific skb flags
+	  (fast_xmit/is_from_recycler/fast_recycled).  The fast TX path uses
+	  dp_tx_nbuf_map_be(), which only cleans the packet headers and uses
+	  the virtual to physical address without a DMA API mapping, and
+	  marks the descriptor so that TX completion skips the DMA unmap.
+
 config QCA_CACHED_RING_DESC
 	bool "Enable cached ring descriptor access"
 	default n

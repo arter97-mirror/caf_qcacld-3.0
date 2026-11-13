@@ -1971,6 +1971,10 @@ defined(CONFIG_WLAN_TX_FLOW_CONTROL_V2)
 #define QCA_DP_TX_NBUF_LIST_FREE (1)
 #endif
 
+#ifdef CONFIG_WLAN_L2L_FAST_TX
+#define WLAN_L2L_FAST_TX (1)
+#endif
+
 #ifdef CONFIG_QCA_CACHED_RING_DESC
 #define QCA_CACHED_RING_DESC (1)
 #endif

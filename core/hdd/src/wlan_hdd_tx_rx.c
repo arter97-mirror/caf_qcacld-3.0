@@ -784,20 +784,89 @@ hdd_handle_icmp_ps_management(struct hdd_adapter *adapter,
  * Return: true if the packet was consumed by the fast path (caller
  *         must return), false if the slow path should continue.
  */
-#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+#if defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK) || defined(WLAN_L2L_FAST_TX)
+#ifdef WLAN_L2L_FAST_TX
+/*
+ * A forwarded frame has been orphaned (skb->sk is NULL) but still carries
+ * the ifindex it was received on. Locally generated frames either keep
+ * their socket or have no input interface (skb_iif == 0), e.g. kernel
+ * control packets and frames orphaned by tunnel/VPN drivers. Packet type
+ * tracking (ARP/EAPOL/DHCP/ICMP) only concerns locally originated frames.
+ */
+static inline bool hdd_is_l2l_fast_xmit_pkt(struct sk_buff *skb)
+{
+	if (skb->sk) {
+		hdd_debug_rl("L2L fast xmit rejected: skb->sk set");
+		return false;
+	}
+
+	if (!skb->skb_iif) {
+		hdd_debug_rl("L2L fast xmit rejected: skb_iif 0");
+		return false;
+	}
+
+	if (skb_is_nonlinear(skb)) {
+		hdd_debug_rl("L2L fast xmit rejected: nonlinear, len %u data_len %u nr_frags %u frag_list %d",
+			     skb->len, skb->data_len, skb_shinfo(skb)->nr_frags,
+			     skb_has_frag_list(skb));
+		return false;
+	}
+
+	if (skb_is_gso(skb)) {
+		hdd_debug_rl("L2L fast xmit rejected: gso, gso_size %u gso_type 0x%x",
+			     skb_shinfo(skb)->gso_size,
+			     skb_shinfo(skb)->gso_type);
+		return false;
+	}
+
+	if (skb->protocol != htons(ETH_P_IP) &&
+	    skb->protocol != htons(ETH_P_IPV6)) {
+		hdd_debug_rl("L2L fast xmit rejected: protocol 0x%x",
+			     ntohs(skb->protocol));
+		return false;
+	}
+
+	if (!is_unicast_ether_addr(skb->data)) {
+		hdd_debug_rl("L2L fast xmit rejected: not unicast, da %pM",
+			     skb->data);
+		return false;
+	}
+
+	if (qdf_nbuf_is_ipv4_tcp_pkt(skb)) {
+		hdd_debug_rl("L2L fast xmit rejected: ipv4 tcp pkt, da %pM",
+				 skb->data);
+		return false;
+	}
+
+	return true;
+}
+#else
+static inline bool hdd_is_l2l_fast_xmit_pkt(struct sk_buff *skb)
+{
+	return false;
+}
+#endif
+
 static bool hdd_try_fast_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	QDF_STATUS status;
+	bool is_l2l = hdd_is_l2l_fast_xmit_pkt(skb);
+	uint16_t proto = ntohs(skb->protocol);
+	uint32_t len = skb->len;
 
-	if (!qdf_nbuf_fast_xmit((qdf_nbuf_t)skb) ||
-	    qdf_nbuf_pkt_type_is_mcast((qdf_nbuf_t)skb))
+	if (!is_l2l &&
+	    (!qdf_nbuf_fast_xmit((qdf_nbuf_t)skb) ||
+	     qdf_nbuf_pkt_type_is_mcast((qdf_nbuf_t)skb)))
 		return false;
 
 	status = ucfg_dp_fast_xmit((qdf_nbuf_t)skb, adapter->deflink->vdev);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
 		netif_trans_update(dev);
 		wlan_hdd_sar_unsolicited_timer_start(adapter->hdd_ctx);
+	} else {
+		hdd_debug_rl("%s: fast xmit failed, status %d proto 0x%x len %u l2l %d",
+			     dev->name, status, proto, len, is_l2l);
 	}
 	return true;
 }
@@ -807,7 +876,7 @@ static inline bool hdd_try_fast_xmit(struct sk_buff *skb,
 {
 	return false;
 }
-#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK || WLAN_L2L_FAST_TX */
 
 /**
  * __hdd_hard_start_xmit() - Transmit a frame
