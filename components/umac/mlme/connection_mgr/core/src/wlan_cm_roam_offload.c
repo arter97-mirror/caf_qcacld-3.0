@@ -2167,6 +2167,7 @@ static void cm_update_crypto_params(struct wlan_objmgr_vdev *vdev,
 				    struct ap_profile *profile)
 {
 	int32_t keymgmt, connected_akm, authmode, uccipher, mccipher;
+	int32_t akm_authmode;
 	enum wlan_crypto_key_mgmt i;
 	int32_t num_allowed_authmode = 0;
 	struct rso_config *rso_cfg;
@@ -2197,7 +2198,26 @@ static void cm_update_crypto_params(struct wlan_objmgr_vdev *vdev,
 	/* Get keymgmt from self security info */
 	keymgmt = rso_cfg->orig_sec_info.key_mgmt;
 
+	/*
+	 * EPPKE and 802.1X in Authentication frames take precedence in
+	 * cm_crypto_authmode_to_wmi_authmode(), so map each AKM without these
+	 * auth bits. Otherwise every AKM is sent as WMI_AUTH_EPPKE or
+	 * WMI_AUTH_8021X when connected with one of them and FW can't roam to
+	 * an AP which doesn't support it.
+	 */
+	akm_authmode = authmode;
+	if (akm_authmode > 0 &&
+	    (QDF_HAS_PARAM(akm_authmode, WLAN_CRYPTO_AUTH_EPPKE) ||
+	     QDF_HAS_PARAM(akm_authmode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH))) {
+		QDF_CLEAR_PARAM(akm_authmode, WLAN_CRYPTO_AUTH_EPPKE);
+		QDF_CLEAR_PARAM(akm_authmode, WLAN_CRYPTO_AUTH_8021X_IN_AUTH);
+		if (!akm_authmode)
+			QDF_SET_PARAM(akm_authmode, WLAN_CRYPTO_AUTH_RSNA);
+	}
+
 	for (i = 0; i < WLAN_CRYPTO_KEY_MGMT_MAX; i++) {
+		if (i == WLAN_CRYPTO_KEY_MGMT_EPPKE)
+			continue;
 		/*
 		 * Send AKM in allowed list which are not present in connected
 		 * akm
@@ -2205,11 +2225,30 @@ static void cm_update_crypto_params(struct wlan_objmgr_vdev *vdev,
 		if (QDF_HAS_PARAM(keymgmt, i) &&
 		    num_allowed_authmode < WLAN_CRYPTO_AUTH_MAX) {
 			profile->allowed_authmode[num_allowed_authmode++] =
-			cm_crypto_authmode_to_wmi_authmode(authmode,
+			cm_crypto_authmode_to_wmi_authmode(akm_authmode,
 							   (keymgmt & (1 << i)),
 							   uccipher);
 		}
 	}
+
+	/*
+	 * The EPPKE and 802.1X in Authentication frames auth bits are stripped
+	 * from the vdev AUTH_MODE when the connected AP doesn't support them,
+	 * so use the original connect request security info to allow roaming
+	 * to an AP which supports them.
+	 */
+	if ((QDF_HAS_PARAM(rso_cfg->orig_sec_info.authmodeset,
+			   WLAN_CRYPTO_AUTH_EPPKE) ||
+	     QDF_HAS_PARAM(keymgmt, WLAN_CRYPTO_KEY_MGMT_EPPKE)) &&
+	    num_allowed_authmode < WLAN_CRYPTO_AUTH_MAX)
+		profile->allowed_authmode[num_allowed_authmode++] =
+							WMI_AUTH_EPPKE;
+
+	if (QDF_HAS_PARAM(rso_cfg->orig_sec_info.authmodeset,
+			  WLAN_CRYPTO_AUTH_8021X_IN_AUTH) &&
+	    num_allowed_authmode < WLAN_CRYPTO_AUTH_MAX)
+		profile->allowed_authmode[num_allowed_authmode++] =
+							WMI_AUTH_8021X;
 
 	profile->num_allowed_authmode = num_allowed_authmode;
 }
