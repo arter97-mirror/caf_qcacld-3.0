@@ -1700,6 +1700,20 @@ int pld_is_qmi_disable(struct device *dev);
 int pld_is_fw_down(struct device *dev);
 
 /**
+ * pld_check_device_down() - Check WLAN fw is down or not
+ *
+ * @dev: device
+ *
+ * Same as pld_is_fw_down(), but additionally checks live MHI exec env
+ * state for bus types that support it, to detect FW-down earlier.
+ *
+ *  Return: 0 FW is not down
+ *          Otherwise FW is down
+ *          Always return 0 for unsupported bus type
+ */
+int pld_check_device_down(struct device *dev);
+
+/**
  * pld_force_assert_target() - Send a force assert request to FW.
  * @dev: device pointer
  *

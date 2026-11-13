@@ -533,6 +533,7 @@ QDF_STATUS cds_set_sub_20_support(bool enable);
 
 bool cds_is_self_recovery_enabled(void);
 bool cds_is_fw_down(void);
+bool cds_check_device_down(void);
 enum QDF_GLOBAL_MODE cds_get_conparam(void);
 
 #ifdef WLAN_LOGGING_SOCK_SVC_ENABLE
