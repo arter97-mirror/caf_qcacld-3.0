@@ -452,6 +452,11 @@ static inline struct kobject *pld_pcie_get_wifi_kobj(struct device *dev)
 	return NULL;
 }
 
+static inline bool pld_pcie_get_recovery_enabled(void)
+{
+	return false;
+}
+
 static inline int pld_pcie_power_on(struct device *dev)
 {
 	return 0;
@@ -1017,6 +1022,11 @@ static inline int pld_pcie_get_pci_slot(struct device *dev)
 	return 0;
 }
 #endif
+
+static inline bool pld_pcie_get_recovery_enabled(void)
+{
+	return cnss_get_recovery_enabled();
+}
 
 #if ((LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)) || \
 	defined(CNSS_PLAT_WIFI_KOBJ_SUPPORT))
