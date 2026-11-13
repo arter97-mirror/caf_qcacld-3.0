@@ -12916,7 +12916,7 @@ wlan_hdd_cfg80211_enhance_roam_events_callback(struct wlan_hdd_link_info *link_i
 	/* nest attribute */
 	data_size += nla_total_size(0);
 
-	data_size += hdd_get_roam_stats_individual_record_len(roam_info, idx);
+	data_size += hdd_get_roam_stats_individual_record_len(roam_info, 0);
 
 	data_size += NLMSG_HDRLEN;
 
