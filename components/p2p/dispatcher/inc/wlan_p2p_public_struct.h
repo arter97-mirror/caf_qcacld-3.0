@@ -83,12 +83,15 @@ struct p2p_ps_params {
  * @chan_freq:   Chan frequency for which this RoC has been requested
  * @phy_mode:    PHY mode
  * @duration:    Duration for the RoC
+ * @rx_addr:     Addr to be allowed in the rx-filter during the RoC, zero
+ *               addr if not needed
  */
 struct p2p_roc_req {
 	uint32_t vdev_id;
 	qdf_freq_t chan_freq;
 	uint32_t phy_mode;
 	uint32_t duration;
+	struct qdf_mac_addr rx_addr;
 };
 
 /**

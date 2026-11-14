@@ -83,6 +83,8 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc);
  * @duration: Duration for this roc request
  * @cookie: Pointer to return cookie to up layer
  * @opmode: Interface type
+ * @rx_addr: Addr to be allowed in the rx-filter during the roc, NULL if
+ *           not needed
  *
  * API to trigger remain on channel request. It returns cookie
  * as the identifier of roc.
@@ -91,7 +93,8 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc);
  */
 int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, uint32_t duration,
-	uint64_t *cookie, enum QDF_OPMODE opmode);
+	uint64_t *cookie, enum QDF_OPMODE opmode,
+	const uint8_t *rx_addr);
 
 /**
  * wlan_cfg80211_cancel_roc() - API to process cfg80211 cancel remain

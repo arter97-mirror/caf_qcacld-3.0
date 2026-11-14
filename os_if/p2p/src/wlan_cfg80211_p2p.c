@@ -596,7 +596,8 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc)
 
 int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, uint32_t duration,
-	uint64_t *cookie, enum QDF_OPMODE opmode)
+	uint64_t *cookie, enum QDF_OPMODE opmode,
+	const uint8_t *rx_addr)
 {
 	struct p2p_roc_req roc_req = {0};
 	struct wlan_objmgr_psoc *psoc;
@@ -627,6 +628,9 @@ int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	roc_req.chan_freq = chan->center_freq;
 	roc_req.duration = duration;
 	roc_req.vdev_id = (uint32_t)vdev_id;
+	if (rx_addr)
+		qdf_mem_copy(roc_req.rx_addr.bytes, rx_addr,
+			     QDF_MAC_ADDR_SIZE);
 
 	ret = policy_mgr_is_chan_ok_for_dnbs(psoc, chan->center_freq, &ok);
 	if (QDF_IS_STATUS_ERROR(ret)) {

@@ -286,16 +286,11 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 	if (!ucfg_nan_is_sta_p2p_ndp_supported(hdd_ctx->psoc))
 		ucfg_nan_disable_concurrency(hdd_ctx->psoc);
 
-	if (rx_addr)
-		wlan_p2p_request_random_mac(psoc, wlan_vdev_get_id(vdev),
-					    (uint8_t *)rx_addr,
-					    chan->center_freq, *cookie,
-					    duration);
-
 	hdd_debug("ROC req: vdev %d adapter device mode %d vdev device mode %d opmode %d",
 		  wlan_vdev_get_id(vdev), adapter->device_mode,
 		  wlan_vdev_mlme_get_opmode(vdev), opmode);
-	status = wlan_cfg80211_roc(vdev, chan, duration, cookie, opmode);
+	status = wlan_cfg80211_roc(vdev, chan, duration, cookie, opmode,
+				   rx_addr);
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_P2P_ID);
 	hdd_debug("remain on channel request, status:%d, cookie:0x%llx",
 		  status, *cookie);

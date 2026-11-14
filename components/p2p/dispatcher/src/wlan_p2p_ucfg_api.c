@@ -161,6 +161,21 @@ QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
 			goto done;
 	}
 
+	if (!qdf_is_macaddr_zero(&roc_req->rx_addr)) {
+		status = p2p_request_random_mac(soc, roc_req->vdev_id,
+						roc_req->rx_addr.bytes,
+						roc_req->chan_freq, id,
+						roc_req->duration);
+		if (QDF_IS_STATUS_SUCCESS(status))
+			roc_ctx->rand_mac_set = true;
+		else
+			p2p_err("vdev %d rx_addr " QDF_MAC_ADDR_FMT " filter set failed %d",
+				roc_req->vdev_id,
+				QDF_MAC_ADDR_REF(roc_req->rx_addr.bytes),
+				status);
+		status = QDF_STATUS_SUCCESS;
+	}
+
 	*cookie = (uint64_t)id;
 	roc_ctx->p2p_soc_obj = p2p_soc_obj;
 	roc_ctx->vdev_id = roc_req->vdev_id;
@@ -180,6 +195,8 @@ QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
 					&msg);
 done:
 	if (QDF_IS_STATUS_ERROR(status)) {
+		if (roc_ctx->rand_mac_set)
+			p2p_del_random_mac(soc, roc_req->vdev_id, id);
 		qdf_mem_free(roc_ctx);
 		qdf_idr_remove(&p2p_soc_obj->p2p_idr, id);
 		p2p_err("post msg fail:%d", status);
