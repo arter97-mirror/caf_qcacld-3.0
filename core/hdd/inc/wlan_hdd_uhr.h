@@ -31,7 +31,7 @@ struct wma_tgt_cfg;
 struct hdd_beacon_data;
 struct sap_config;
 
-#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
+#ifdef WLAN_FEATURE_11BN
 /**
  * hdd_update_tgt_uhr_cap() - Update UHR related capabilities
  * @hdd_ctx: HDD context
@@ -45,7 +45,14 @@ struct sap_config;
  */
 void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
 			    struct wma_tgt_cfg *cfg);
+#else
+static inline void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
+					  struct wma_tgt_cfg *cfg)
+{
+}
+#endif
 
+#if defined(WLAN_FEATURE_11BN) && defined(CFG80211_FEATURE_11BN_SUPPORT)
 /**
  * hdd_update_wiphy_uhr_cap() - update the wiphy with uhr capabilities
  * @hdd_ctx: HDD context
@@ -56,11 +63,6 @@ void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
  */
 void hdd_update_wiphy_uhr_cap(struct hdd_context *hdd_ctx);
 #else
-static inline void hdd_update_tgt_uhr_cap(struct hdd_context *hdd_ctx,
-					  struct wma_tgt_cfg *cfg)
-{
-}
-
 static inline void hdd_update_wiphy_uhr_cap(struct hdd_context *hdd_ctx)
 {
 }
