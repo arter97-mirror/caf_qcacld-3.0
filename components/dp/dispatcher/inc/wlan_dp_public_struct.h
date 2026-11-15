@@ -881,6 +881,7 @@ struct wlan_dp_stc_flow_status {
  * @dp_pm_qos_update_request: Callback to send update pm qos request
  * @dp_pld_remove_pm_qos: Callback to send remove pld pm qos request
  * @dp_pld_request_pm_qos: Callback to send pld pm qos request
+ * @dp_pm_qos_refresh: Callback to re-apply PM QoS after IRQ re-affinity
  * @dp_pktlog_enable_disable:Callback to set packet log
  * @dp_is_roaming_in_progress:Callback to check if roaming is in progress
  * @dp_is_ap_active:Callback to check if AP is active
@@ -970,6 +971,7 @@ struct wlan_dp_psoc_callbacks {
 					 cpumask_t *mask);
 	void (*dp_pld_remove_pm_qos)(hdd_cb_handle context);
 	void (*dp_pld_request_pm_qos)(hdd_cb_handle context);
+	void (*dp_pm_qos_refresh)(hdd_cb_handle context);
 	int (*dp_pktlog_enable_disable)(hdd_cb_handle context,
 					bool enable_disable_flag,
 					uint8_t user_triggered, int size);

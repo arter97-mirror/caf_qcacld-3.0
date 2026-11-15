@@ -2777,6 +2777,7 @@ void ucfg_dp_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 		cb_obj->dp_pm_qos_update_request;
 	dp_ctx->dp_ops.dp_pld_remove_pm_qos = cb_obj->dp_pld_remove_pm_qos;
 	dp_ctx->dp_ops.dp_pld_request_pm_qos = cb_obj->dp_pld_request_pm_qos;
+	dp_ctx->dp_ops.dp_pm_qos_refresh = cb_obj->dp_pm_qos_refresh;
 	dp_ctx->dp_ops.dp_pm_qos_add_request = cb_obj->dp_pm_qos_add_request;
 	dp_ctx->dp_ops.dp_pm_qos_remove_request =
 		cb_obj->dp_pm_qos_remove_request;
@@ -3910,6 +3911,27 @@ QDF_STATUS ucfg_dp_softap_wds_ext_rx_handler(struct wlan_objmgr_vdev *vdev,
 	return dp_softap_wds_ext_rx_handler(dp_link, dev, nbuf);
 }
 #endif /* QCA_SUPPORT_WDS_EXTENDED */
+
+/**
+ * ucfg_dp_get_ext_grp_irq_cpumask() - Get CPU mask of EXT group RX ring IRQs.
+ * @psoc: psoc handle
+ * @cpu_mask: output cpu mask
+ *
+ * Returns the union of CPUs the DP EXT group RX ring IRQs are currently
+ * affined to. Priority: load-balancer curr_cpu_mask -> dp_rx_intr_cpumask ->
+ * dp_irq_affinity_mask -> all online CPUs (fallback).
+ */
+void ucfg_dp_get_ext_grp_irq_cpumask(struct wlan_objmgr_psoc *psoc,
+				     qdf_cpu_mask *cpu_mask)
+{
+	struct wlan_dp_psoc_context *dp_ctx = dp_psoc_get_priv(psoc);
+
+	if (!dp_ctx) {
+		qdf_cpumask_copy(cpu_mask, cpu_online_mask);
+		return;
+	}
+	wlan_dp_get_ext_grp_irq_cpumask(dp_ctx, cpu_mask);
+}
 
 #if defined(WLAN_FEATURE_SAWFISH) || defined(WLAN_DP_FEATURE_STC)
 uint32_t ucfg_dp_spm_get_logmask(struct wlan_objmgr_psoc *psoc)

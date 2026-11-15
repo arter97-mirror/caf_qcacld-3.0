@@ -88,6 +88,7 @@ struct cpu_irq_load {
  * @in_default_affinity: currently default affinity is set for dp rx interrupts
  * @preferred_mask_change_by_cpuhp: preferred cpumask change due to cpu hotplug
  * @reo_cpu_map: REO to CPU mapping
+ * @pm_qos_cpu_mask: cpu mask of last PM QoS vote; skip refresh if unchanged
  */
 struct wlan_dp_lb_data {
 	struct cpu_irq_load cpu_load[QDF_MAX_AVAILABLE_CPU];
@@ -103,6 +104,7 @@ struct wlan_dp_lb_data {
 	bool in_default_affinity;
 	bool preferred_mask_change_by_cpuhp;
 	uint8_t reo_cpu_map[MAX_REO_DEST_RINGS];
+	qdf_cpu_mask pm_qos_cpu_mask;
 };
 
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
@@ -141,6 +143,14 @@ void wlan_dp_lb_compute_stats_average(struct wlan_dp_psoc_context *dp_ctx,
  * Return: none
  */
 void wlan_dp_lb_set_default_affinity(struct wlan_dp_psoc_context *dp_ctx);
+
+/**
+ * wlan_dp_lb_get_curr_cpumask() - Get current load-balancer CPU mask
+ * @dp_ctx: DP psoc context
+ * @cpu_mask: output cpu mask (populated under lock)
+ */
+void wlan_dp_lb_get_curr_cpumask(struct wlan_dp_psoc_context *dp_ctx,
+				 qdf_cpu_mask *cpu_mask);
 #else
 static inline void wlan_dp_load_balancer_init(struct wlan_objmgr_psoc *psoc)
 {
@@ -159,6 +169,13 @@ wlan_dp_lb_compute_stats_average(struct wlan_dp_psoc_context *dp_ctx,
 static inline void
 wlan_dp_lb_set_default_affinity(struct wlan_dp_psoc_context *dp_ctx)
 {
+}
+
+static inline void
+wlan_dp_lb_get_curr_cpumask(struct wlan_dp_psoc_context *dp_ctx,
+			    qdf_cpu_mask *cpu_mask)
+{
+	qdf_cpumask_clear(cpu_mask);
 }
 #endif
 #endif /* _WLAN_DP_LOAD_BALACE_H_ */

@@ -503,6 +503,14 @@ static void wlan_dp_lb_handler(struct wlan_dp_psoc_context *dp_ctx)
 
 	dp_info("Total time taken for load balance %lluns",
 		lb_data->last_load_balanced_time - start_time);
+
+	if (dp_ctx->dp_ops.dp_pm_qos_refresh &&
+	    !qdf_cpumask_equal(&lb_data->curr_cpu_mask,
+			       &lb_data->pm_qos_cpu_mask)) {
+		qdf_cpumask_copy(&lb_data->pm_qos_cpu_mask,
+				 &lb_data->curr_cpu_mask);
+		dp_ctx->dp_ops.dp_pm_qos_refresh(dp_ctx->dp_ops.callback_ctx);
+	}
 }
 
 static inline void
@@ -612,6 +620,15 @@ load_balance:
 	wlan_dp_lb_set_default_affinity(dp_ctx);
 	wlan_dp_lb_handler(dp_ctx);
 }
+
+void wlan_dp_lb_get_curr_cpumask(struct wlan_dp_psoc_context *dp_ctx,
+				 qdf_cpu_mask *cpu_mask)
+{
+	qdf_spin_lock_bh(&dp_ctx->lb_data.load_balance_lock);
+	qdf_cpumask_copy(cpu_mask, &dp_ctx->lb_data.curr_cpu_mask);
+	qdf_spin_unlock_bh(&dp_ctx->lb_data.load_balance_lock);
+}
+
 #else
 static inline void
 wlan_dp_lb_check_for_cpu_mask_change(struct wlan_dp_psoc_context *dp_ctx)
