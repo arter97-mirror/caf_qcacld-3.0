@@ -3103,7 +3103,14 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 
 	rrm_cap_ie_data = wlan_cm_get_rrm_cap_ie_data();
 
-	if (rso_cfg->assoc_ie.ptr) {
+	if (rso_cfg->assoc_ie.ptr &&
+	    rso_cfg->assoc_ie.len > sizeof(rso_mode_cfg->assoc_ie)) {
+		/* Do not truncate: a cut IE would be malformed for FW */
+		mlme_err("vdev:%d assoc IE len %u exceeds max %zu, dropping",
+			 vdev_id, rso_cfg->assoc_ie.len,
+			 sizeof(rso_mode_cfg->assoc_ie));
+		rso_mode_cfg->assoc_ie_length = 0;
+	} else if (rso_cfg->assoc_ie.ptr) {
 		/* Re-Assoc IE TLV parameters */
 		rso_mode_cfg->assoc_ie_length = rso_cfg->assoc_ie.len;
 		qdf_mem_copy(rso_mode_cfg->assoc_ie, rso_cfg->assoc_ie.ptr,
@@ -6325,6 +6332,12 @@ void cm_update_session_assoc_ie(struct wlan_objmgr_psoc *psoc,
 {
 	struct rso_config *rso_cfg;
 	struct wlan_objmgr_vdev *vdev;
+
+	if (assoc_ie->len > MAX_ASSOC_IE_LENGTH) {
+		mlme_err("vdev:%d assoc IE len %u exceeds max %d",
+			 vdev_id, assoc_ie->len, MAX_ASSOC_IE_LENGTH);
+		return;
+	}
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
 						    WLAN_MLME_CM_ID);
