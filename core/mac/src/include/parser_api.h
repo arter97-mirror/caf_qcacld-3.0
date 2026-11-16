@@ -1119,31 +1119,36 @@ populate_dot11f_qos_caps_station(struct mac_context *mac, struct pe_session *ses
 
 QDF_STATUS
 populate_dot11f_rsn(struct mac_context *mac,
-		tpSirRSNie pRsnIe, tDot11fIERSN *pDot11f);
+		uint8_t *ie_data, uint16_t ie_len,
+		tDot11fIERSN *pDot11f);
 
 QDF_STATUS
 populate_dot11f_rsn_opaque(struct mac_context *mac,
-		tpSirRSNie pRsnIe, tDot11fIERSNOpaque *pDot11f);
+		const uint8_t *ie_data, uint16_t ie_len,
+		tDot11fIERSNOpaque *pDot11f);
 
 #if defined(FEATURE_WLAN_WAPI)
 QDF_STATUS
 populate_dot11f_wapi(struct mac_context *mac,
-		     tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f);
+		     uint8_t *ie_data, uint16_t ie_len,
+		     tDot11fIEWAPI
+		     *pDot11f);
 
 QDF_STATUS populate_dot11f_wapi_opaque(struct mac_context *mac,
-				       tpSirRSNie pRsnIe,
+				       const uint8_t *ie_data, uint16_t ie_len,
 				       tDot11fIEWAPIOpaque *pDot11f);
 #else
 static inline QDF_STATUS
 populate_dot11f_wapi(struct mac_context *mac,
-		     tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f)
+		     uint8_t *ie_data, uint16_t ie_len,
+		     tDot11fIEWAPI *pDot11f)
 {
 	return QDF_STATUS_SUCCESS;
 }
 
 static inline QDF_STATUS
 populate_dot11f_wapi_opaque(struct mac_context *mac,
-			    tpSirRSNie pRsnIe,
+			    const uint8_t *ie_data, uint16_t ie_len,
 			    tDot11fIEWAPIOpaque *pDot11f)
 {
 	return QDF_STATUS_SUCCESS;
@@ -1284,11 +1289,13 @@ void populate_dot11f_wmm_params(struct mac_context *mac,
 
 QDF_STATUS
 populate_dot11f_wpa(struct mac_context *mac,
-		tpSirRSNie pRsnIe, tDot11fIEWPA *pDot11f);
+		uint8_t *ie_data, uint16_t ie_len,
+		tDot11fIEWPA *pDot11f);
 
 QDF_STATUS
 populate_dot11f_wpa_opaque(struct mac_context *mac,
-			tpSirRSNie pRsnIe, tDot11fIEWPAOpaque *pDot11f);
+			const uint8_t *ie_data, uint16_t ie_len,
+			tDot11fIEWPAOpaque *pDot11f);
 
 void populate_dot11f_tspec(struct mac_tspec_ie *pOld, tDot11fIETSPEC *pDot11f);
 
@@ -1374,7 +1381,8 @@ void populate_dot11f_assoc_rsp_rates(struct mac_context *mac,
 				tDot11fIEExtSuppRates *pExt,
 				uint16_t *_11bRates, uint16_t *_11aRates);
 
-int find_ie_location(struct mac_context *mac, tpSirRSNie pRsnIe, uint8_t EID);
+int find_ie_location(const uint8_t *ie_data, uint16_t ie_data_len,
+		     uint8_t eid);
 
 /**
  * wlan_get_cb_mode() - Get channel bonding mode from beacon

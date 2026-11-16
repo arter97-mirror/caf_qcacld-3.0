@@ -274,10 +274,12 @@ void lim_send_reassoc_req_with_ft_ies_mgmt_frame(struct mac_context *mac_ctx,
 			wps_ie = limGetWscIEPtr(mac_ctx, add_ie, add_ie_len);
 		if (!wps_ie) {
 			populate_dot11f_rsn_opaque(mac_ctx,
-				&(pe_session->pLimReAssocReq->rsnIE),
+				pe_session->pLimReAssocReq->rsnIE.rsnIEdata,
+				pe_session->pLimReAssocReq->rsnIE.length,
 				&frm->RSNOpaque);
 			populate_dot11f_wpa_opaque(mac_ctx,
-				&(pe_session->pLimReAssocReq->rsnIE),
+				pe_session->pLimReAssocReq->rsnIE.rsnIEdata,
+				pe_session->pLimReAssocReq->rsnIE.length,
 				&frm->WPAOpaque);
 		}
 #ifdef FEATURE_WLAN_ESE
@@ -702,6 +704,7 @@ void lim_send_reassoc_req_mgmt_frame(struct mac_context *mac,
 	uint8_t *bcn_ie = NULL;
 	uint32_t bcn_ie_len = 0;
 	uint8_t *p_ext_cap = NULL;
+	tpSirRSNie rsn_ie;
 	enum rateid min_rid = RATEID_DEFAULT;
 
 	if (!pe_session)
@@ -826,16 +829,20 @@ void lim_send_reassoc_req_mgmt_frame(struct mac_context *mac,
 	if (nAddIELen && pAddIE)
 		wpsIe = limGetWscIEPtr(mac, pAddIE, nAddIELen);
 	if (!wpsIe) {
+		rsn_ie = &pe_session->pLimReAssocReq->rsnIE;
 		populate_dot11f_rsn_opaque(mac,
-				&(pe_session->pLimReAssocReq->rsnIE),
+				rsn_ie->rsnIEdata,
+				rsn_ie->length,
 				&frm->RSNOpaque);
 		populate_dot11f_wpa_opaque(mac,
-				&(pe_session->pLimReAssocReq->rsnIE),
+				rsn_ie->rsnIEdata,
+				rsn_ie->length,
 				&frm->WPAOpaque);
 #if defined(FEATURE_WLAN_WAPI)
 		populate_dot11f_wapi_opaque(mac,
-					    &(pe_session->pLimReAssocReq->
-					      rsnIE), &frm->WAPIOpaque);
+					rsn_ie->rsnIEdata,
+					rsn_ie->length,
+					&frm->WAPIOpaque);
 #endif /* defined(FEATURE_WLAN_WAPI) */
 	}
 	/* include WME EDCA IE as well */

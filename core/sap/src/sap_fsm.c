@@ -5812,12 +5812,23 @@ sap_build_rnrie_config(struct start_bss_config *sap_bss_cfg,
  *
  * This function fills the start bss request for SAP
  *
- * Return: None
+ * Return: QDF_STATUS
  */
-void
+QDF_STATUS
 sap_build_start_bss_config(struct start_bss_config *sap_bss_cfg,
 			   struct sap_config *config)
 {
+	if (!sap_bss_cfg || !config)
+		return QDF_STATUS_E_INVAL;
+
+	if (config->RSNWPAReqIELength > sizeof(sap_bss_cfg->rsn_ie)) {
+		sap_err("vdev %d RSN/WPA IE length %u exceeds buffer %zu",
+			sap_bss_cfg->vdev_id,
+			(unsigned int)config->RSNWPAReqIELength,
+			sizeof(sap_bss_cfg->rsn_ie));
+		return QDF_STATUS_E_INVAL;
+	}
+
 	qdf_mem_zero(&sap_bss_cfg->ssId.ssId, sizeof(sap_bss_cfg->ssId.ssId));
 	sap_bss_cfg->ssId.length = config->SSIDinfo.ssid.length;
 	qdf_mem_copy(&sap_bss_cfg->ssId.ssId, config->SSIDinfo.ssid.ssId,
@@ -5838,9 +5849,9 @@ sap_build_start_bss_config(struct start_bss_config *sap_bss_cfg,
 	sap_bss_cfg->beacon_tx_rate = config->beacon_tx_rate;
 
 	/* RSNIE */
-	sap_bss_cfg->rsnIE.length = config->RSNWPAReqIELength;
+	sap_bss_cfg->rsn_ie_len = config->RSNWPAReqIELength;
 	if (config->RSNWPAReqIELength)
-		qdf_mem_copy(sap_bss_cfg->rsnIE.rsnIEdata,
+		qdf_mem_copy(sap_bss_cfg->rsn_ie,
 			     config->RSNWPAReqIE, config->RSNWPAReqIELength);
 
 	/* Probe response IE */
@@ -5894,5 +5905,5 @@ sap_build_start_bss_config(struct start_bss_config *sap_bss_cfg,
 	}
 	sap_build_rnrie_config(sap_bss_cfg, config);
 
-	return;
+	return QDF_STATUS_SUCCESS;
 }

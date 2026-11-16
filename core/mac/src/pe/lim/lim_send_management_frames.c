@@ -954,10 +954,12 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 
 	if (pe_session->pLimStartBssReq) {
 		populate_dot11f_wpa(mac_ctx,
-			&(pe_session->pLimStartBssReq->rsnIE),
+			pe_session->pLimStartBssReq->rsn_ie,
+			pe_session->pLimStartBssReq->rsn_ie_len,
 			&frm->WPA);
 		populate_dot11f_rsn_opaque(mac_ctx,
-			&(pe_session->pLimStartBssReq->rsnIE),
+			pe_session->pLimStartBssReq->rsn_ie,
+			pe_session->pLimStartBssReq->rsn_ie_len,
 			&frm->RSNOpaque);
 	}
 
@@ -967,7 +969,8 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 #if defined(FEATURE_WLAN_WAPI)
 	if (pe_session->pLimStartBssReq)
 		populate_dot11f_wapi(mac_ctx,
-			&(pe_session->pLimStartBssReq->rsnIE),
+			pe_session->pLimStartBssReq->rsn_ie,
+			pe_session->pLimStartBssReq->rsn_ie_len,
 			&frm->WAPI);
 #endif /* defined(FEATURE_WLAN_WAPI) */
 
@@ -3916,6 +3919,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	uint8_t *bcn_ie = NULL;
 	uint32_t bcn_ie_len = 0;
 	uint32_t aes_block_size_len = 0;
+	tpSirRSNie rsn_ie;
 	enum rateid min_rid = RATEID_DEFAULT;
 	uint8_t *mbo_ie = NULL, *adaptive_11r_ie = NULL, *vendor_ies = NULL;
 	uint8_t mbo_ie_len = 0, adaptive_11r_ie_len = 0;
@@ -4082,15 +4086,19 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		wps_ie = limGetWscIEPtr(mac_ctx, add_ie, add_ie_len);
 
 	if (!wps_ie) {
+		rsn_ie = &pe_session->lim_join_req->rsnIE;
 		populate_dot11f_rsn_opaque(mac_ctx,
-					   &pe_session->lim_join_req->rsnIE,
-					   &frm->RSNOpaque);
+						   rsn_ie->rsnIEdata,
+						   rsn_ie->length,
+						   &frm->RSNOpaque);
 		populate_dot11f_wpa_opaque(mac_ctx,
-					   &pe_session->lim_join_req->rsnIE,
-					   &frm->WPAOpaque);
+						   rsn_ie->rsnIEdata,
+						   rsn_ie->length,
+						   &frm->WPAOpaque);
 #if defined(FEATURE_WLAN_WAPI)
 		populate_dot11f_wapi_opaque(mac_ctx,
-			&(pe_session->lim_join_req->rsnIE),
+			rsn_ie->rsnIEdata,
+			rsn_ie->length,
 			&frm->WAPIOpaque);
 #endif /* defined(FEATURE_WLAN_WAPI) */
 	}

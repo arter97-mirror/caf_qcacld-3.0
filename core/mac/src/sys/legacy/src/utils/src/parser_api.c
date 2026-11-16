@@ -138,48 +138,27 @@ static inline void __print_wmm_params(struct mac_context *mac,
 /* ////////////////////////////////////////////////////////////////////// */
 /* Functions for populating "dot11f" style IEs */
 
-/* return: >= 0, the starting location of the IE in rsnIEdata inside tSirRSNie */
+/* return: >= 0, the starting location of the IE in ie_data */
 /*         < 0, cannot find */
-int find_ie_location(struct mac_context *mac, tpSirRSNie pRsnIe, uint8_t EID)
+int find_ie_location(const uint8_t *ie_data, uint16_t ie_data_len,
+		     uint8_t eid)
 {
-	int idx, ieLen, bytesLeft;
+	uint16_t index = 0;
+	uint16_t ie_len;
 	int ret_val = -1;
 
-	/* Here's what's going on: 'rsnIe' looks like this: */
+	if (!ie_data)
+		return ret_val;
 
-	/*     typedef struct sSirRSNie */
-	/*     { */
-	/*         uint16_t       length; */
-	/*         uint8_t        rsnIEdata[WLAN_MAX_IE_LEN+2]; */
-	/*     } tSirRSNie, *tpSirRSNie; */
-
-	/* other code records both the WPA & RSN IEs (including their EIDs & */
-	/* lengths) into the array 'rsnIEdata'.  We may have: */
-
-	/*     With WAPI support, there may be 3 IEs here */
-	/*     It can be only WPA IE, or only RSN IE or only WAPI IE */
-	/*     Or two or all three of them with no particular ordering */
-
-	/* The if/then/else statements that follow are here to figure out */
-	/* whether we have the WPA IE, and where it is if we *do* have it. */
-
-	/* Save the first IE length */
-	ieLen = pRsnIe->rsnIEdata[1] + 2;
-	idx = 0;
-	bytesLeft = pRsnIe->length;
-
-	while (1) {
-		if (EID == pRsnIe->rsnIEdata[idx])
-			/* Found it */
-			return idx;
-		if (EID != pRsnIe->rsnIEdata[idx] &&
-		    /* & if no more IE, */
-		    bytesLeft <= (uint16_t)(ieLen))
+	while (index + 2 <= ie_data_len) {
+		ie_len = ie_data[index + 1] + 2;
+		if (ie_len > ie_data_len - index)
 			return ret_val;
 
-		bytesLeft -= ieLen;
-		ieLen = pRsnIe->rsnIEdata[idx + 1] + 2;
-		idx += ieLen;
+		if (ie_data[index] == eid)
+			return index;
+
+		index += ie_len;
 	}
 
 	return ret_val;
@@ -2732,16 +2711,17 @@ populate_dot11f_qos_caps_station(struct mac_context *mac, struct pe_session *pe_
 
 QDF_STATUS
 populate_dot11f_rsn(struct mac_context *mac,
-		    tpSirRSNie pRsnIe, tDot11fIERSN *pDot11f)
+		    uint8_t *ie_data, uint16_t ie_len,
+		    tDot11fIERSN *pDot11f)
 {
 	uint32_t status;
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_RSN);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_RSN);
 		if (0 <= idx) {
-			status = dot11f_unpack_ie_rsn(mac, pRsnIe->rsnIEdata + idx + 2,   /* EID, length */
-						      pRsnIe->rsnIEdata[idx + 1],
+			status = dot11f_unpack_ie_rsn(mac, ie_data + idx + 2,
+						      ie_data[idx + 1],
 						      pDot11f, false);
 			if (DOT11F_FAILED(status)) {
 				pe_err("Parse failure in Populate Dot11fRSN (0x%08x)",
@@ -2756,19 +2736,23 @@ populate_dot11f_rsn(struct mac_context *mac,
 	return QDF_STATUS_SUCCESS;
 } /* End populate_dot11f_rsn. */
 
-QDF_STATUS populate_dot11f_rsn_opaque(struct mac_context *mac,
-					 tpSirRSNie pRsnIe,
-					 tDot11fIERSNOpaque *pDot11f)
+QDF_STATUS
+populate_dot11f_rsn_opaque(struct mac_context *mac,
+			    const uint8_t *ie_data, uint16_t ie_len,
+			    tDot11fIERSNOpaque *pDot11f)
 {
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_RSN);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_RSN);
 		if (0 <= idx) {
+			if (ie_data[idx + 1] > sizeof(pDot11f->data))
+				return QDF_STATUS_E_INVAL;
+
 			pDot11f->present = 1;
-			pDot11f->num_data = pRsnIe->rsnIEdata[idx + 1];
-			qdf_mem_copy(pDot11f->data, pRsnIe->rsnIEdata + idx + 2,        /* EID, len */
-				     pRsnIe->rsnIEdata[idx + 1]);
+			pDot11f->num_data = ie_data[idx + 1];
+			qdf_mem_copy(pDot11f->data, ie_data + idx + 2,
+				     ie_data[idx + 1]);
 		}
 	}
 
@@ -2780,16 +2764,17 @@ QDF_STATUS populate_dot11f_rsn_opaque(struct mac_context *mac,
 
 QDF_STATUS
 populate_dot11f_wapi(struct mac_context *mac,
-		     tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f)
+		     uint8_t *ie_data, uint16_t ie_len,
+		     tDot11fIEWAPI *pDot11f)
 {
 	uint32_t status;
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_WAPI);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_WAPI);
 		if (0 <= idx) {
-			status = dot11f_unpack_ie_wapi(mac, pRsnIe->rsnIEdata + idx + 2,  /* EID, length */
-						       pRsnIe->rsnIEdata[idx + 1],
+			status = dot11f_unpack_ie_wapi(mac, ie_data + idx + 2,
+						       ie_data[idx + 1],
 						       pDot11f, false);
 			if (DOT11F_FAILED(status)) {
 				pe_err("Parse failure (0x%08x)", status);
@@ -2803,18 +2788,22 @@ populate_dot11f_wapi(struct mac_context *mac,
 } /* End populate_dot11f_wapi. */
 
 QDF_STATUS populate_dot11f_wapi_opaque(struct mac_context *mac,
-					  tpSirRSNie pRsnIe,
+					  const uint8_t *ie_data,
+					  uint16_t ie_len,
 					  tDot11fIEWAPIOpaque *pDot11f)
 {
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_WAPI);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_WAPI);
 		if (0 <= idx) {
+			if (ie_data[idx + 1] > sizeof(pDot11f->data))
+				return QDF_STATUS_E_INVAL;
+
 			pDot11f->present = 1;
-			pDot11f->num_data = pRsnIe->rsnIEdata[idx + 1];
-			qdf_mem_copy(pDot11f->data, pRsnIe->rsnIEdata + idx + 2,        /* EID, len */
-				     pRsnIe->rsnIEdata[idx + 1]);
+			pDot11f->num_data = ie_data[idx + 1];
+			qdf_mem_copy(pDot11f->data, ie_data + idx + 2,
+				     ie_data[idx + 1]);
 		}
 	}
 
@@ -3327,16 +3316,21 @@ void populate_dot11f_wmm_params(struct mac_context *mac,
 
 QDF_STATUS
 populate_dot11f_wpa(struct mac_context *mac,
-		    tpSirRSNie pRsnIe, tDot11fIEWPA *pDot11f)
+		    uint8_t *ie_data, uint16_t ie_len,
+		    tDot11fIEWPA *pDot11f)
 {
 	uint32_t status;
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_WPA);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_WPA);
 		if (0 <= idx) {
-			status = dot11f_unpack_ie_wpa(mac, pRsnIe->rsnIEdata + idx + 2 + 4,       /* EID, length, OUI */
-						      pRsnIe->rsnIEdata[idx + 1] - 4,   /* OUI */
+			if (ie_data[idx + 1] < RSN_OUI_SIZE)
+				return QDF_STATUS_E_INVAL;
+
+			status = dot11f_unpack_ie_wpa(mac,
+						      ie_data + idx + 2 + 4,
+						      ie_data[idx + 1] - 4,
 						      pDot11f, false);
 			if (DOT11F_FAILED(status)) {
 				pe_err("Parse failure in Populate Dot11fWPA (0x%08x)",
@@ -3350,18 +3344,27 @@ populate_dot11f_wpa(struct mac_context *mac,
 } /* End populate_dot11f_wpa. */
 
 QDF_STATUS populate_dot11f_wpa_opaque(struct mac_context *mac,
-					 tpSirRSNie pRsnIe,
+					 const uint8_t *ie_data,
+					 uint16_t ie_len,
 					 tDot11fIEWPAOpaque *pDot11f)
 {
 	int idx;
 
-	if (pRsnIe->length) {
-		idx = find_ie_location(mac, pRsnIe, DOT11F_EID_WPA);
+	if (ie_data && ie_len) {
+		idx = find_ie_location(ie_data, ie_len, DOT11F_EID_WPA);
 		if (0 <= idx) {
+			if (ie_data[idx + 1] < RSN_OUI_SIZE)
+				return QDF_STATUS_E_INVAL;
+
+			if (ie_data[idx + 1] - RSN_OUI_SIZE >
+			    sizeof(pDot11f->data))
+				return QDF_STATUS_E_INVAL;
+
 			pDot11f->present = 1;
-			pDot11f->num_data = pRsnIe->rsnIEdata[idx + 1] - 4;
-			qdf_mem_copy(pDot11f->data, pRsnIe->rsnIEdata + idx + 2 + 4,    /* EID, len, OUI */
-				     pRsnIe->rsnIEdata[idx + 1] - 4);   /* OUI */
+			pDot11f->num_data = ie_data[idx + 1] - RSN_OUI_SIZE;
+			qdf_mem_copy(pDot11f->data,
+				     ie_data + idx + 2 + RSN_OUI_SIZE,
+				     ie_data[idx + 1] - RSN_OUI_SIZE);
 		}
 	}
 
@@ -7990,8 +7993,16 @@ populate_dot11f_ese_cckm_opaque(struct mac_context *mac,
 		qdf_mem_copy(ie.rsnIEdata, connect_info->cckm_ie,
 			     connect_info->cckm_ie_len);
 		ie.length = connect_info->cckm_ie_len;
-		idx = find_ie_location(mac, &ie, DOT11F_EID_ESECCKMOPAQUE);
+		idx = find_ie_location(ie.rsnIEdata, ie.length,
+				       DOT11F_EID_ESECCKMOPAQUE);
 		if (idx >= 0) {
+			if (ie.rsnIEdata[idx + 1] < RSN_OUI_SIZE)
+				return QDF_STATUS_E_INVAL;
+
+			if (ie.rsnIEdata[idx + 1] - RSN_OUI_SIZE >
+			    sizeof(pDot11f->data))
+				return QDF_STATUS_E_INVAL;
+
 			pDot11f->present = 1;
 			/* Dont include OUI */
 			pDot11f->num_data = ie.rsnIEdata[idx + 1] - 4;
