@@ -6127,6 +6127,19 @@ int hdd_wlan_start_modules(struct hdd_context *hdd_ctx, bool reinit)
 			}
 		}
 
+		/*
+		 * Advertise the mgmt rx srng to FW only as the last step that
+		 * can fail, so that no start-up unwind path frees the ring
+		 * while FW holds its address.
+		 */
+		status = ucfg_mgmt_rx_srng_attach_target(hdd_ctx->psoc);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			hdd_err("Failed to attach mgmt rx srng; status:%d",
+				status);
+			ret = qdf_status_to_os_return(status);
+			goto deconfigure_cds;
+		}
+
 		hdd_enable_power_management(hdd_ctx);
 
 		hdd_skip_acs_scan_timer_init(hdd_ctx);

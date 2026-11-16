@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * SPDX-License-Identifier: ISC
  */
 
@@ -18,6 +18,14 @@
 QDF_STATUS ucfg_mgmt_rx_srng_init(void);
 void ucfg_mgmt_rx_srng_deinit(void);
 bool ucfg_wlan_mgmt_rx_srng_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_mgmt_rx_srng_attach_target() - Advertise mgmt rx srng to FW
+ * @psoc: psoc object
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_mgmt_rx_srng_attach_target(struct wlan_objmgr_psoc *psoc);
 #else
 static inline QDF_STATUS ucfg_mgmt_rx_srng_init(void)
 {
@@ -31,6 +39,12 @@ static inline void ucfg_mgmt_rx_srng_deinit(void)
 static inline bool ucfg_wlan_mgmt_rx_srng_enabled(struct wlan_objmgr_psoc *psoc)
 {
 	return false;
+}
+
+static inline
+QDF_STATUS ucfg_mgmt_rx_srng_attach_target(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 

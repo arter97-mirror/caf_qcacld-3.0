@@ -370,7 +370,6 @@ QDF_STATUS wlan_mgmt_rx_srng_pdev_create_notification(
 	struct mgmt_rx_srng_psoc_priv *psoc_priv;
 	struct wlan_objmgr_psoc *psoc;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
-	int thres;
 
 	if (!hif_ctx) {
 		mgmt_rx_srng_err("invalid hif context");
@@ -410,7 +409,6 @@ QDF_STATUS wlan_mgmt_rx_srng_pdev_create_notification(
 		return status;
 	}
 	pdev_priv->pdev = pdev;
-	thres = cfg_get(psoc, CFG_MGMT_RX_SRNG_REAP_EVENT_THRESHOLD);
 	pdev_priv->hal_soc = hif_get_hal_handle(hif_ctx);
 
 	status = wlan_mgmt_rx_srng_setup(pdev_priv);
@@ -431,18 +429,8 @@ QDF_STATUS wlan_mgmt_rx_srng_pdev_create_notification(
 		goto free_srng_buffers;
 	}
 
-	tgt_mgmt_rx_srng_send_reap_threshold(psoc, thres);
-
-	status = wlan_mgmt_rx_srng_htt_setup_send(pdev);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		mgmt_rx_srng_err("SRNG setup sned failed");
-		goto unregister_ev_handlers;
-	}
-
 	return status;
 
-unregister_ev_handlers:
-	tgt_mgmt_rx_srng_unregister_ev_handler(psoc);
 free_srng_buffers:
 	wlan_mgmt_rx_srng_free_buffers(pdev_priv);
 free_mgmt_rx_srng:
@@ -502,6 +490,53 @@ QDF_STATUS wlan_mgmt_rx_srng_pdev_destroy_notification(
 		return status;
 	}
 	qdf_mem_free(pdev_priv);
+
+	return status;
+}
+
+QDF_STATUS wlan_mgmt_rx_srng_psoc_attach_target(struct wlan_objmgr_psoc *psoc)
+{
+	struct mgmt_rx_srng_psoc_priv *psoc_priv;
+	struct wlan_objmgr_pdev *pdev;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	uint8_t pdev_id;
+	int thres;
+
+	psoc_priv = wlan_objmgr_psoc_get_comp_private_obj(
+					psoc, WLAN_UMAC_COMP_MGMT_RX_SRNG);
+	if (!psoc_priv) {
+		mgmt_rx_srng_err("psoc priv is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!psoc_priv->mgmt_rx_srng_is_enable)
+		return QDF_STATUS_SUCCESS;
+
+	thres = cfg_get(psoc, CFG_MGMT_RX_SRNG_REAP_EVENT_THRESHOLD);
+
+	for (pdev_id = 0; pdev_id < WLAN_UMAC_MAX_PDEVS; pdev_id++) {
+		pdev = wlan_objmgr_get_pdev_by_id(psoc, pdev_id,
+						  WLAN_MGMT_SB_ID);
+		if (!pdev)
+			continue;
+
+		/* Ring is set up only if pdev create notification succeeded */
+		if (!wlan_objmgr_pdev_get_comp_private_obj(
+					pdev, WLAN_UMAC_COMP_MGMT_RX_SRNG)) {
+			wlan_objmgr_pdev_release_ref(pdev, WLAN_MGMT_SB_ID);
+			continue;
+		}
+
+		tgt_mgmt_rx_srng_send_reap_threshold(psoc, thres);
+
+		status = wlan_mgmt_rx_srng_htt_setup_send(pdev);
+		wlan_objmgr_pdev_release_ref(pdev, WLAN_MGMT_SB_ID);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mgmt_rx_srng_err("SRNG setup send failed for pdev %d",
+					 pdev_id);
+			return status;
+		}
+	}
 
 	return status;
 }
