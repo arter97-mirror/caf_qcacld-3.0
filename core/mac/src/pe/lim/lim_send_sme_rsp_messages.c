@@ -2361,8 +2361,20 @@ void lim_handle_sta_csa_param(struct mac_context *mac_ctx,
 	ht_width = session_entry->htSupportedChannelWidthSet;
 	session_entry->htSupportedChannelWidthSet = false;
 	wlan_reg_read_current_country(mac_ctx->psoc, country_code);
+	/*
+	 * Use new_ch_width directly when no bandwidth-carrying IE is present.
+	 * For 2.4GHz CSA without a Wide Bandwidth IE, the WMA layer may have
+	 * downgraded new_ch_width (e.g. 40MHz -> 20MHz due to missing CF0).
+	 * In this case new_ch_width is the authoritative source and must be
+	 * used to set gLimChannelSwitch.ch_width for the vdev restart.
+	 * Note: MLME_CSWRAP_IE_EXTENDED_PRESENT alone does not guarantee a
+	 * valid WB IE was parsed (it is set even when parsing fails), so
+	 * only MLME_WBW_IE_PRESENT is checked here.
+	 */
 	if (!csa_params->ies_present_flag ||
-	    (csa_params->ies_present_flag & MLME_CSWRAP_IE_EXT_V2_PRESENT)) {
+	    (csa_params->ies_present_flag & MLME_CSWRAP_IE_EXT_V2_PRESENT) ||
+	    (WLAN_REG_IS_24GHZ_CH_FREQ(csa_params->csa_chan_freq) &&
+	     !(csa_params->ies_present_flag & MLME_WBW_IE_PRESENT))) {
 		pe_debug("new freq: %u, width: %d", csa_params->csa_chan_freq,
 			 csa_params->new_ch_width);
 		ch_params.ch_width = csa_params->new_ch_width;
