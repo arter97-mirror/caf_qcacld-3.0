@@ -10482,6 +10482,11 @@ static inline void _hdd_pm_qos_update_request(struct hdd_context *hdd_ctx,
 
 	if (qdf_cpumask_empty(pm_qos_cpu_mask)) {
 		for_each_present_cpu(cpu) {
+			if (!hdd_ctx->pm_qos_req[cpu].dev) {
+				hdd_info_rl("Skip pm_qos update for cpu %d: dev is null",
+					    cpu);
+				continue;
+			}
 			dev_pm_qos_update_request(
 				&hdd_ctx->pm_qos_req[cpu],
 				default_latency);
@@ -10491,12 +10496,22 @@ static inline void _hdd_pm_qos_update_request(struct hdd_context *hdd_ctx,
 			  default_latency);
 	} else { /* Set latency to default for CPUs not included in mask */
 		qdf_for_each_cpu_not(cpu, &hdd_ctx->qos_cpu_mask) {
+			if (!hdd_ctx->pm_qos_req[cpu].dev) {
+				hdd_info_rl("Skip pm_qos update for cpu %d: dev is null",
+					    cpu);
+				continue;
+			}
 			dev_pm_qos_update_request(
 				&hdd_ctx->pm_qos_req[cpu],
 				default_latency);
 		}
 		/* Set latency for CPUs included in mask */
 		qdf_for_each_cpu(cpu, &hdd_ctx->qos_cpu_mask) {
+			if (!hdd_ctx->pm_qos_req[cpu].dev) {
+				hdd_info_rl("Skip pm_qos update for cpu %d: dev is null",
+					    cpu);
+				continue;
+			}
 			dev_pm_qos_update_request(
 				&hdd_ctx->pm_qos_req[cpu],
 				latency);
@@ -10552,6 +10567,11 @@ static inline void hdd_pm_qos_remove_request(struct hdd_context *hdd_ctx)
 	int cpu;
 
 	for_each_present_cpu(cpu) {
+		if (!hdd_ctx->pm_qos_req[cpu].dev) {
+			hdd_info_rl("Skip pm_qos remove for cpu %d: dev is null",
+				    cpu);
+			continue;
+		}
 		dev_pm_qos_remove_request(&hdd_ctx->pm_qos_req[cpu]);
 		hdd_debug("Remove dev_pm_qos_request for all cpus: %d", cpu);
 	}
@@ -16144,7 +16164,9 @@ static QDF_STATUS hdd_open_p2p_interface(struct hdd_context *hdd_ctx,
 	bool p2p_dev_addr_admin;
 	bool is_p2p_locally_administered = false;
 	struct hdd_adapter_create_param params = {0};
+	struct hdd_adapter *adapter;
 
+	params.is_add_virtual_iface = 1;
 	if (!qdf_is_macaddr_zero(&hdd_ctx->p2p_random_mac_addr_cache) &&
 	    restore_intf) {
 		hdd_debug("Restoring cached P2P random MAC "
@@ -16212,6 +16234,9 @@ open_adapter:
 		hdd_err("Failed to open p2p interface");
 		return QDF_STATUS_E_INVAL;
 	}
+
+	adapter = hdd_get_adapter(hdd_ctx, QDF_P2P_DEVICE_MODE);
+	adapter->is_virtual_iface = true;
 
 	return QDF_STATUS_SUCCESS;
 }
