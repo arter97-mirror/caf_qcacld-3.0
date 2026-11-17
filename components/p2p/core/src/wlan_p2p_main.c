@@ -770,6 +770,8 @@ QDF_STATUS p2p_psoc_object_open(struct wlan_objmgr_psoc *soc)
 	p2p_soc_obj->cur_roc_vdev_id = P2P_INVALID_VDEV_ID;
 	p2p_soc_obj->sta_vdev_id = P2P_INVALID_VDEV_ID;
 	qdf_idr_create(&p2p_soc_obj->p2p_idr);
+	qdf_spinlock_create(&p2p_soc_obj->pasn_lock);
+	p2p_soc_obj->pasn_active = false;
 
 	p2p_debug("p2p psoc object open successful");
 
@@ -802,6 +804,7 @@ QDF_STATUS p2p_psoc_object_close(struct wlan_objmgr_psoc *soc)
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	qdf_spinlock_destroy(&p2p_soc_obj->pasn_lock);
 	qdf_idr_destroy(&p2p_soc_obj->p2p_idr);
 	qdf_runtime_lock_deinit(&p2p_soc_obj->roc_runtime_lock);
 	qdf_event_destroy(&p2p_soc_obj->cleanup_tx_done);
@@ -2325,6 +2328,38 @@ uint8_t p2p_psoc_priv_get_sta_vdev_id(struct wlan_objmgr_psoc *psoc)
 	}
 
 	return p2p_soc_obj->sta_vdev_id;
+}
+
+void p2p_set_pasn_in_progress(struct p2p_soc_priv_obj *p2p_soc_obj,
+			      bool active, uint32_t duration_ms)
+{
+	qdf_spin_lock_bh(&p2p_soc_obj->pasn_lock);
+	p2p_soc_obj->pasn_active = active;
+	if (active)
+		p2p_soc_obj->pasn_end_ticks = qdf_system_ticks() +
+				qdf_system_msecs_to_ticks(duration_ms);
+	qdf_spin_unlock_bh(&p2p_soc_obj->pasn_lock);
+}
+
+bool p2p_is_pasn_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+	struct p2p_soc_priv_obj *p2p_soc_obj;
+	bool in_progress;
+
+	p2p_soc_obj = wlan_objmgr_psoc_get_comp_private_obj(psoc,
+							    WLAN_UMAC_COMP_P2P);
+	if (!p2p_soc_obj)
+		return false;
+
+	qdf_spin_lock_bh(&p2p_soc_obj->pasn_lock);
+	if (p2p_soc_obj->pasn_active &&
+	    !qdf_system_time_before(qdf_system_ticks(),
+				    p2p_soc_obj->pasn_end_ticks))
+		p2p_soc_obj->pasn_active = false;
+	in_progress = p2p_soc_obj->pasn_active;
+	qdf_spin_unlock_bh(&p2p_soc_obj->pasn_lock);
+
+	return in_progress;
 }
 
 QDF_STATUS

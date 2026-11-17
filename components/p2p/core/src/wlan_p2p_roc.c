@@ -70,6 +70,21 @@ static QDF_STATUS p2p_mgmt_rx_ops(struct wlan_objmgr_psoc *psoc,
 }
 
 /**
+ * p2p_get_roc_scan_priority() - Get scan priority for the RoC
+ * @roc_ctx: remain on channel request
+ *
+ * Return: scan priority to be used for the RoC scan request
+ */
+static enum scan_priority
+p2p_get_roc_scan_priority(struct p2p_roc_context *roc_ctx)
+{
+	if (roc_ctx->is_pasn)
+		return SCAN_PRIORITY_VERY_HIGH;
+
+	return SCAN_PRIORITY_HIGH;
+}
+
+/**
  * p2p_scan_start() - Start scan
  * @roc_ctx: remain on channel request
  *
@@ -129,7 +144,7 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 	req->scan_req.chan_list.chan[0].freq = roc_ctx->chan_freq;
 	req->scan_req.dwell_time_passive = roc_ctx->duration;
 	req->scan_req.dwell_time_active = 0;
-	req->scan_req.scan_priority = SCAN_PRIORITY_HIGH;
+	req->scan_req.scan_priority = p2p_get_roc_scan_priority(roc_ctx);
 	req->scan_req.num_bssid = 1;
 	qdf_set_macaddr_broadcast(&req->scan_req.bssid_list[0]);
 

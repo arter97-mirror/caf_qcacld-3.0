@@ -740,6 +740,16 @@ void ucfg_p2p_psoc_priv_set_sta_vdev_id(struct wlan_objmgr_psoc *psoc,
 uint8_t ucfg_p2p_psoc_priv_get_sta_vdev_id(struct wlan_objmgr_psoc *psoc);
 
 /**
+ * ucfg_p2p_is_pasn_in_progress() - Check if PASN exchange is in progress
+ * @psoc: pointer to psoc
+ *
+ * ucfg wrapper for p2p_is_pasn_in_progress()
+ *
+ * Return: true if PASN authentication exchange is in progress
+ */
+bool ucfg_p2p_is_pasn_in_progress(struct wlan_objmgr_psoc *psoc);
+
+/**
  * ucfg_p2p_is_p2p_go_noa_in_progress() - Check whether P2P GO single shot noa
  * is in progress or not
  * @pdev: PDEV object manager for P2P GO

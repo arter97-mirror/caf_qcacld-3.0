@@ -97,6 +97,7 @@ enum roc_state {
  *              use during p2p device mode operation
  * @rand_mac_set: rx_addr of the RoC request is added to the vdev random mac
  *                list with @id as cookie
+ * @is_pasn:    RoC is requested for PASN authentication frame tx
  */
 struct p2p_roc_context {
 	qdf_list_node_t node;
@@ -116,6 +117,7 @@ struct p2p_roc_context {
 	enum QDF_OPMODE opmode;
 	uint32_t flag;
 	bool rand_mac_set;
+	bool is_pasn;
 };
 
 /**

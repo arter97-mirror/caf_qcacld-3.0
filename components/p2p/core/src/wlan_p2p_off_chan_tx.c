@@ -1370,6 +1370,7 @@ static QDF_STATUS p2p_roc_req_for_tx_action(
 	roc_ctx->roc_type = OFF_CHANNEL_TX;
 	roc_ctx->tx_ctx = tx_ctx;
 	roc_ctx->id = tx_ctx->id;
+	roc_ctx->is_pasn = tx_ctx->is_pasn;
 	tx_ctx->roc_cookie = (uintptr_t)roc_ctx;
 
 	p2p_debug("create roc request for off channel tx, tx ctx:%pK, roc ctx:%pK",
@@ -3374,6 +3375,48 @@ void p2p_deinit_random_mac_vdev(struct p2p_vdev_priv_obj *p2p_vdev_obj)
 	qdf_spinlock_destroy(&p2p_vdev_obj->random_mac_lock);
 }
 
+static inline uint16_t p2p_get_le16(const uint8_t *buf)
+{
+	return buf[0] | (buf[1] << 8);
+}
+
+/**
+ * p2p_update_pasn_state() - Track PASN authentication exchange on tx
+ * @tx_ctx: tx context
+ *
+ * Mark the tx context as PASN if the frame is a PASN authentication frame
+ * and open or extend the PASN window. The final frame of the exchange
+ * (sequence 3, or sequence 2 with failure status) closes the window.
+ *
+ * Return: None
+ */
+static void p2p_update_pasn_state(struct tx_action_context *tx_ctx)
+{
+	uint16_t seq, status;
+	bool is_final;
+
+	if (tx_ctx->frame_info.sub_type != P2P_MGMT_AUTH ||
+	    tx_ctx->buf_len < P2P_AUTH_ALGO_OFFSET + P2P_AUTH_FIXED_FIELDS_LEN)
+		return;
+
+	if (p2p_get_le16(&tx_ctx->buf[P2P_AUTH_ALGO_OFFSET]) !=
+	    P2P_AUTH_ALGO_PASN)
+		return;
+
+	tx_ctx->is_pasn = true;
+	seq = p2p_get_le16(&tx_ctx->buf[P2P_AUTH_SEQ_OFFSET]);
+	status = p2p_get_le16(&tx_ctx->buf[P2P_AUTH_STATUS_OFFSET]);
+	is_final = seq >= P2P_PASN_AUTH_SEQ_FINAL ||
+		   (seq == P2P_PASN_AUTH_SEQ_FINAL - 1 && status);
+
+	p2p_debug("vdev %d PASN auth seq %d status %d freq %d final %d",
+		  tx_ctx->vdev_id, seq, status, tx_ctx->chan_freq, is_final);
+
+	p2p_set_pasn_in_progress(tx_ctx->p2p_soc_obj, !is_final,
+				 tx_ctx->duration +
+				 P2P_PASN_EXCHANGE_GUARD_TIME);
+}
+
 QDF_STATUS p2p_process_mgmt_tx(struct tx_action_context *tx_ctx)
 {
 	struct p2p_soc_priv_obj *p2p_soc_obj;
@@ -3415,6 +3458,8 @@ QDF_STATUS p2p_process_mgmt_tx(struct tx_action_context *tx_ctx)
 		status = QDF_STATUS_E_INVAL;
 		goto fail;
 	}
+
+	p2p_update_pasn_state(tx_ctx);
 
 	/* update P2P connection status with tx frame info */
 	mac_to = &(tx_ctx->buf[DST_MAC_ADDR_OFFSET]);
@@ -3550,6 +3595,8 @@ QDF_STATUS p2p_process_mgmt_tx(struct tx_action_context *tx_ctx)
 	return QDF_STATUS_SUCCESS;
 
 fail:
+	if (tx_ctx->is_pasn)
+		p2p_set_pasn_in_progress(p2p_soc_obj, false, 0);
 	p2p_send_tx_conf(tx_ctx, false);
 	qdf_idr_remove(&p2p_soc_obj->p2p_idr, tx_ctx->id);
 	qdf_mem_free(tx_ctx->buf);
