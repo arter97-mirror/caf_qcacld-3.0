@@ -1213,9 +1213,12 @@ hdd_dhcp_v4_done_ind(mac_handle_t mac_handle,
  * power save, the latter being the only indication when the lease is
  * renewed without an IP address change.
  *
- * Only ONE idle roam is allowed per screen-off state. If idle roam monitor
- * was already enabled earlier in this screen-off period, do NOT re-enable
- * it, as that would make the firmware trigger a second idle roam scan.
+ * Only the APF screen-off handling is deferred. The idle roam suspend mode
+ * is configured through QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE and
+ * is not affected by the DHCP sequence.
+ *
+ * If the APF screen-off handling was already done earlier in this screen-off
+ * period, do NOT do it again.
  *
  * If SETSUSPENDMODE 0 was received before DHCP completed,
  * dhcp_config_setsuspend was cleared and nothing is done here.
@@ -1232,8 +1235,8 @@ static void hdd_process_deferred_setsuspend(struct hdd_context *hdd_ctx,
 		return;
 	adapter->dhcp_config_setsuspend = false;
 
-	if (adapter->idle_roam_monitor_enabled) {
-		hdd_nofl_debug("Idle roam already enabled this screen-off, skip re-enable after DHCP");
+	if (adapter->apf_screen_off_applied) {
+		hdd_nofl_debug("APF screen-off handling already done, skip after DHCP");
 		return;
 	}
 
@@ -1244,10 +1247,8 @@ static void hdd_process_deferred_setsuspend(struct hdd_context *hdd_ctx,
 
 	if (hdd_handle_apf_mode_on_idle(hdd_ctx, link_info, 1))
 		goto retry;
-	if (hdd_send_idle_roam_suspend_mode(hdd_ctx, 1))
-		goto retry;
 
-	adapter->idle_roam_monitor_enabled = true;
+	adapter->apf_screen_off_applied = true;
 	return;
 
 retry:

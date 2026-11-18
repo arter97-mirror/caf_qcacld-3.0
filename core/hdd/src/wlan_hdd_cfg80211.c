@@ -10749,6 +10749,8 @@ const struct nla_policy wlan_hdd_wifi_config_policy[
 		.type = NLA_U8},
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_TX] = {.type = NLA_U8},
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_RX] = {.type = NLA_U8},
+	[QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE] = {
+		.type = NLA_U8},
 #if defined(WLAN_FEATURE_NAN) && \
     (defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
      defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
@@ -16076,6 +16078,70 @@ static int hdd_set_cfg_aux_listen(struct wlan_hdd_link_info *link_info,
 	return errno;
 }
 
+/**
+ * hdd_set_user_activity_state() - Set the user activity state of the device
+ * @link_info: Link info pointer in HDD adapter
+ * @attr: Pointer to struct nlattr
+ *
+ * Maps QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE to the idle roam
+ * suspend mode sent to firmware: IDLE (e.g. screen off) enables it and
+ * ACTIVE (e.g. screen on) disables it. A repeated IDLE is not sent to
+ * firmware again until ACTIVE is received or the STA is disconnected (a
+ * roam does not reset it).
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static int hdd_set_user_activity_state(struct wlan_hdd_link_info *link_info,
+				       const struct nlattr *attr)
+{
+	struct hdd_adapter *adapter = link_info->adapter;
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	uint8_t idle_monitor;
+	uint8_t state;
+	int errno;
+
+	if (adapter->device_mode != QDF_STA_MODE) {
+		hdd_debug("Non-STA interface");
+		return 0;
+	}
+
+	state = nla_get_u8(attr);
+	hdd_debug("Received user activity state %d", state);
+
+	switch (state) {
+	case QCA_WLAN_VENDOR_USER_ACTIVITY_STATE_IDLE:
+		idle_monitor = 1;
+		break;
+	case QCA_WLAN_VENDOR_USER_ACTIVITY_STATE_ACTIVE:
+		idle_monitor = 0;
+		break;
+	default:
+		hdd_err("Invalid user activity state %d", state);
+		return -EINVAL;
+	}
+
+	/*
+	 * Do not enable the idle roam monitor again if it was already enabled
+	 * in this idle state. Userspace may repeat the IDLE state (e.g. after
+	 * a roam, without ACTIVE in between) and sending the enable command
+	 * again could make firmware trigger another idle roam scan.
+	 */
+	if (idle_monitor && adapter->idle_roam_monitor_on) {
+		hdd_nofl_debug("Idle roam monitor already enabled in this idle state, skip");
+		return 0;
+	}
+
+	errno = hdd_send_idle_roam_suspend_mode(hdd_ctx, idle_monitor);
+	/*
+	 * Track the enable only when it was sent successfully. On ACTIVE,
+	 * reset it unconditionally so that the next IDLE state can enable the
+	 * idle roam monitor again, even if the disable command failed.
+	 */
+	adapter->idle_roam_monitor_on = idle_monitor && !errno;
+
+	return errno;
+}
+
 #if defined(WLAN_FEATURE_NAN) && \
     (defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
      defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
@@ -16547,6 +16613,8 @@ static const struct independent_setters independent_setters[] = {
 	 hdd_config_2x_ldpc_tx},
 	{QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_RX,
 	 hdd_config_2x_ldpc_rx},
+	{QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE,
+	 hdd_set_user_activity_state},
 #if defined(WLAN_FEATURE_NAN) && \
     (defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
      defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))

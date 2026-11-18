@@ -215,7 +215,9 @@ int hdd_handle_apf_mode_on_idle(struct hdd_context *hdd_ctx,
  * This function sends the idle roam suspend mode to firmware via PMO.
  * It is decoupled from hdd_handle_apf_mode_on_idle() so that APF mode
  * handling and idle roam suspend mode notification can be invoked
- * independently by callers.
+ * independently by callers. It is driven by
+ * QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE: enabled when the user is
+ * idle (screen off) and disabled when the user is active (screen on).
  *
  * Return: 0 for success, non-zero for failure
  */
