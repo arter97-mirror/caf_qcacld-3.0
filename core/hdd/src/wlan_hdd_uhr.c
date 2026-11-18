@@ -261,6 +261,17 @@ void wlan_hdd_check_11bn_support(struct hdd_beacon_data *beacon,
 
 	ie = wlan_get_ext_ie_ptr_from_ext_id(UHR_CAP_OUI_TYPE, UHR_CAP_OUI_SIZE,
 					     beacon->tail, beacon->tail_len);
+	/*
+	 * hostapd that follows the upstream UHR design sends only the UHR
+	 * Operation element in the beacon and the UHR Capabilities element
+	 * in probe and association responses, so either element marks the
+	 * BSS as UHR.
+	 */
+	if (!ie)
+		ie = wlan_get_ext_ie_ptr_from_ext_id(UHR_OP_OUI_TYPE,
+						     UHR_OP_OUI_SIZE,
+						     beacon->tail,
+						     beacon->tail_len);
 	if (ie)
 		*sap_hw_mode = eCSR_DOT11_MODE_11bn;
 }
