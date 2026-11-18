@@ -1459,6 +1459,18 @@ config WLAN_HDD_STA_INFO_NETDEV_STATS
 	  not overwrite them with the DP peer tx_success/rcvd counters. Those
 	  peer counters are not updated by the TX fast completion and fast L2L
 	  RX paths, so without this option station info reports 0 there.
+config QCA_DP_TX_OUTSTANDING_IGNORE
+	bool "Ignore TX outstanding descriptor accounting"
+	default n
+	help
+	  Make dp_tx_outstanding_inc/dec/sub no-ops so the datapath does not
+	  maintain the outstanding TX descriptor count at all. The count then
+	  always reads as 0, so users of it (sysfs memory stats high watermark,
+	  TX page pool destroy check) lose their meaning. The TX pending checks
+	  in the bus suspend and runtime suspend drain loops and
+	  dp_get_tx_pending() also always see 0 and do not wait for in-flight
+	  TX, so only enable this when DP_POWER_SAVE and FEATURE_RUNTIME_PM are
+	  not used. Has no effect when QCA_TX_LIMIT_CHECK is in use.
 
 config QCA_DP_OPTIMIZED_TX_DESC
 	bool "Optimized TX descriptor layout"
