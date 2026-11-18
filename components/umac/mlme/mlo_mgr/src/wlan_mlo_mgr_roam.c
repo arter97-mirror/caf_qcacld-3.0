@@ -386,6 +386,39 @@ mlo_roam_update_vdev_macaddr(struct wlan_objmgr_psoc *psoc,
 	return status;
 }
 
+/**
+ * mlo_validate_roam_sync_vdev_ids() - Validate per-link vdev ids in a
+ *  multi-link roam sync indication
+ * @sync_ind: Roam sync indication received from firmware
+ *
+ * When @sync_ind reports more than one setup link but the count is still
+ * within WLAN_UMAC_MLO_MAX_VDEVS, every link in that range is expected to
+ * carry a valid vdev id. Return failure if any of them is
+ * WLAN_INVALID_VDEV_ID, which indicates a malformed roam-sync-ind.
+ *
+ * Return: QDF_STATUS_SUCCESS if the vdev ids are valid,
+ *  QDF_STATUS_E_INVAL otherwise
+ */
+static QDF_STATUS
+mlo_validate_roam_sync_vdev_ids(struct roam_offload_synch_ind *sync_ind)
+{
+	uint8_t i, standby_link_cnt = 0, active_link_cnt = 0;
+
+	for (i = 0; i < sync_ind->num_setup_links; i++)
+		if (sync_ind->ml_link[i].vdev_id != WLAN_INVALID_VDEV_ID)
+			active_link_cnt++;
+		else
+			standby_link_cnt++;
+
+	if (standby_link_cnt && active_link_cnt != WLAN_UMAC_MLO_MAX_VDEVS) {
+		mlo_err("MLO_ROAM: active vdevs got %d; setup links=%d",
+			active_link_cnt, sync_ind->num_setup_links);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
 QDF_STATUS mlo_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 				void *event, uint32_t event_data_len)
 {
@@ -394,6 +427,7 @@ QDF_STATUS mlo_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 	QDF_STATUS status;
 	uint8_t i;
 	bool is_non_mlo_ap = false;
+	struct cnx_mgr *cm_ctx;
 
 	sync_ind = (struct roam_offload_synch_ind *)event;
 	if (!sync_ind)
@@ -404,6 +438,23 @@ QDF_STATUS mlo_fw_roam_sync_req(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 
 	if (!vdev)
 		return QDF_STATUS_E_NULL_VALUE;
+
+	cm_ctx = cm_get_cm_ctx(vdev);
+	if (!cm_ctx) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_SB_ID);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	status = mlo_validate_roam_sync_vdev_ids(sync_ind);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wlan_cm_roam_state_change(wlan_vdev_get_pdev(vdev),
+					  vdev_id,
+					  WLAN_ROAM_RSO_STOPPED,
+					  REASON_ROAM_SYNCH_FAILED);
+		cm_abort_fw_roam(cm_ctx, CM_ID_INVALID);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_SB_ID);
+		return status;
+	}
 
 	if (!wlan_is_smd_roam_sync(sync_ind)) {
 		/* LFR3 path only: connect_req_links bmap + single-link flag +
