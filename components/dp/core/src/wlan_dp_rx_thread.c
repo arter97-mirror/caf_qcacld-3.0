@@ -1589,6 +1589,7 @@ dp_rx_tm_enqueue_pkt_dal_threads(struct dp_rx_tm_handle *rx_tm_hdl,
 	uint32_t hash;
 	uint8_t id;
 	uint8_t start_id;
+	QDF_STATUS status;
 
 	start_id = rx_tm_hdl->dal_dp_rx_thread_start_id;
 	if (start_id + DAL_DP_RX_THREADS > rx_tm_hdl->num_dp_rx_threads) {
@@ -1622,8 +1623,11 @@ dp_rx_tm_enqueue_pkt_dal_threads(struct dp_rx_tm_handle *rx_tm_hdl,
 		if (!list_head[id])
 			continue;
 
-		dp_rx_tm_thread_enqueue(rx_tm_hdl->rx_thread[id + start_id],
-					list_head[id]);
+		status = dp_rx_tm_thread_enqueue(
+				rx_tm_hdl->rx_thread[id + start_id],
+				list_head[id]);
+		if (QDF_IS_STATUS_ERROR(status))
+			qdf_nbuf_list_free(list_head[id]);
 	}
 }
 
@@ -1713,6 +1717,7 @@ QDF_STATUS dp_rx_tm_enqueue_pkt(struct dp_rx_tm_handle *rx_tm_hdl,
 				qdf_nbuf_t nbuf_list)
 {
 	uint8_t selected_thread_id;
+	QDF_STATUS status;
 
 	if (dp_rx_tm_check_dal_owned_pkt(rx_tm_hdl, nbuf_list))
 		return QDF_STATUS_SUCCESS;
@@ -1720,8 +1725,12 @@ QDF_STATUS dp_rx_tm_enqueue_pkt(struct dp_rx_tm_handle *rx_tm_hdl,
 	selected_thread_id =
 		dp_rx_tm_select_thread(rx_tm_hdl,
 				       QDF_NBUF_CB_RX_CTX_ID(nbuf_list));
-	dp_rx_tm_thread_enqueue(rx_tm_hdl->rx_thread[selected_thread_id],
+	status = dp_rx_tm_thread_enqueue(
+				rx_tm_hdl->rx_thread[selected_thread_id],
 				nbuf_list);
+	if (QDF_IS_STATUS_ERROR(status))
+		qdf_nbuf_list_free(nbuf_list);
+
 	return QDF_STATUS_SUCCESS;
 }
 
