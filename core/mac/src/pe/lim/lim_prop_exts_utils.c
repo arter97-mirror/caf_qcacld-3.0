@@ -922,6 +922,8 @@ static void lim_store_sta_max_capabilities(struct mac_context *mac_ctx,
 					   struct pe_session *session)
 {
 	uint8_t fw_vht_ch_wd;
+	enum phy_ch_width max_ch_width;
+	struct ch_params ch_params = {0};
 
 	/* Initialize to zero */
 	session->sta_max_ch_width = CH_WIDTH_20MHZ;
@@ -949,8 +951,23 @@ static void lim_store_sta_max_capabilities(struct mac_context *mac_ctx,
 	/* Store EHT maximum capability */
 	lim_store_sta_eht_max_capability(session);
 
-	pe_debug("STA Max Capabilities: ch_width=%d freq=%d",
-		 session->sta_max_ch_width, session->curr_op_freq);
+	/*
+	 * The advertised maximum must never exceed what the current regulatory
+	 * domain allows on this channel, as the STA can't operate wider there.
+	 * Clamp it once here so that HT, VHT and HE/EHT advertise a
+	 * consistent bandwidth.
+	 */
+	max_ch_width = session->sta_max_ch_width;
+	ch_params.ch_width = max_ch_width;
+	wlan_reg_set_channel_params_for_pwrmode(mac_ctx->pdev,
+						session->curr_op_freq, 0,
+						&ch_params,
+						REG_CURRENT_PWR_MODE);
+	session->sta_max_ch_width = QDF_MIN(max_ch_width, ch_params.ch_width);
+
+	pe_debug("STA Max Capabilities: ch_width=%d (before reg clamp %d) freq=%d",
+		 session->sta_max_ch_width, max_ch_width,
+		 session->curr_op_freq);
 }
 
 /**

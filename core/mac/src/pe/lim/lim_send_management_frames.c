@@ -3665,8 +3665,10 @@ lim_save_and_advertise_max_he_bw(struct mac_context *mac_ctx,
 		/* Mirror HT behavior: only advertise 40 MHz HE capability when
 		 * the effective channel bonding policy permits it.
 		 * lim_get_cb_mode_for_freq() covers the INI, per-vdev
-		 * force_20mhz_in_24ghz, and sta_in_20mhz flags. */
-		if (cb_mode == WNI_CFG_CHANNEL_BONDING_MODE_DISABLE)
+		 * force_20mhz_in_24ghz, and sta_in_20mhz flags. Also honour the
+		 * regulatory clamp already applied to sta_max_ch_width. */
+		if (cb_mode == WNI_CFG_CHANNEL_BONDING_MODE_DISABLE ||
+		    session->sta_max_ch_width < CH_WIDTH_40MHZ)
 			session->he_config.chan_width_0 = 0;
 		else
 			session->he_config.chan_width_0 =
