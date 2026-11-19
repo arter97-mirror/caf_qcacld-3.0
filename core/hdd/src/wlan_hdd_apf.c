@@ -389,7 +389,10 @@ static void hdd_apf_store_instruction(struct hdd_adapter *adapter,
 
 	if (context->apf_inst_pool[idx] &&
 	    (context->apf_inst_total_len[idx] == apf_set_offload->total_length) &&
-	    (apf_set_offload->current_offset + prog_len <= context->apf_inst_total_len[idx])) {
+	    (apf_set_offload->current_offset <=
+	     context->apf_inst_total_len[idx]) &&
+	    ((uint32_t)prog_len <= context->apf_inst_total_len[idx] -
+	     apf_set_offload->current_offset)) {
 
 		qdf_mem_copy(context->apf_inst_pool[idx] + apf_set_offload->current_offset,
 			     apf_set_offload->program, prog_len);
@@ -493,6 +496,15 @@ static int hdd_set_reset_apf_offload(struct hdd_context *hdd_ctx,
 		goto fail;
 	}
 	apf_set_offload.current_offset = nla_get_u32(tb[APF_CURRENT_OFFSET]);
+	if (apf_set_offload.current_offset > apf_set_offload.total_length ||
+	    (uint32_t)prog_len > apf_set_offload.total_length -
+	    apf_set_offload.current_offset) {
+		hdd_err("Invalid APF instruction offset %u and length %d for total %u",
+			apf_set_offload.current_offset, prog_len,
+			apf_set_offload.total_length);
+		ret = -EINVAL;
+		goto fail;
+	}
 
 post_sme:
 	hdd_debug("Posting, session_id: %d APF Version: %d filter ID: %d total_len: %d current_len: %d offset: %d",
