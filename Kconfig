@@ -327,6 +327,15 @@ config DISABLE_DP_STATS
 	  100-140 cycles per MSDU at high throughput.  Disable only on
 	  production builds where live DP stats are not required.
 
+config DISABLE_RX_DESC_NBUF_SANITY_CHECK
+	bool "Disable RX descriptor nbuf paddr sanity check"
+	default n
+	help
+	  When enabled, the per-packet REO ring paddr vs rx_desc paddr
+	  corruption check in the RX reap path is compiled out.  Disable
+	  the check only on production builds where the per-packet cost
+	  matters and the extra corruption detection is not required.
+
 config DP_TRAFFIC_END_INDICATION
 	bool "Enable DP_TRAFFIC_END_INDICATION"
 	default n
