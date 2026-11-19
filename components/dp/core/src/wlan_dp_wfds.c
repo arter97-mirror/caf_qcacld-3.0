@@ -641,6 +641,7 @@ void dp_wfds_del_server(void)
 	void *htc_handle = cds_get_context(QDF_MODULE_ID_HTC);
 	void *hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
 	enum dp_wfds_state dl_wfds_state;
+	struct dp_wfds_event *wfds_evt;
 	uint8_t i;
 
 	if (!dl_wfds || !qdf_ctx || !hif_ctx || !htc_handle)
@@ -651,6 +652,25 @@ void dp_wfds_del_server(void)
 	dl_wfds_state = qdf_atomic_read(&dl_wfds->wfds_state);
 	qdf_atomic_set(&dl_wfds->wfds_state,
 		       DP_WFDS_SVC_DISCONNECTED);
+
+	/*
+	 * Drop events that are queued but not yet picked up and wait for the
+	 * one (if any) in flight, so dp_wfds_req_mem_msg() cannot touch
+	 * mem_arena_pages/dma_pages or (re)map pages in the audio SMMU while
+	 * they are being unmapped and freed below.
+	 */
+	qdf_spinlock_acquire(&dl_wfds->wfds_event_list_lock);
+	while ((wfds_evt =
+		qdf_list_first_entry_or_null(&dl_wfds->wfds_event_list,
+					     struct dp_wfds_event,
+					     list_node))) {
+		qdf_list_remove_node(&dl_wfds->wfds_event_list,
+				     &wfds_evt->list_node);
+		qdf_mem_free(wfds_evt);
+	}
+	qdf_spinlock_release(&dl_wfds->wfds_event_list_lock);
+
+	qdf_flush_work(&dl_wfds->wfds_work);
 
 	if (dl_wfds_state >= DP_WFDS_SVC_IPCC_MAP_N_CFG_DONE &&
 	    dl_wfds->ipcc_dma_addr) {
