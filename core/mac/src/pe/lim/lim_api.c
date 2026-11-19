@@ -5696,10 +5696,11 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 	pe_debug("Dot11Mode %d MCS %d NSS %d", msg->dot11mode,
 		 msg->max_mcs, msg->nss);
 	if (msg->htcap_present) {
-		/* UPDATE: peer HT caps delivered via set_station_info */
+		/* Peer HT caps delivered via set_station_info */
 		pe_debug("vdev:%d Populate HT caps from peer",
 			 pe_session->vdev_id);
 		ht_info.raw = msg->peer_ht_cap.cap_info;
+		sta->ht_caps = ht_info.raw;
 		ht_caps.advCodingCap     = ht_info.fields.adv_coding_cap;
 		ht_caps.mimoPowerSave    = ht_info.fields.mimo_power_save;
 		ht_caps.greenField       = ht_info.fields.green_field;
@@ -5722,10 +5723,12 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 		pe_debug("vdev:%d Populate HT caps from session",
 			 pe_session->vdev_id);
 		populate_dot11f_ht_caps(mac, pe_session, &ht_caps);
+		sta->ht_caps = *(uint16_t *)&pe_session->ht_config;
 		sta->htSupportedChannelWidthSet =
 			(msg->ch_width > CH_WIDTH_20MHZ) ? 1 : 0;
 		sta->mlmStaContext.htCapability = 1;
 	} else {
+		sta->ht_caps = 0;
 		sta->mlmStaContext.htCapability = 0;
 	}
 
@@ -5749,9 +5752,10 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 	}
 	lim_passthru_update_rate_set(mac, sta, pe_session, msg);
 	if (msg->vhtcap_present) {
-		/* UPDATE: peer VHT caps delivered via set_station_info */
+		/* Peer VHT caps delivered via set_station_info */
 		pe_debug("vdev:%d Populate VHT caps from peer",
 			 pe_session->vdev_id);
+		sta->vht_caps = msg->peer_vht_cap.cap_info;
 		vht_caps.present          = 1;
 		vht_caps.ldpcCodingCap    =
 			(msg->peer_vht_cap.cap_info >> 4) & 1;
@@ -5804,6 +5808,7 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 		pe_debug("vdev:%d Populate VHT caps from session",
 			 pe_session->vdev_id);
 		populate_dot11f_vht_caps(mac, pe_session, &vht_caps);
+		sta->vht_caps = pe_session->vht_config.caps;
 		sta->mlmStaContext.vhtCapability = 1;
 
 		switch (msg->ch_width) {
@@ -5838,6 +5843,7 @@ lim_passthru_update_hash_node_info(struct mac_context *mac, tDphHashNode *sta,
 		lim_passthru_apply_vht_mcs_cap(mac, sta, pe_session,
 					       &vht_caps, msg);
 	} else {
+		sta->vht_caps = 0;
 		sta->mlmStaContext.vhtCapability = 0;
 		sta->vhtSupportedChannelWidthSet =
 			WNI_CFG_VHT_CHANNEL_WIDTH_20_40MHZ;
@@ -5971,9 +5977,9 @@ void lim_passthrough_peer_setup(struct mac_context *mac,
 		pe_err("PE Session is not PASSTHRU mode");
 		return;
 	}
-	pe_debug("vdev:%d Passthru peer %s " QDF_MAC_ADDR_FMT,
+	pe_debug("vdev:%d Passthru peer setup %s " QDF_MAC_ADDR_FMT,
 		 msg->vdev_id,
-		 msg->create_only ? "NEW" : "UPDATE",
+		 msg->create_only ? "create-only" : "associate",
 		 QDF_MAC_ADDR_REF(msg->peer_mac_addr.bytes));
 	pe_debug("dot11mode %d, ch_width %d, gi %d, nss %d, max_mcs %d",
 		 msg->dot11mode, msg->ch_width, msg->gi_val, msg->nss,

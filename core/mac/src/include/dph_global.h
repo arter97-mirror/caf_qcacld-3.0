@@ -141,7 +141,7 @@ typedef struct sDphHashNode {
 	uint8_t pmfSaQueryRetryCount;
 	uint8_t htLdpcCapable;
 	uint8_t vhtLdpcCapable;
-#ifdef FEATURE_WLAN_TDLS
+#if defined(FEATURE_WLAN_TDLS) || defined(DRIVER_PASSTHRU_MODE)
 	uint16_t ht_caps;
 	uint32_t vht_caps;
 #endif
