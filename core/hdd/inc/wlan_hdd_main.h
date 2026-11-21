@@ -3360,6 +3360,14 @@ hdd_adapter_disable_all_links(struct hdd_adapter *adapter, bool clear_macaddr)
 }
 #endif
 
+/**
+ * hdd_get_num_tx_queues() - Get number of TX queues for a netdev
+ * @default_queues: TX queue count to use when per-CPU queues are unavailable
+ *
+ * Return: number of TX queues for the netdev
+ */
+unsigned int hdd_get_num_tx_queues(unsigned int default_queues);
+
 struct hdd_adapter *hdd_open_adapter(struct hdd_context *hdd_ctx,
 				     uint8_t session_type,
 				     const char *name, tSirMacAddr mac_addr,

@@ -8160,45 +8160,51 @@ hdd_set_multi_client_ll_support(struct hdd_adapter *adapter)
 
 #ifdef QCA_OL_TX_MULTIQ_SUPPORT
 /**
- * hdd_get_sta_num_tx_queues() - Get number of TX queues for STA mode
+ * hdd_get_num_tx_queues() - Get number of TX queues for a netdev
+ * @default_queues: TX queue count to use when per-CPU queues are unavailable
  *
  * In QCA_OL_TX_MULTIQ_SUPPORT mode, use one TX queue per CPU so that
  * each CPU can acquire its own netdev queue lock and run hard_start_xmit
  * concurrently. This enables per-CPU TCL ring selection in dp_tx_get_queue()
  * (ring_id = qdf_get_cpu()) without cross-CPU lock contention.
  *
- * num_tcl_data_rings must be >= num_online_cpus() for full benefit.
+ * The count is clamped to cdp_get_max_txdesc_pools() to avoid out-of-bounds
+ * descriptor pool access, and to MAX_NUM_TX_QUEUES to avoid overflowing
+ * the per-queue state history.
  *
- * Return: number of TX queues for STA netdev
+ * Return: number of TX queues for the netdev
  */
-static inline unsigned int hdd_get_sta_num_tx_queues(void)
+unsigned int hdd_get_num_tx_queues(unsigned int default_queues)
 {
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	unsigned int max_pools;
 	unsigned int num_tx_queues;
 
 	if (!soc)
-		return NDP_NUM_TX_QUEUES;
+		return default_queues;
 
 	max_pools = cdp_get_max_txdesc_pools(soc);
 	num_tx_queues = num_online_cpus();
 	if (num_tx_queues > max_pools)
 		num_tx_queues = max_pools;
+	if (num_tx_queues > MAX_NUM_TX_QUEUES)
+		num_tx_queues = MAX_NUM_TX_QUEUES;
 
 	return num_tx_queues;
 }
 #else
 /**
- * hdd_get_sta_num_tx_queues() - Get number of TX queues for STA mode
+ * hdd_get_num_tx_queues() - Get number of TX queues for a netdev
+ * @default_queues: TX queue count to use for the netdev
  *
- * Without QCA_OL_TX_MULTIQ_SUPPORT, use the standard NDP TX queue count
- * which is based on WMM access categories.
+ * Without QCA_OL_TX_MULTIQ_SUPPORT, the caller supplied per-mode default
+ * is used as is.
  *
- * Return: number of TX queues for STA netdev
+ * Return: number of TX queues for the netdev
  */
-static inline unsigned int hdd_get_sta_num_tx_queues(void)
+unsigned int hdd_get_num_tx_queues(unsigned int default_queues)
 {
-	return NDP_NUM_TX_QUEUES;
+	return default_queues;
 }
 #endif /* QCA_OL_TX_MULTIQ_SUPPORT */
 

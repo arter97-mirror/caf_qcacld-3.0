@@ -2372,7 +2372,9 @@ uint16_t hdd_select_queue(struct net_device *dev, struct sk_buff *skb,
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 
-	if (adapter->device_mode == QDF_STA_MODE)
+	if (adapter->device_mode == QDF_STA_MODE ||
+	    adapter->device_mode == QDF_SAP_MODE ||
+	    adapter->device_mode == QDF_P2P_GO_MODE)
 		return hdd_cpu_select_queue(dev, skb);
 	else
 		return hdd_wmm_select_queue(dev, skb);
