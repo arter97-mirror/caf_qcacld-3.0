@@ -1313,19 +1313,23 @@ ucfg_dp_get_rx_softirq_yield_duration(struct wlan_objmgr_psoc *psoc)
 #if defined(WLAN_SUPPORT_RX_FISA)
 /**
  * dp_rx_register_fisa_ops() - FISA callback functions
+ * @dp_ctx: DP psoc context
  * @txrx_ops: operations handle holding callback functions
  *
  * Return: None
  */
 static inline void
-dp_rx_register_fisa_ops(struct ol_txrx_ops *txrx_ops)
+dp_rx_register_fisa_ops(struct wlan_dp_psoc_context *dp_ctx,
+			struct ol_txrx_ops *txrx_ops)
 {
 	txrx_ops->rx.osif_fisa_rx = wlan_dp_rx_fisa_cbk;
-	txrx_ops->rx.osif_fisa_flush = wlan_dp_rx_fisa_flush_by_ctx_id;
+	if (dp_ctx->dp_cfg.is_fisa_aggr_enabled)
+		txrx_ops->rx.osif_fisa_flush = wlan_dp_rx_fisa_flush_by_ctx_id;
 }
 #else
 static inline void
-dp_rx_register_fisa_ops(struct ol_txrx_ops *txrx_ops)
+dp_rx_register_fisa_ops(struct wlan_dp_psoc_context *dp_ctx,
+			struct ol_txrx_ops *txrx_ops)
 {
 }
 #endif
@@ -1423,7 +1427,7 @@ QDF_STATUS ucfg_dp_sta_register_txrx_ops(struct wlan_objmgr_vdev *vdev)
 	if (wlan_dp_cfg_is_rx_fisa_enabled(&dp_intf->dp_ctx->dp_cfg) &&
 	    dp_intf->device_mode != QDF_MONITOR_MODE) {
 		dp_debug("FISA feature enabled");
-		dp_rx_register_fisa_ops(&txrx_ops);
+		dp_rx_register_fisa_ops(dp_intf->dp_ctx, &txrx_ops);
 	}
 
 	txrx_ops.rx.stats_rx = dp_tx_rx_collect_connectivity_stats_info;
@@ -1478,7 +1482,7 @@ QDF_STATUS ucfg_dp_tdlsta_register_txrx_ops(struct wlan_objmgr_vdev *vdev)
 	if (wlan_dp_cfg_is_rx_fisa_enabled(&dp_intf->dp_ctx->dp_cfg) &&
 	    dp_intf->device_mode != QDF_MONITOR_MODE) {
 		dp_debug("FISA feature enabled");
-		dp_rx_register_fisa_ops(&txrx_ops);
+		dp_rx_register_fisa_ops(dp_intf->dp_ctx, &txrx_ops);
 	}
 
 	txrx_ops.rx.stats_rx = dp_tx_rx_collect_connectivity_stats_info;
@@ -1644,7 +1648,7 @@ QDF_STATUS ucfg_dp_softap_register_txrx_ops(struct wlan_objmgr_vdev *vdev,
 	    wlan_dp_cfg_is_rx_fisa_enabled(&dp_intf->dp_ctx->dp_cfg) &&
 	    dp_intf->device_mode != QDF_MONITOR_MODE) {
 		dp_debug("FISA feature enabled");
-		dp_rx_register_fisa_ops(txrx_ops);
+		dp_rx_register_fisa_ops(dp_intf->dp_ctx, txrx_ops);
 	}
 
 	txrx_ops->get_tsf_time = wlan_dp_get_tsf_time;
