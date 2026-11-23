@@ -223,6 +223,7 @@ void ucfg_pkt_capture_rx_drop_offload_pkt(qdf_nbuf_t head_msdu);
  * ucfg_pkt_capture_offload_deliver_indication_handler() - Handle offload
  * data pkts
  * @msg: offload netbuf msg
+ * @msg_len: number of valid bytes starting at @msg
  * @vdev_id: vdev id
  * @bssid: bssid
  * @pdev: pdev handle
@@ -230,8 +231,9 @@ void ucfg_pkt_capture_rx_drop_offload_pkt(qdf_nbuf_t head_msdu);
  * Return: none
  */
 void ucfg_pkt_capture_offload_deliver_indication_handler(
-					void *msg, uint8_t vdev_id,
-					uint8_t *bssid, htt_pdev_handle pdev);
+					void *msg, uint32_t msg_len,
+					uint8_t vdev_id, uint8_t *bssid,
+					htt_pdev_handle pdev);
 
 /**
  * ucfg_pkt_capture_tx_get_txcomplete_data_hdr() - extract Tx data hdr from Tx
@@ -392,8 +394,9 @@ ucfg_pkt_capture_mgmt_tx_completion(struct wlan_objmgr_pdev *pdev,
 
 static inline void
 ucfg_pkt_capture_offload_deliver_indication_handler(
-					void *msg, uint8_t vdev_id,
-					uint8_t *bssid, htt_pdev_handle pdev)
+					void *msg, uint32_t msg_len,
+					uint8_t vdev_id, uint8_t *bssid,
+					htt_pdev_handle pdev)
 {
 }
 

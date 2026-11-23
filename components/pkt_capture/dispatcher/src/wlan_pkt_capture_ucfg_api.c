@@ -217,14 +217,17 @@ void ucfg_pkt_capture_rx_drop_offload_pkt(qdf_nbuf_t head_msdu)
 	pkt_capture_rx_in_order_drop_offload_pkt(head_msdu);
 }
 
+#ifndef WLAN_FEATURE_PKT_CAPTURE_V2
 void
 ucfg_pkt_capture_offload_deliver_indication_handler(
-					void *msg, uint8_t vdev_id,
-					uint8_t *bssid, htt_pdev_handle pdev)
+					void *msg, uint32_t msg_len,
+					uint8_t vdev_id, uint8_t *bssid,
+					htt_pdev_handle pdev)
 {
-	pkt_capture_offload_deliver_indication_handler(msg, vdev_id,
+	pkt_capture_offload_deliver_indication_handler(msg, msg_len, vdev_id,
 						       bssid, pdev);
 }
+#endif
 
 struct htt_tx_data_hdr_information *ucfg_pkt_capture_tx_get_txcomplete_data_hdr(
 							uint32_t *msg_word,
