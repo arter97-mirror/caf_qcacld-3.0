@@ -131,6 +131,7 @@ bool pkt_capture_rx_in_order_offloaded_pkt(qdf_nbuf_t rx_ind_msg);
 /**
  * pkt_capture_offload_deliver_indication_handler() - Handle offload data pkts
  * @msg: offload netbuf msg
+ * @msg_len: number of valid bytes starting at @msg
  * @vdev_id: vdev id
  * @bssid: bssid
  * @pdev: pdev handle
@@ -138,8 +139,9 @@ bool pkt_capture_rx_in_order_offloaded_pkt(qdf_nbuf_t rx_ind_msg);
  * Return: none
  */
 void pkt_capture_offload_deliver_indication_handler(
-					void *msg, uint8_t vdev_id,
-					uint8_t *bssid, htt_pdev_handle pdev);
+					void *msg, uint32_t msg_len,
+					uint8_t vdev_id, uint8_t *bssid,
+					htt_pdev_handle pdev);
 #else
 /**
  * pkt_capture_offload_deliver_indication_handler() - Handle offload data pkts
