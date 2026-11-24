@@ -162,6 +162,7 @@
 #include "wlan_cfg80211_interop_issues_ap.h"
 #include "wlan_tdls_cfg_api.h"
 #include <wlan_hdd_rssi_monitor.h>
+#include <wlan_hdd_cqm.h>
 #include "wlan_mlme_ucfg_api.h"
 #include "wlan_mlme_twt_ucfg_api.h"
 #include "wlan_fwol_ucfg_api.h"
@@ -20986,6 +20987,9 @@ struct osif_vdev_mgr_ops osif_vdev_mgrlegacy_ops = {
 	.osif_vdev_mgr_send_scan_done_complete_cb =
 					hdd_send_scan_done_complete_cb,
 	.osif_vdev_mgr_get_p2p_wdev_cb = hdd_get_p2p_wdev,
+#ifdef FEATURE_CQM_RSSI
+	.osif_vdev_mgr_cqm_rssi_breach_cb = hdd_cqm_rssi_breach_cb,
+#endif
 };
 
 static QDF_STATUS hdd_vdev_mgr_register_cb(void)
