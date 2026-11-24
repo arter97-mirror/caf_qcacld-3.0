@@ -14994,6 +14994,10 @@ static inline void wlan_hdd_pm_qos_remove_request(hdd_cb_handle context)
 {
 }
 
+static inline void wlan_hdd_pm_qos_refresh_cb(hdd_cb_handle context)
+{
+}
+
 static inline void wlan_hdd_send_mscs_action_frame(hdd_cb_handle context,
 						   qdf_netdev_t netdev)
 {
