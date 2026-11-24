@@ -1077,6 +1077,20 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 	roam_event->notif_params = wmi_event->notif_params;
 	roam_event->notif_params1 = wmi_event->notif_params1;
 
+	if (wmi_event->notif_params1 &&
+	    roam_event->reason == ROAM_REASON_DEAUTH) {
+		if (wmi_event->notif_params1 >
+		    param_buf->num_deauth_disassoc_frame) {
+			wmi_err("deauth frame len %u > TLV len %u, vdev %u",
+				wmi_event->notif_params1,
+				param_buf->num_deauth_disassoc_frame,
+				roam_event->vdev_id);
+			return QDF_STATUS_E_FAILURE;
+		}
+		roam_event->deauth_disassoc_frame =
+			param_buf->deauth_disassoc_frame;
+	}
+
 	wlan_roam_debug_log(roam_event->vdev_id, DEBUG_ROAM_EVENT,
 			    DEBUG_INVALID_PEER_ID, NULL, NULL,
 			    roam_event->reason,
@@ -1108,10 +1122,6 @@ extract_roam_event_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t len,
 		    hw_mode_trans_ind);
 		roam_event->hw_mode_trans_ind = hw_mode_trans_ind;
 	}
-
-	if (wmi_event->notif_params1)
-		roam_event->deauth_disassoc_frame =
-			param_buf->deauth_disassoc_frame;
 end:
 	return status;
 }
@@ -2456,6 +2466,14 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 		 * key_ext carries key materials whose size
 		 * is greater than conventional 16bytes.
 		 */
+		if (key_ext->kck_len > MAX_KCK_LEN ||
+		    key_ext->kek_len > MAX_KEK_LENGTH) {
+			wmi_err("Invalid kck_len %d or kek_len %d",
+				key_ext->kck_len, key_ext->kek_len);
+			wlan_cm_free_roam_synch_frame_ind(rso_cfg);
+			return status;
+		}
+
 		kck_len = key_ext->kck_len ?
 				key_ext->kck_len : KCK_192BIT_KEY_LEN;
 		kek_len = key_ext->kek_len ?
@@ -3097,7 +3115,7 @@ extract_roam_scan_chan_list_tlv(wmi_unified_t wmi_handle,
 	data->chan_list = (uint32_t *)(data + 1);
 	data->vdev_id = fixed_param->vdev_id;
 	data->command_resp = fixed_param->command_response;
-	data->num_channels = param_buf->num_channel_list;
+	data->num_channels = num_ch;
 
 	for (i = 0; i < num_ch; i++)
 		data->chan_list[i] = param_buf->channel_list[i];
@@ -4338,6 +4356,12 @@ extract_roam_ml_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			src_link_info++;
 			parsed_tlv_count++;
 			continue;
+		}
+
+		if (dst->num_links >= WLAN_MAX_ML_BSS_LINKS) {
+			wmi_err("num_links %d exceeded max %d, dropping link",
+				dst->num_links, WLAN_MAX_ML_BSS_LINKS);
+			break;
 		}
 
 		dst->present = true;

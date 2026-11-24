@@ -46,6 +46,7 @@
 #include "wlan_psoc_mlme_api.h"
 #include "wlan_policy_mgr_ll_sap.h"
 #include "wlan_cm_roam_api.h"
+#include "wlan_p2p_ucfg_api.h"
 
 enum policy_mgr_conc_next_action (*policy_mgr_get_current_pref_hw_mode_ptr)
 	(struct wlan_objmgr_psoc *psoc);
@@ -3614,6 +3615,17 @@ static void __policy_mgr_check_sta_ap_concurrent_ch_intf(
 		goto end;
 	}
 
+	for (i = 0; i < cc_count; i++) {
+		if (ucfg_p2p_is_p2p_go_noa_in_progress(pm_ctx->pdev,
+						       vdev_id[i])) {
+			policy_mgr_debug("defer sap conc check, P2P GO vdev %d NOA in progress",
+					 vdev_id[i]);
+			qdf_delayed_work_start(&pm_ctx->sta_ap_intf_check_work,
+					       SAP_CONC_CHECK_DEFER_TIMEOUT_MS);
+			goto end;
+		}
+	}
+
 	/* When any STA/CLI is transition state, such as roaming or
 	 * disconnecting, skip force scc for this time.
 	 */
@@ -4901,6 +4913,20 @@ void policy_mgr_checkn_update_hw_mode_single_mac_mode(
 
 	if (QDF_TIMER_STATE_RUNNING == pm_ctx->dbs_opportunistic_timer.state)
 		qdf_mc_timer_stop(&pm_ctx->dbs_opportunistic_timer);
+
+	/*
+	 * With hw mode offload, FW manages the hw mode and there is no
+	 * host driven DBS -> single MAC upgrade. The opportunistic handler
+	 * only evaluates single-SAP 160MHz -> 320MHz BW upgrade, which
+	 * must not be evaluated here as the new connection is not yet part
+	 * of the conc list (e.g. 2nd SAP start would wrongly upgrade the
+	 * existing SAP). Re-evaluation is done after the new connection is
+	 * added to the conc list via policy_mgr_check_n_start_opportunistic_timer().
+	 */
+	if (policy_mgr_is_hwmode_offload_enabled(psoc)) {
+		policy_mgr_debug("hw mode offload, skip opportunistic check");
+		return;
+	}
 
 	dbs_required_2g =
 	    policy_mgr_is_hw_dbs_required_for_band(psoc, HW_MODE_MAC_BAND_2G);
