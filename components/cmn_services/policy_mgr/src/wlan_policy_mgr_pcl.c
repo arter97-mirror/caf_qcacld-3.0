@@ -1520,11 +1520,15 @@ policy_mgr_modify_dual_sap_band_pcl_filter(
 			continue;
 		/* remove 5 GHz freq in case of 6 GHz sap */
 		if (wlan_reg_is_6ghz_chan_freq(freq_list[0]) &&
-		    wlan_reg_is_5ghz_ch_freq(pcl_list_org[i]))
+		    wlan_reg_is_5ghz_ch_freq(pcl_list_org[i]) &&
+		    !policy_mgr_are_sbs_chan(psoc, freq_list[0],
+					     pcl_list_org[i]))
 			continue;
 		/* remove 6 GHZ freq in case of 5 GHz sap */
 		if (wlan_reg_is_5ghz_ch_freq(freq_list[0]) &&
-		    wlan_reg_is_6ghz_chan_freq(pcl_list_org[i]))
+		    wlan_reg_is_6ghz_chan_freq(pcl_list_org[i]) &&
+		    !policy_mgr_are_sbs_chan(psoc, freq_list[0],
+					     pcl_list_org[i]))
 			continue;
 		pcl_list_org[pcl_len] = pcl_list_org[i];
 		weight_list_org[pcl_len++] = weight_list_org[i];
