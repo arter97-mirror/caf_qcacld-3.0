@@ -2519,12 +2519,17 @@ static int wma_legacy_service_ready_event_handler(uint32_t event_id,
  * wma_process_cal_fail_info() - Process cal failure event and
  *                               send it to userspace
  * @wmi_event:  Cal failure event data
+ * @len:        Length of the event buffer pointed to by @wmi_event
  */
-static void wma_process_cal_fail_info(uint8_t *wmi_event)
+static void wma_process_cal_fail_info(uint8_t *wmi_event, uint32_t len)
 {
 	struct mac_context *mac = cds_get_context(QDF_MODULE_ID_PE);
 	uint8_t *buf_ptr;
 	wmi_debug_mesg_fw_cal_failure_param *cal_failure_event;
+	uint32_t hdr_len = sizeof(wmi_debug_mesg_flush_complete_fixed_param) +
+			   WMI_TLV_HDR_SIZE +
+			   sizeof(wmi_debug_mesg_fw_data_stall_param) +
+			   WMI_TLV_HDR_SIZE;
 
 	if (!mac) {
 		wma_err("Invalid mac context");
@@ -2536,10 +2541,13 @@ static void wma_process_cal_fail_info(uint8_t *wmi_event)
 		return;
 	}
 
+	if (len < hdr_len + sizeof(*cal_failure_event)) {
+		wma_err("Invalid cal failure event len %d", len);
+		return;
+	}
+
 	buf_ptr = wmi_event;
-	buf_ptr = buf_ptr + sizeof(wmi_debug_mesg_flush_complete_fixed_param) +
-		  WMI_TLV_HDR_SIZE +
-		  sizeof(wmi_debug_mesg_fw_data_stall_param) + WMI_TLV_HDR_SIZE;
+	buf_ptr = buf_ptr + hdr_len;
 
 	cal_failure_event = (wmi_debug_mesg_fw_cal_failure_param *)buf_ptr;
 
@@ -2560,7 +2568,7 @@ static void wma_process_cal_fail_info(uint8_t *wmi_event)
 	}
 }
 #else
-static inline void wma_process_cal_fail_info(uint8_t *wmi_event)
+static inline void wma_process_cal_fail_info(uint8_t *wmi_event, uint32_t len)
 {
 }
 #endif
@@ -2597,6 +2605,12 @@ static int wma_flush_complete_evt_handler(void *handle,
 	wma_debug("Received reason code %d from FW", reason_code);
 
 	if (reason_code == WMI_DIAG_TRIGGER_DATA_STALL) {
+		if (len < sizeof(wmi_debug_mesg_flush_complete_fixed_param) +
+			  WMI_TLV_HDR_SIZE + sizeof(*data_stall_event)) {
+			wma_err("Invalid data stall event len %d", len);
+			return QDF_STATUS_E_FAILURE;
+		}
+
 		buf_ptr = (uint8_t *)wmi_event;
 		buf_ptr = buf_ptr +
 			  sizeof(wmi_debug_mesg_flush_complete_fixed_param) +
@@ -2656,7 +2670,7 @@ static int wma_flush_complete_evt_handler(void *handle,
 	}
 
 	if (reason_code == WMI_DIAG_TRIGGER_CAL_FAILURE) {
-		wma_process_cal_fail_info((uint8_t *)wmi_event);
+		wma_process_cal_fail_info((uint8_t *)wmi_event, len);
 		return QDF_STATUS_SUCCESS;
 	}
 
@@ -3613,6 +3627,54 @@ mem_err:
 	return QDF_STATUS_E_NOMEM;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static
+int wma_passthru_get_tsf_timer_resp_handler(ol_scn_t scn, uint8_t *event_buf,
+					    uint32_t len)
+{
+	tp_wma_handle wma_handle = (tp_wma_handle)scn;
+	WMI_OCB_GET_TSF_TIMER_RESP_EVENTID_param_tlvs *param_tlvs;
+	wmi_ocb_get_tsf_timer_resp_event_fixed_param *fix_param;
+	struct ocb_get_tsf_timer_response response;
+
+	if (!scn || !event_buf) {
+		wma_err("scn: 0x%pK, data: 0x%pK", scn, event_buf);
+		return -EINVAL;
+	}
+
+	param_tlvs = (WMI_OCB_GET_TSF_TIMER_RESP_EVENTID_param_tlvs *)event_buf;
+	fix_param = param_tlvs->fixed_param;
+	response.vdev_id = fix_param->vdev_id;
+	response.timer_high = fix_param->tsf_timer_high;
+	response.timer_low = fix_param->tsf_timer_low;
+
+	if (wma_handle->get_tsf_cb)
+		wma_handle->get_tsf_cb(wma_handle->get_tsf_cb_ctx, &response);
+
+	wma_handle->get_tsf_cb = NULL;
+	wma_handle->get_tsf_cb_ctx = NULL;
+
+	return 0;
+}
+
+static
+void wma_register_passthru_events(tp_wma_handle wma_handle)
+{
+	QDF_STATUS status;
+
+	status = wmi_unified_register_event(wma_handle->wmi_handle,
+					    wmi_ocb_get_tsf_timer_resp_event_id,
+					    wma_passthru_get_tsf_timer_resp_handler);
+	if (QDF_IS_STATUS_ERROR(status))
+		wma_err("Failed to register Passthru TSF resp event cb");
+}
+#else
+static inline
+void wma_register_passthru_events(tp_wma_handle wma_handle)
+{
+}
+#endif
+
 /**
  * wma_open() - Allocate wma context and initialize it.
  * @psoc: psoc object
@@ -4130,6 +4192,7 @@ QDF_STATUS wma_open(struct wlan_objmgr_psoc *psoc,
 	wma_register_wlm_stats_events(wma_handle);
 	wma_register_wlm_latency_level_event(wma_handle);
 	wma_register_mws_coex_events(wma_handle);
+	wma_register_passthru_events(wma_handle);
 	wma_trace_init();
 	wma_set_exclude_selftx_from_cca_busy_time(
 			cds_cfg->exclude_selftx_from_cca_busy,
@@ -5476,6 +5539,24 @@ static void wma_nan_set_pairing_feature(void)
 }
 #endif /* WLAN_FEATURE_NAN */
 
+#ifdef DRIVER_PASSTHRU_MODE
+static void wma_get_passthru_support(struct wmi_unified *wmi_handle,
+				     struct wma_tgt_services *cfg)
+{
+	cfg->is_passthru_chan_hop_supported =
+		wmi_service_enabled(wmi_handle,
+				    wmi_service_passthru_vdev_chan_hop_schedule_support);
+	cfg->is_passthru_ampdu_ra_supported =
+		wmi_service_enabled(wmi_handle,
+				    wmi_service_passthru_vdev_ampdu_ra_support);
+}
+#else
+static inline void wma_get_passthru_support(struct wmi_unified *wmi_handle,
+					    struct wma_tgt_services *cfg)
+{
+}
+#endif
+
 /**
  * wma_update_target_services() - update target services from wma handle
  * @wmi_handle: Unified wmi handle
@@ -5627,6 +5708,7 @@ static inline void wma_update_target_services(struct wmi_unified *wmi_handle,
 	wma_get_service_cap_per_link_mlo_stats(wmi_handle, cfg);
 	wma_get_n_link_mlo_support(wmi_handle, cfg);
 	wma_get_mlo_tid_to_link_mapping_support(wmi_handle, cfg);
+	wma_get_passthru_support(wmi_handle, cfg);
 }
 
 /**
@@ -6493,6 +6575,8 @@ wma_is_dbs_mandatory(struct wlan_objmgr_psoc *psoc,
 	return true;
 }
 
+#define WMI_MAX_BUS_SIZE 2048
+
 /**
  * wma_update_hdd_cfg() - update HDD config
  * @wma_handle: wma handle
@@ -6592,8 +6676,18 @@ static int wma_update_hdd_cfg(tp_wma_handle wma_handle)
 	wma_update_sar_flag(service_ext2_param, &tgt_cfg);
 	tgt_cfg.fine_time_measurement_cap =
 		target_if_get_wmi_fw_sub_feat_caps(tgt_hdl);
-	tgt_cfg.wmi_max_len = wmi_get_max_msg_len(wma_handle->wmi_handle)
-			      - WMI_TLV_HEADROOM;
+	/*
+	 * Copy engine buffer is limited to 2K and maximum APF data send in a
+	 * WMI command depends on max bus size.
+	 * So, WMI MAX bus size is hardcoded to 2K if max bus size is more
+	 * than 2K.
+	 */
+	if (WMI_MAX_BUS_SIZE <= wmi_get_max_msg_len(wma_handle->wmi_handle))
+		tgt_cfg.wmi_max_len = WMI_MAX_BUS_SIZE - WMI_TLV_HEADROOM;
+	else
+		tgt_cfg.wmi_max_len =
+			wmi_get_max_msg_len(wma_handle->wmi_handle) -
+			WMI_TLV_HEADROOM;
 	tgt_cfg.tx_bfee_8ss_enabled = wma_handle->tx_bfee_8ss_enabled;
 	tgt_cfg.dynamic_nss_chains_support =
 				wma_handle->dynamic_nss_chains_support;
@@ -10048,6 +10142,8 @@ QDF_STATUS wma_send_set_pcl_cmd(tp_wma_handle wma_handle,
 		return status;
 	}
 
+	wma_debug("RSO_CFG: BandCapability:%d, band_mask:%d vdev_id:%d",
+		  band_bitmap, msg->band_mask, msg->vdev_id);
 	/*
 	 * if vdev_id is WLAN_UMAC_VDEV_ID_MAX, then roaming is enabled on
 	 * only one sta, so PDEV PCL command needs to be sent.
@@ -10058,8 +10154,6 @@ QDF_STATUS wma_send_set_pcl_cmd(tp_wma_handle wma_handle,
 		return wlan_cm_roam_send_set_vdev_pcl(wma_handle->psoc, msg);
 
 
-	wma_debug("RSO_CFG: BandCapability:%d, band_mask:%d",
-		  band_bitmap, msg->band_mask);
 	for (i = 0; i < wma_handle->saved_chan.num_channels; i++) {
 		msg->chan_weights.saved_chan_list[i] =
 					wma_handle->saved_chan.ch_freq_list[i];

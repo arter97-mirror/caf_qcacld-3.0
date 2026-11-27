@@ -583,6 +583,10 @@ HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_wifi_pos_pasn.o
 endif
 endif
 
+ifeq ($(CONFIG_DRIVER_PASSTHRU_MODE), y)
+HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_wondertap.o
+endif
+
 $(call add-wlan-objs,hdd,$(HDD_OBJS))
 
 ###### OSIF_SYNC ########
@@ -1776,6 +1780,12 @@ WLAN_PRE_CAC_OBJS := $(HDD_SRC_DIR)/wlan_hdd_pre_cac.o \
 		$(WLAN_PRE_CAC_DIR)/dispatcher/src/wlan_pre_cac_ucfg_api.o \
 		$(WLAN_PRE_CAC_DIR)/dispatcher/src/wlan_pre_cac_api.o \
 		$(PRE_CAC_OSIF_DIR)/src/osif_pre_cac.o
+endif
+
+ifeq ($(CONFIG_FEATURE_WLAN_DNW), y)
+WLAN_PRE_CAC_OBJS += $(WLAN_PRE_CAC_DIR)/core/src/wlan_dfs_no_wait.o \
+		$(WLAN_PRE_CAC_DIR)/dispatcher/src/wlan_dnw_ucfg_api.o \
+		$(WLAN_PRE_CAC_DIR)/dispatcher/src/wlan_dnw_api.o
 endif
 
 $(call add-wlan-objs,wlan_pre_cac,$(WLAN_PRE_CAC_OBJS))
@@ -3562,6 +3572,9 @@ ccflags-$(CONFIG_WLAN_HANG_EVENT) += -DWLAN_HANG_EVENT
 #Flag to enable pre_cac
 ccflags-$(CONFIG_FEATURE_WLAN_PRE_CAC)  += -DPRE_CAC_SUPPORT
 
+#Flag to enable DFS No Wait
+ccflags-$(CONFIG_FEATURE_WLAN_DNW) += -DWLAN_FEATURE_DNW
+
 ccflags-$(CONFIG_WIFI_POS_PASN) += -DWLAN_FEATURE_RTT_11AZ_SUPPORT
 
 ifeq ($(CONFIG_DIRECT_BUF_RX_ENABLE), y)
@@ -3673,6 +3686,7 @@ ccflags-$(CONFIG_WLAN_RESIDENT_DRIVER) += -DFEATURE_WLAN_RESIDENT_DRIVER
 ccflags-$(CONFIG_FEATURE_GPIO_CFG) += -DWLAN_FEATURE_GPIO_CFG
 ccflags-$(CONFIG_FEATURE_BUS_BANDWIDTH_MGR) += -DFEATURE_BUS_BANDWIDTH_MGR
 ccflags-$(CONFIG_DP_BE_WAR) += -DDP_BE_WAR
+ccflags-$(CONFIG_DRIVER_PASSTHRU_MODE) += -DDRIVER_PASSTHRU_MODE
 
 ifeq ($(CONFIG_IPCIE_FW_SIM), y)
 ccflags-y += -DCONFIG_PLD_IPCIE_FW_SIM

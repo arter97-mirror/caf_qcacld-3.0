@@ -1303,15 +1303,17 @@ QDF_STATUS lim_populate_vht_mcs_set(struct mac_context *mac_ctx,
 	uint16_t mcs_map_mask = MCSMAPMASK1x1;
 	uint16_t mcs_map_mask2x2 = 0;
 	struct mlme_vht_capabilities_info *vht_cap_info;
+	enum phy_ch_width ch_width;
 
 	self_sta_dot11mode = mac_ctx->mlme_cfg->dot11_mode.dot11_mode;
-
 	if (!IS_DOT11_MODE_VHT(self_sta_dot11mode))
 		return QDF_STATUS_SUCCESS;
 
 	if (!peer_vht_caps || !peer_vht_caps->present)
 		return QDF_STATUS_SUCCESS;
 
+	ch_width = lim_get_bw_for_mcs_set(mac_ctx, session_entry,
+					  session_entry->ch_width);
 	vht_cap_info = &mac_ctx->mlme_cfg->vht_caps.vht_cap_info;
 
 	rates->vhtRxMCSMap = (uint16_t)vht_cap_info->rx_mcs_map;
@@ -1406,7 +1408,7 @@ QDF_STATUS lim_populate_vht_mcs_set(struct mac_context *mac_ctx,
 		((rates->vhtTxMCSMap & VHT_MCS_1x1) == VHT_MCS_1x1) ?
 		true : false;
 
-	if (!sta_ds || CH_WIDTH_80MHZ >= session_entry->ch_width)
+	if (!sta_ds || CH_WIDTH_80MHZ >= ch_width)
 		return QDF_STATUS_SUCCESS;
 
 	sta_ds->vht_extended_nss_bw_cap =
@@ -1691,11 +1693,7 @@ QDF_STATUS lim_populate_peer_rate_set(struct mac_context *mac,
 		pe_err("more than SIR_MAC_MAX_NUMBER_OF_RATES rates");
 		return QDF_STATUS_E_FAILURE;
 	}
-	if ((pe_session->dot11mode == MLME_DOT11_MODE_11G) ||
-		(pe_session->dot11mode == MLME_DOT11_MODE_11A) ||
-		(pe_session->dot11mode == MLME_DOT11_MODE_11AC) ||
-		(pe_session->dot11mode == MLME_DOT11_MODE_11N) ||
-		(pe_session->dot11mode == MLME_DOT11_MODE_11AX)) {
+	if (pe_session->dot11mode != MLME_DOT11_MODE_11B) {
 		if (pe_session->extRateSet.numRates <=
 		    SIR_MAC_MAX_NUMBER_OF_RATES) {
 			qdf_mem_copy((uint8_t *) tempRateSet2.rate,
@@ -1769,7 +1767,7 @@ QDF_STATUS lim_populate_peer_rate_set(struct mac_context *mac,
 				   pRates->llbRates[bRateIndex - 1])) {
 				pe_debug("Duplicate 11b rate: %d",
 					 tempRateSet.rate[min]);
-			} else {
+			} else if (!pe_session->is_oui_auth_assoc_6mbps_2ghz_enable) {
 				pRates->llbRates[bRateIndex++] =
 						tempRateSet.rate[min];
 			}
@@ -2347,6 +2345,8 @@ lim_add_sta(struct mac_context *mac_ctx,
 	else if (STA_ENTRY_TDLS_PEER == sta_ds->staType)
 		sta_Addr = &sta_ds->staAddr;
 #endif
+	else if (STA_ENTRY_PASSTHRU_PEER == sta_ds->staType)
+		sta_Addr = &sta_ds->staAddr;
 	else
 		sta_Addr = &sta_mac;
 
@@ -2432,6 +2432,10 @@ lim_add_sta(struct mac_context *mac_ctx,
 	lim_update_tdls_sta_eht_capable(mac_ctx, add_sta_params, sta_ds,
 					session_entry);
 
+#ifdef DRIVER_PASSTHRU_MODE
+	lim_update_passthru_config(mac_ctx, add_sta_params, sta_ds,
+				   session_entry);
+#endif
 	lim_update_sta_mlo_info(session_entry, add_sta_params, sta_ds);
 
 	add_sta_params->maxAmpduDensity = sta_ds->htAMpduDensity;

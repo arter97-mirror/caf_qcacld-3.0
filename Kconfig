@@ -538,6 +538,11 @@ config FEATURE_WLAN_PRE_CAC
 	bool "Enable FEATURE_WLAN_PRE_CAC"
 	default n
 
+config FEATURE_WLAN_DNW
+        bool "Enable FEATURE_WLAN_DNW"
+        depends on FEATURE_WLAN_PRE_CAC
+        default n
+
 config FEATURE_WLAN_RA_FILTERING
 	bool "Enable FEATURE_WLAN_RA_FILTERING"
 	default n
@@ -2486,4 +2491,9 @@ endif
 config DELAYED_REG_FORCE_WRITE
 	bool "Enable Delayed Reg force write"
 	default n
+
+config DRIVER_PASSTHRU_MODE
+	bool "Enable Driver Passthrough mode"
+	default n
+
 endif # QCA_CLD_WLAN
