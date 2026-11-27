@@ -3424,8 +3424,8 @@ IE he_op (EID_EXTN_ID_ELEMENT) OUI (0x24)
             { // control
                 ch_width: 2;
                 dup_bcon: 1;
-                reg_info: 3;
-                reserved: 2;
+                reg_info: 4;
+                reserved: 1;
             }
             center_freq_seg0, 1;
             center_freq_seg1, 1;
@@ -3675,6 +3675,18 @@ IE bss_color_change (EID_EXTN_ID_ELEMENT) OUI (0x2A)
     {
         new_color: 6;
         reserved: 2;
+    }
+}
+
+IE reg_connect (EID_EXTN_ID_ELEMENT) OUI (0x89)
+{
+    //regulatory connectivity field
+    {
+        indoor_ap_valid: 1;
+        indoor_ap_support: 1;
+        sp_ap_valid: 1;
+        sp_ap_support: 1;
+        reserved: 4;
     }
 }
 
@@ -4058,7 +4070,7 @@ FRAME Beacon                              // C.f. Sec. 7.2.3.1
     OPTIE  TPCReport;
     OPTIE  ERPInfo;
     OPTIE  ExtSuppRates;
-    OPTIE  RSN;
+    OPTIE  RSNOpaque;
     OPTIE  QBSSLoad;
     OPTIE  EDCAParamSet;
     OPTIE  QOSCapsAp;
@@ -4244,7 +4256,7 @@ FRAME BeaconIEs
     OPTIE  TPCReport;
     OPTIE  ERPInfo;
     OPTIE  ExtSuppRates;
-    OPTIE  RSN;
+    OPTIE  RSNOpaque;
     OPTIE  QBSSLoad;
     OPTIE  EDCAParamSet;
     OPTIE  QOSCapsAp;
@@ -4342,6 +4354,7 @@ FRAME AssocRequest                        // 7.2.3.4
     OPTIE  eht_cap;
     OPTIE  mlo_ie;
     OPTIE  t2lm_ie[0..2];
+    OPTIE  reg_connect;
 
     OPTIE  WPAOpaque;
     OPTIE  WMMCaps;
@@ -4447,6 +4460,7 @@ FRAME ReAssocRequest                      // 7.2.3.6
     OPTIE  eht_cap;
     OPTIE  mlo_ie;
     OPTIE  t2lm_ie[0..2];
+    OPTIE  reg_connect;
 
     OPTIE  WPAOpaque;
     OPTIE  WMMCaps;
@@ -4529,6 +4543,7 @@ FRAME ProbeRequest                        // 7.2.3.8
     OPTIE  eht_cap;
     OPTIE  mlo_ie;
 
+    OPTIE  reg_connect;
     OPTIE  WscProbeReq;
     OPTIE  WFATPC;
     OPTIE  P2PProbeReq;

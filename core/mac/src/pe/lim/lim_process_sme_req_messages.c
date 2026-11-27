@@ -5618,6 +5618,16 @@ QDF_STATUS cm_process_preauth_req(struct scheduler_msg *msg)
 }
 #endif
 
+bool lim_is_ap_power_type_6g_invalid(struct pe_session *session)
+{
+	if ((session->ap_defined_power_type_6g < REG_INDOOR_AP ||
+	     session->ap_defined_power_type_6g > REG_MAX_SUPP_AP_TYPE) &&
+	     session->ap_defined_power_type_6g != REG_INDOOR_SP_AP)
+		return true;
+
+	return false;
+}
+
 /**
  * lim_get_eirp_320_power_from_tpe_ie() - To get eirp power for 320 MHZ
  * @tpe: transmit power env Ie advertised by AP
@@ -5668,6 +5678,7 @@ static uint8_t
 lim_update_ext_tpe_power(struct mac_context *mac, struct pe_session *session,
 			 tDot11fIEtransmit_power_env *tpe, qdf_freq_t curr_freq,
 			 bool *tpe_updated, uint8_t existing_pwr_count,
+			 const struct bonded_channel_freq *bonded_freq,
 			 bool is_psd)
 {
 	struct vdev_mlme_obj *vdev_mlme;
@@ -5676,7 +5687,7 @@ lim_update_ext_tpe_power(struct mac_context *mac, struct pe_session *session,
 	uint8_t total_psd_power = 0;
 	uint8_t ext_power_updated = 0;
 	uint8_t i, j;
-	uint8_t eirp_pwr = 0;
+	uint8_t eirp_pwr = 0, psd_pwr = 0;
 	uint8_t ext_psd_count = 0;
 
 	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(session->vdev);
@@ -5696,12 +5707,12 @@ lim_update_ext_tpe_power(struct mac_context *mac, struct pe_session *session,
 		if (existing_pwr_count >= MAX_NUM_PWR_LEVEL) {
 			pe_debug("already updated %d psd powers",
 				 existing_pwr_count);
-			return 0;
+			return existing_pwr_count;
 		}
 
 		if (!ext_psd_count)  {
 			pe_debug("Ext psd count is 0");
-			return 0;
+			return existing_pwr_count;
 		}
 
 		total_psd_power = existing_pwr_count + ext_psd_count;
@@ -5713,26 +5724,38 @@ lim_update_ext_tpe_power(struct mac_context *mac, struct pe_session *session,
 		i = existing_pwr_count;
 		for (j = 0; j < ext_psd_count && i < total_psd_power; j++)
 		{
-			if (tpe->max_tx_pwr_interpret == LOCAL_EIRP_PSD) {
-				if (vdev_mlme->reg_tpc_obj.tpe[i] !=
-				    tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[j] ||
-				    vdev_mlme->reg_tpc_obj.frequency[i] != curr_freq)
-					*tpe_updated = true;
-			} else {
-				if (vdev_mlme->reg_tpc_obj.tpe[i] !=
-				    tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[j] ||
-				    vdev_mlme->reg_tpc_obj.frequency[i] != curr_freq)
-					*tpe_updated = true;
+			if (bonded_freq &&
+			    bonded_freq->start_freq <= curr_freq &&
+			    bonded_freq->end_freq >= curr_freq) {
+				/*
+				 * Above set of freq already added via legacy
+				 * TPE IE power. So skip all frequencies till
+				 * last freq of bonded channel pair.
+				 */
+				curr_freq = bonded_freq->end_freq + 20;
 			}
 
-			vdev_mlme->reg_tpc_obj.frequency[i] = curr_freq;
-			curr_freq += 20;
 			if (tpe->max_tx_pwr_interpret == LOCAL_EIRP_PSD)
-				vdev_mlme->reg_tpc_obj.tpe[i] =
-				tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[j];
+				psd_pwr =
+					tpe->ext_max_tx_power.ext_max_tx_power_local_psd.max_tx_psd_power[j];
 			else
-				vdev_mlme->reg_tpc_obj.tpe[i] =
+				psd_pwr =
 					tpe->ext_max_tx_power.ext_max_tx_power_reg_psd.max_tx_psd_power[j];
+
+			/* Don't add punctured power in tpe power array */
+			if (psd_pwr == PUNCTURED_CHAN_POWER) {
+				pe_debug("%d is punctured freq", curr_freq);
+				curr_freq += 20;
+				continue;
+			}
+
+			if (vdev_mlme->reg_tpc_obj.tpe[i] != psd_pwr ||
+			    vdev_mlme->reg_tpc_obj.frequency[i] != curr_freq)
+					*tpe_updated = true;
+
+			vdev_mlme->reg_tpc_obj.frequency[i] = curr_freq;
+			vdev_mlme->reg_tpc_obj.tpe[i] = psd_pwr;
+			curr_freq += 20;
 			i++;
 		}
 		ext_power_updated = i;
@@ -5767,17 +5790,43 @@ static uint8_t lim_get_num_tpe_octets(uint8_t max_transmit_power_count)
 	return 1 << (max_transmit_power_count - 1);
 }
 
+static enum reg_6g_ap_type
+lim_get_ap_power_type_for_tpc_calc(struct mac_context *mac,
+				   struct pe_session *session)
+{
+	bool rf_test_mode = false;
+	bool safe_mode_enable = false;
+	enum reg_6g_ap_type ap_power_type_6g;
+
+	ap_power_type_6g = session->best_6g_power_type;
+	wlan_mlme_get_safe_mode_enable(mac->psoc,
+				       &safe_mode_enable);
+	wlan_mlme_is_rf_test_mode_enabled(mac->psoc,
+					  &rf_test_mode);
+	/*
+	 * set LPI power if safe mode is enabled OR RF test
+	 * mode is enabled.
+	 */
+	if (rf_test_mode || safe_mode_enable)
+		ap_power_type_6g = REG_INDOOR_AP;
+
+	return ap_power_type_6g;
+}
+
 void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 		      tDot11fIEtransmit_power_env *tpe_ies, uint8_t num_tpe_ies,
 		      tDot11fIEhe_op *he_op, bool *has_tpe_updated)
 {
 	struct vdev_mlme_obj *vdev_mlme;
-	uint8_t i, local_tpe_count = 0, reg_tpe_count = 0, num_octets;
+	uint8_t i, local_tpe_count = 0, reg_tpe_count = 0, num_octets = 0;
 	uint8_t psd_index = 0, non_psd_index = 0;
+	uint8_t addn_non_psd_index = 0, addn_psd_index = 0;
 	uint8_t bw_num;
-	uint16_t bw_val, ch_width;
+	uint16_t bw_val, ch_width = 0;
 	qdf_freq_t curr_op_freq, curr_freq = 0;
 	enum reg_6g_client_type client_mobility_type;
+	enum reg_6g_ap_type ap_power_type_6g = REG_INDOOR_AP;
+	uint16_t reg_max = 0, psd_power = 0;
 	struct ch_params ch_params = {0};
 	tDot11fIEtransmit_power_env single_tpe, local_tpe, reg_tpe;
 	/*
@@ -5792,7 +5841,12 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 	uint8_t reg_eirp_idx = 0, reg_psd_idx = 0;
 	uint8_t min_count = 0;
 	uint8_t ext_power_updated = 0, eirp_power = 0;
+	uint16_t puncture_bit_map = 0;
+	const struct bonded_channel_freq *bonded_freq;
+	const struct bonded_channel_freq *bonded_freq_non_ext;
+	enum phy_ch_width ch_width_non_ext;
 	uint8_t expect_num;
+	bool use_sp_tpe = false, non_psd_channel = false;
 
 	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(session->vdev);
 	if (!vdev_mlme)
@@ -5818,7 +5872,11 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 			else if (single_tpe.max_tx_pwr_interpret ==
 				 REGULATORY_CLIENT_EIRP ||
 				 single_tpe.max_tx_pwr_interpret ==
-				 REGULATORY_CLIENT_EIRP_PSD)
+				 REGULATORY_CLIENT_EIRP_PSD ||
+				 single_tpe.max_tx_pwr_interpret ==
+				 ADDITIONAL_REGULATORY_CLIENT_EIRP ||
+				 single_tpe.max_tx_pwr_interpret ==
+				 ADDITIONAL_REGULATORY_CLIENT_EIRP_PSD)
 				reg_tpe_count++;
 		}
 	}
@@ -5855,6 +5913,14 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 				psd_set = true;
 				reg_psd_idx = psd_index;
 				reg_psd_set = psd_set;
+			} else if (single_tpe.max_tx_pwr_interpret ==
+				   ADDITIONAL_REGULATORY_CLIENT_EIRP) {
+				addn_non_psd_index = i;
+				non_psd_set = true;
+			} else if (single_tpe.max_tx_pwr_interpret ==
+				   ADDITIONAL_REGULATORY_CLIENT_EIRP_PSD) {
+				addn_psd_index = i;
+				psd_set = true;
 			}
 		}
 	}
@@ -5862,8 +5928,38 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 	curr_op_freq = session->curr_op_freq;
 	bw_val = wlan_reg_get_bw_value(session->ch_width);
 
+	if (wlan_reg_is_6ghz_chan_freq(curr_op_freq)) {
+		ap_power_type_6g =
+			lim_get_ap_power_type_for_tpc_calc(mac, session);
+		if (psd_set) {
+			wlan_reg_get_client_power_for_connecting_ap(
+				mac->pdev, ap_power_type_6g,
+				curr_op_freq, true, &reg_max, &psd_power);
+
+			/* If reg rules don't support psd power, ignore PSD
+			 * TPE IE
+			 */
+			if (!psd_power) {
+				pe_debug_rl("reg rule doesn't support psd for %d ap type %d",
+					    curr_op_freq, ap_power_type_6g);
+				psd_set = false;
+				non_psd_channel = true;
+			}
+		}
+	}
+
+	if (ap_power_type_6g == REG_STANDARD_POWER_AP)
+		use_sp_tpe = true;
+	else if (addn_non_psd_index && !non_psd_channel)
+		non_psd_set = false;
+
+	pe_debug("Use SP TPE IE: %d", use_sp_tpe);
+
 	if (non_psd_set && !psd_set) {
-		single_tpe = tpe_ies[non_psd_index];
+		if (use_sp_tpe)
+			single_tpe = tpe_ies[addn_non_psd_index];
+		else
+			single_tpe = tpe_ies[non_psd_index];
 		if (single_tpe.max_tx_pwr_count >
 		    MAX_TX_PWR_COUNT_FOR_160MHZ) {
 			pe_debug("Invalid max tx pwr count: %d",
@@ -5917,14 +6013,74 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 				lim_update_ext_tpe_power(
 						mac, session, &single_tpe,
 						curr_freq, has_tpe_updated,
-						0, false);
+						0, NULL, false);
 			vdev_mlme->reg_tpc_obj.num_pwr_levels +=
 							ext_power_updated;
 		}
 	}
+	puncture_bit_map = lim_get_punc_chan_bit_map(session);
 
-	if (psd_set) {
-		single_tpe = tpe_ies[psd_index];
+	if (psd_set && puncture_bit_map) {
+		if (use_sp_tpe)
+			single_tpe = tpe_ies[addn_psd_index];
+		else
+			single_tpe = tpe_ies[psd_index];
+		if (single_tpe.max_tx_pwr_count >
+		    MAX_TX_PWR_COUNT_FOR_160MHZ_PSD) {
+			pe_debug("Invalid max tx pwr count psd: %d",
+				 single_tpe.max_tx_pwr_count);
+			single_tpe.max_tx_pwr_count =
+				MAX_TX_PWR_COUNT_FOR_160MHZ_PSD;
+		}
+		expect_num = lim_get_num_pwr_levels(true, session->ch_width);
+		vdev_mlme->reg_tpc_obj.is_psd_power = true;
+
+		num_octets =
+			lim_get_num_tpe_octets(single_tpe.max_tx_pwr_count);
+		num_octets = QDF_MIN(num_octets, expect_num);
+
+		vdev_mlme->reg_tpc_obj.num_pwr_levels = num_octets;
+
+		bonded_freq = wlan_reg_get_bonded_chan_entry(
+					curr_op_freq, session->ch_width, 0);
+
+		ch_width_non_ext = single_tpe.max_tx_pwr_count - 1;
+
+		bonded_freq_non_ext = wlan_reg_get_bonded_chan_entry(
+					curr_op_freq, ch_width_non_ext, 0);
+		if (!bonded_freq_non_ext) {
+			pe_debug("tx pwr count don't match with any chan pair");
+			puncture_bit_map = 0;
+			goto non_punctured_psd_update;
+		}
+
+		curr_freq = bonded_freq_non_ext->start_freq;
+		for (i = 0; i < num_octets &&
+		     curr_freq <= bonded_freq_non_ext->end_freq; i++) {
+			if (vdev_mlme->reg_tpc_obj.tpe[i] !=
+			    single_tpe.tx_power[i] ||
+			    vdev_mlme->reg_tpc_obj.frequency[i] != curr_freq)
+				*has_tpe_updated = true;
+			vdev_mlme->reg_tpc_obj.frequency[i] = curr_freq;
+			curr_freq += 20;
+			vdev_mlme->reg_tpc_obj.tpe[i] = single_tpe.tx_power[i];
+		}
+
+		curr_freq = bonded_freq->start_freq;
+		ext_power_updated = lim_update_ext_tpe_power(
+					mac, session, &single_tpe, curr_freq,
+					has_tpe_updated, num_octets,
+					bonded_freq_non_ext, true);
+
+		vdev_mlme->reg_tpc_obj.num_pwr_levels = ext_power_updated;
+	}
+
+non_punctured_psd_update:
+	if (psd_set && !puncture_bit_map) {
+		if (use_sp_tpe)
+			single_tpe = tpe_ies[addn_psd_index];
+		else
+			single_tpe = tpe_ies[psd_index];
 		if (single_tpe.max_tx_pwr_count >
 		    MAX_TX_PWR_COUNT_FOR_160MHZ_PSD) {
 			pe_debug("Invalid max tx pwr count psd: %d",
@@ -5986,13 +6142,16 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 			ext_power_updated =
 			lim_update_ext_tpe_power(mac, session, &single_tpe,
 						 curr_freq, has_tpe_updated,
-						 num_octets, true);
+						 num_octets, NULL, true);
 			vdev_mlme->reg_tpc_obj.num_pwr_levels =
 							ext_power_updated;
 	}
 
 	if (non_psd_set) {
-		single_tpe = tpe_ies[non_psd_index];
+		if (use_sp_tpe)
+			single_tpe = tpe_ies[addn_non_psd_index];
+		else
+			single_tpe = tpe_ies[non_psd_index];
 		vdev_mlme->reg_tpc_obj.eirp_power =
 			single_tpe.tx_power[single_tpe.max_tx_pwr_count];
 		/*
@@ -6005,7 +6164,9 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 			if (eirp_power != INVALID_TPE_POWER)
 				vdev_mlme->reg_tpc_obj.eirp_power = eirp_power;
 		}
-		vdev_mlme->reg_tpc_obj.is_psd_power = false;
+		pe_debug("eirp_power %d", vdev_mlme->reg_tpc_obj.eirp_power);
+		if (!psd_set)
+			vdev_mlme->reg_tpc_obj.is_psd_power = false;
 	}
 
 	if (both_tpe_present) {
@@ -6177,8 +6338,6 @@ void lim_calculate_tpc(struct mac_context *mac,
 	struct vdev_mlme_obj *mlme_obj;
 	int8_t tpe_power;
 	bool skip_tpe = false;
-	bool rf_test_mode = false;
-	bool safe_mode_enable = false;
 
 	mlme_obj = wlan_vdev_mlme_get_cmpt_obj(session->vdev);
 	if (!mlme_obj) {
@@ -6211,19 +6370,9 @@ void lim_calculate_tpc(struct mac_context *mac,
 	} else {
 		is_6ghz_freq = true;
 		/* Power mode calculation for 6 GHz STA*/
-		if (LIM_IS_STA_ROLE(session)) {
-			ap_power_type_6g = session->best_6g_power_type;
-			wlan_mlme_get_safe_mode_enable(mac->psoc,
-						       &safe_mode_enable);
-			wlan_mlme_is_rf_test_mode_enabled(mac->psoc,
-							  &rf_test_mode);
-			/*
-			 * set LPI power if safe mode is enabled OR RF test
-			 * mode is enabled.
-			 */
-			if (rf_test_mode || safe_mode_enable)
-				ap_power_type_6g = REG_INDOOR_AP;
-		}
+		if (LIM_IS_STA_ROLE(session))
+			ap_power_type_6g =
+			lim_get_ap_power_type_for_tpc_calc(mac, session);
 	}
 
 	if (mlme_obj->reg_tpc_obj.num_pwr_levels) {
