@@ -5379,6 +5379,11 @@ static QDF_STATUS sme_prepare_mgmt_tx(mac_handle_t mac_handle,
 
 	sme_debug("prepares auth frame");
 
+	if (!len || len > MAX_MGMT_MPDU_LEN) {
+		sme_err("Invalid mgmt frame len %u", len);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	msg_len = sizeof(*msg) + len;
 	msg = qdf_mem_malloc(msg_len);
 	if (!msg) {
@@ -16950,8 +16955,16 @@ QDF_STATUS sme_sap_ser_callback(struct wlan_serialization_command *cmd,
 		if (cmd->vdev)
 			wlan_objmgr_vdev_release_ref(cmd->vdev,
 						     WLAN_LEGACY_MAC_ID);
-		if (cmd->umac_cmd)
+		if (cmd->umac_cmd) {
+			if (cmd->cmd_type == WLAN_SER_CMD_VDEV_START_BSS) {
+				struct start_bss_config *start_bss_cfg =
+					cmd->umac_cmd;
+
+				csr_free_start_bss_add_ie(
+					&start_bss_cfg->add_ie_params);
+			}
 			qdf_mem_free(cmd->umac_cmd);
+		}
 		break;
 	case WLAN_SER_CB_ACTIVE_CMD_TIMEOUT:
 		qdf_trigger_self_recovery(mac_ctx->psoc,
