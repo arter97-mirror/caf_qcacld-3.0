@@ -133,6 +133,8 @@ typedef enum {
  * @STA_INFO_SON_GET_DATRATE_INFO: gets datarate info for a SON node
  * @STA_INFO_SAP_SET_MLO_CLIENT_DEAUTH_FLAG: set deauth flag for mlo client
  * @STA_INFO_SAP_GET_WDS_CLIENT_INFO: Check if a client is a wds client
+ * @STA_INFO_GET_BAND_INFO: get peer band info
+ * @STA_INFO_SAP_UPDATE_PS_STATE: Update the power save state of a client
  * @STA_INFO_ID_MAX: Number of enumerators
  */
 /*
@@ -175,6 +177,8 @@ typedef enum {
 	STA_INFO_SON_GET_DATRATE_INFO = 32,
 	STA_INFO_SAP_SET_MLO_CLIENT_DEAUTH_FLAG = 33,
 	STA_INFO_SAP_GET_WDS_CLIENT_INFO = 34,
+	STA_INFO_GET_BAND_INFO = 35,
+	STA_INFO_SAP_UPDATE_PS_STATE = 36,
 	STA_INFO_ID_MAX,
 } wlan_sta_info_dbgid;
 
@@ -272,6 +276,7 @@ char *sta_info_string_from_dbgid(wlan_sta_info_dbgid id);
  * @tx_pkt_per_mcs: Number of tx rate counts for each MCS
  * @rx_pkt_per_mcs: Number of rx rate counts for each MCS
  * @vlan_id: VLAN id
+ * @peer_ps: true if the peer is in power save, as reported by FW
  */
 struct hdd_station_info {
 	qdf_list_node_t sta_node;
@@ -343,6 +348,7 @@ struct hdd_station_info {
 	uint32_t *tx_pkt_per_mcs;
 	uint32_t *rx_pkt_per_mcs;
 	uint16_t vlan_id;
+	bool peer_ps;
 };
 
 /**

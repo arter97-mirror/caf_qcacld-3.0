@@ -4425,6 +4425,61 @@ put_attr_fail:
 }
 
 /**
+ * hdd_update_sap_peer_ps_state() - cache the power save state of SAP clients
+ * @hdd_ctx: HDD context
+ * @peer_stats: peer stats carrying the PS state change from FW
+ *
+ * Return: None
+ */
+static void hdd_update_sap_peer_ps_state(struct hdd_context *hdd_ctx,
+					 struct wifi_peer_stat *peer_stats)
+{
+	struct hdd_adapter *adapter, *next_adapter = NULL;
+	struct hdd_station_info *stainfo;
+	struct wifi_peer_info *peer_info;
+	uint8_t *mac;
+	wlan_net_dev_ref_dbgid dbgid = NET_DEV_HOLD_CACHE_STATION_STATS_CB;
+	wlan_sta_info_dbgid sta_dbgid = STA_INFO_SAP_UPDATE_PS_STATE;
+	uint32_t i;
+
+	if (!peer_stats)
+		return;
+
+	for (i = 0; i < peer_stats->num_peers; i++) {
+		peer_info = &peer_stats->peer_info[i];
+		mac = peer_info->peer_macaddr.bytes;
+
+		hdd_for_each_adapter_dev_held_safe(hdd_ctx, adapter,
+						   next_adapter, dbgid) {
+			if (adapter->device_mode != QDF_SAP_MODE &&
+			    adapter->device_mode != QDF_P2P_GO_MODE) {
+				hdd_adapter_dev_put_debug(adapter, dbgid);
+				continue;
+			}
+
+			stainfo = hdd_get_sta_info_by_mac(
+					&adapter->sta_info_list,
+					mac, sta_dbgid,
+					STA_INFO_MATCH_STA_MAC_ONLY);
+			if (!stainfo) {
+				hdd_adapter_dev_put_debug(adapter, dbgid);
+				continue;
+			}
+
+			stainfo->peer_ps = !!peer_info->power_saving;
+			hdd_debug("peer " QDF_MAC_ADDR_FMT " ps %d",
+				  QDF_MAC_ADDR_REF(mac), stainfo->peer_ps);
+			hdd_put_sta_info_ref(&adapter->sta_info_list,
+					     &stainfo, true, sta_dbgid);
+			hdd_adapter_dev_put_debug(adapter, dbgid);
+			if (next_adapter)
+				hdd_adapter_dev_put_debug(next_adapter, dbgid);
+			break;
+		}
+	}
+}
+
+/**
  * wlan_hdd_cfg80211_link_layer_stats_ext_callback() - Callback for LL ext
  * @ctx: HDD context
  * @rsp: msg from FW
@@ -4458,6 +4513,11 @@ void wlan_hdd_cfg80211_link_layer_stats_ext_callback(hdd_handle_t ctx,
 	status = wlan_hdd_validate_context(hdd_ctx);
 	if (0 != status)
 		return;
+
+	if (rsp->paramId & WMI_LL_STATS_EXT_PS_CHG) {
+		peer_stats = (struct wifi_peer_stat *)rsp->results;
+		hdd_update_sap_peer_ps_state(hdd_ctx, peer_stats);
+	}
 
 	link_info = hdd_get_link_info_by_vdev(hdd_ctx, rsp->ifaceId);
 	if (!link_info) {
@@ -6565,6 +6625,11 @@ static void wlan_hdd_fill_station_info(struct wlan_objmgr_psoc *psoc,
 	sinfo->tx_failed = stats->tx_failed;
 	sinfo->filled |= HDD_INFO_TX_FAILED;
 	sinfo->tx_retries = stats->tx_retries;
+
+	/* peer power save state, reported via NL80211_STA_INFO_PEER_PM */
+	sinfo->peer_pm = stainfo->peer_ps ? NL80211_MESH_POWER_LIGHT_SLEEP :
+					    NL80211_MESH_POWER_ACTIVE;
+	sinfo->filled |= BIT_ULL(NL80211_STA_INFO_PEER_PM);
 
 	/* sta flags */
 	hdd_fill_sta_flags(sinfo, stainfo);
