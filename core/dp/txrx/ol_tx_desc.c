@@ -33,6 +33,7 @@
 #include <ol_txrx_encap.h>      /* OL_TX_RESTORE_HDR, etc */
 #endif
 #include <ol_txrx.h>
+#include <ol_tx.h>
 
 #ifdef QCA_SUPPORT_TXDESC_SANITY_CHECKS
 static inline void ol_tx_desc_sanity_checks(struct ol_txrx_pdev_t *pdev,
@@ -1084,6 +1085,14 @@ void ol_tso_free_segment(struct ol_txrx_pdev_t *pdev,
 	/* sanitize before free */
 	ol_tso_seg_dbg_sanitize(tso_seg);
 	qdf_tso_seg_dbg_setowner(tso_seg, NULL);
+
+	if (ol_tso_seg_pool_handle_pending(pdev, tso_seg)) {
+		qdf_spin_unlock_bh(&pdev->tso_seg_pool.tso_mutex);
+		tso_seg->cookie = 0;
+		qdf_mem_free(tso_seg);
+		return;
+	}
+
 	/*this tso seg is now a part of freelist*/
 	/* retain segment history, if debug is enabled */
 	qdf_tso_seg_dbg_zero(tso_seg);

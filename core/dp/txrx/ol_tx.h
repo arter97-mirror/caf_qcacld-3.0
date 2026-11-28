@@ -296,6 +296,60 @@ uint8_t ol_tx_prepare_tso(ol_txrx_vdev_handle vdev,
 void ol_tx_tso_update_stats(struct ol_txrx_pdev_t *pdev,
 			    struct qdf_tso_info_t  *tso_info, qdf_nbuf_t msdu,
 			    uint32_t tso_msdu_idx);
+
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+void ol_tx_tso_seg_pool_add(struct ol_txrx_pdev_t *pdev, uint16_t num_segs);
+void ol_tx_tso_seg_pool_remove(struct ol_txrx_pdev_t *pdev, uint16_t num_segs);
+
+static inline void ol_tso_seg_list_init_pdev(struct ol_txrx_pdev_t *pdev,
+					     uint32_t desc_pool_size)
+{
+	ol_tso_seg_list_init(pdev, OL_TSO_SEG_LIST_INIT_COUNT);
+}
+
+static inline bool
+ol_tso_seg_pool_handle_pending(struct ol_txrx_pdev_t *pdev,
+			       struct qdf_tso_seg_elem_t *tso_seg)
+{
+	/*
+	 * If pending_free > 0 a flow pool was deleted while this seg was
+	 * in-flight.  Free it only when num_free is above the base watermark
+	 * so the base segs are preserved for throughput.  Otherwise put it
+	 * back on the freelist; pending_free stays intact and drains naturally
+	 * as more segs return while num_free is above the base count.
+	 */
+	if (!pdev->tso_seg_pool.pending_free ||
+	    pdev->tso_seg_pool.num_free <= OL_TSO_SEG_LIST_INIT_COUNT)
+		return false;
+
+	pdev->tso_seg_pool.pending_free--;
+	return true;
+}
+#else
+static inline void ol_tx_tso_seg_pool_add(struct ol_txrx_pdev_t *pdev,
+					  uint16_t num_segs)
+{
+}
+
+static inline void ol_tx_tso_seg_pool_remove(struct ol_txrx_pdev_t *pdev,
+					     uint16_t num_segs)
+{
+}
+
+static inline void ol_tso_seg_list_init_pdev(struct ol_txrx_pdev_t *pdev,
+					     uint32_t desc_pool_size)
+{
+	ol_tso_seg_list_init(pdev, desc_pool_size);
+}
+
+static inline bool
+ol_tso_seg_pool_handle_pending(struct ol_txrx_pdev_t *pdev,
+			       struct qdf_tso_seg_elem_t *tso_seg)
+{
+	return false;
+}
+#endif /* ADRASTEA_LOW_MEM_PROFILE */
+
 #else
 static inline uint32_t ol_tx_tso_get_stats_idx(struct ol_txrx_pdev_t *pdev)
 {
@@ -333,7 +387,29 @@ static inline void ol_tx_tso_update_stats(struct ol_txrx_pdev_t *pdev,
 					  uint32_t tso_msdu_idx)
 {
 }
-#endif
+
+static inline void ol_tx_tso_seg_pool_add(struct ol_txrx_pdev_t *pdev,
+					  uint16_t num_segs)
+{
+}
+
+static inline void ol_tx_tso_seg_pool_remove(struct ol_txrx_pdev_t *pdev,
+					     uint16_t num_segs)
+{
+}
+
+static inline void ol_tso_seg_list_init_pdev(struct ol_txrx_pdev_t *pdev,
+					     uint32_t desc_pool_size)
+{
+}
+
+static inline bool
+ol_tso_seg_pool_handle_pending(struct ol_txrx_pdev_t *pdev,
+			       struct qdf_tso_seg_elem_t *tso_seg)
+{
+	return false;
+}
+#endif /* FEATURE_TSO */
 
 #ifdef QCA_HL_NETDEV_FLOW_CONTROL
 bool ol_tx_desc_is_high_prio(qdf_nbuf_t msdu);

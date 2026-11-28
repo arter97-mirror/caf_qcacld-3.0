@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -56,10 +57,17 @@
  *
  * </ini>.
  */
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+#define CFG_DP_MAX_MSDUS_PER_RXIND \
+	CFG_INI_UINT("maxMSDUsPerRxInd", \
+	4, 8, 8, CFG_VALUE_OR_DEFAULT, \
+	"Max number of MSDUs per HTT RX INORDER IND msg")
+#else
 #define CFG_DP_MAX_MSDUS_PER_RXIND \
 	CFG_INI_UINT("maxMSDUsPerRxInd", \
 	4, 32, 8, CFG_VALUE_OR_DEFAULT, \
 	"Max number of MSDUs per HTT RX INORDER IND msg")
+#endif
 
 /*
  * <ini>
