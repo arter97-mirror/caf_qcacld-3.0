@@ -427,6 +427,24 @@ struct sock *cesium_nl_srv_sock;
 static void wlan_hdd_auto_shutdown_cb(void);
 #endif
 
+struct net_device *hdd_wdev_get_netdev(struct wireless_dev *wdev)
+{
+	struct hdd_adapter *adapter;
+
+	if (!wdev)
+		return NULL;
+
+	if (wdev->netdev)
+		return wdev->netdev;
+
+	/* Fallback: wireless_dev is embedded in hdd_adapter */
+	adapter = container_of(wdev, struct hdd_adapter, wdev);
+	if (adapter && adapter->dev)
+		return adapter->dev;
+
+	return NULL;
+}
+
 bool hdd_adapter_is_ap(struct hdd_adapter *adapter)
 {
 	if (!adapter) {
@@ -9060,6 +9078,18 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
 }
 #endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21))
+static void _hdd_delete_sta(struct hdd_adapter *adapter, const u8 *mac)
+{
+	cfg80211_del_sta(&adapter->wdev, mac, GFP_KERNEL);
+}
+#else
+static void _hdd_delete_sta(struct hdd_adapter *adapter, const u8 *mac)
+{
+	cfg80211_del_sta(adapter->dev, mac, GFP_KERNEL);
+}
+#endif
+
 #if defined MSM_PLATFORM && (LINUX_VERSION_CODE <= KERNEL_VERSION(4, 19, 0))
 /**
  * hdd_stop_p2p_go() - call cfg80211 API to stop P2P GO
@@ -9101,9 +9131,7 @@ static void hdd_delete_sta(struct hdd_adapter *adapter)
 
 	hdd_debug("[SSR] send restart supplicant");
 	/* event supplicant to restart */
-	cfg80211_del_sta(adapter->dev,
-			 (const u8 *)&bcast_mac.bytes[0],
-			 GFP_KERNEL);
+	_hdd_delete_sta(adapter, (const u8 *)&bcast_mac.bytes[0]);
 }
 #endif
 
@@ -16116,7 +16144,9 @@ static QDF_STATUS hdd_open_p2p_interface(struct hdd_context *hdd_ctx,
 	bool p2p_dev_addr_admin;
 	bool is_p2p_locally_administered = false;
 	struct hdd_adapter_create_param params = {0};
+	struct hdd_adapter *adapter;
 
+	params.is_add_virtual_iface = 1;
 	if (!qdf_is_macaddr_zero(&hdd_ctx->p2p_random_mac_addr_cache) &&
 	    restore_intf) {
 		hdd_debug("Restoring cached P2P random MAC "
@@ -16184,6 +16214,9 @@ open_adapter:
 		hdd_err("Failed to open p2p interface");
 		return QDF_STATUS_E_INVAL;
 	}
+
+	adapter = hdd_get_adapter(hdd_ctx, QDF_P2P_DEVICE_MODE);
+	adapter->is_virtual_iface = true;
 
 	return QDF_STATUS_SUCCESS;
 }
