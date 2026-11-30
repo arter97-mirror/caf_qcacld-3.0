@@ -6995,12 +6995,21 @@ static void lim_intersect_he_caps(tDot11fIEhe_cap *rcvd_he,
 
 	peer_he->su_beamformer = session_he->su_beamformee ?
 					peer_he->su_beamformer : 0;
+	if (!peer_he->su_beamformer) {
+		peer_he->num_sounding_lt_80 = 0;
+		peer_he->num_sounding_gt_80 = 0;
+	}
+
 	peer_he->su_beamformee = (session_he->su_beamformer ||
 				  session_he->mu_beamformer) ?
 					peer_he->su_beamformee : 0;
+	if (!peer_he->su_beamformee) {
+		peer_he->bfee_sts_lt_80 = 0;
+		peer_he->bfee_sts_gt_80 = 0;
+	}
+
 	peer_he->mu_beamformer = session_he->su_beamformee ?
 					peer_he->mu_beamformer : 0;
-
 	peer_he->twt_request = session_he->twt_responder ?
 					peer_he->twt_request : 0;
 	peer_he->twt_responder = session_he->twt_request ?
@@ -7321,22 +7330,17 @@ lim_revise_req_he_cap_per_band(struct mlme_legacy_priv *mlme_priv,
 
 	he_config = &mlme_priv->he_config;
 	if (wlan_reg_is_24ghz_ch_freq(session->curr_op_freq)) {
-		he_config->bfee_sts_lt_80 =
-			mac->he_cap_2g.bfee_sts_lt_80;
 		he_config->tx_he_mcs_map_lt_80 =
 			mac->he_cap_2g.tx_he_mcs_map_lt_80;
 		he_config->rx_he_mcs_map_lt_80 =
 			mac->he_cap_2g.rx_he_mcs_map_lt_80;
 		he_config->ul_2x996_tone_ru_supp = 0;
 		he_config->num_sounding_gt_80 = 0;
-		he_config->bfee_sts_gt_80 = 0;
 		he_config->tb_ppdu_tx_stbc_gt_80mhz = 0;
 		he_config->rx_stbc_gt_80mhz = 0;
 		he_config->he_ppdu_20_in_160_80p80Mhz = 0;
 		he_config->he_ppdu_80_in_160_80p80Mhz = 0;
 	} else {
-		he_config->bfee_sts_lt_80 =
-			mac->he_cap_5g.bfee_sts_lt_80;
 		he_config->tx_he_mcs_map_lt_80 =
 			mac->he_cap_5g.tx_he_mcs_map_lt_80;
 		he_config->rx_he_mcs_map_lt_80 =
@@ -7346,8 +7350,6 @@ lim_revise_req_he_cap_per_band(struct mlme_legacy_priv *mlme_priv,
 			mac->he_cap_5g.num_sounding_lt_80;
 		if (he_config->chan_width_2 ||
 		    he_config->chan_width_3) {
-			he_config->bfee_sts_gt_80 =
-				mac->he_cap_5g.bfee_sts_gt_80;
 			he_config->num_sounding_gt_80 =
 				mac->he_cap_5g.num_sounding_gt_80;
 			he_config->he_ppdu_20_in_160_80p80Mhz =
@@ -7364,6 +7366,37 @@ lim_revise_req_he_cap_per_band(struct mlme_legacy_priv *mlme_priv,
 	}
 }
 
+static void
+lim_revise_req_he_bfee_per_band(struct mlme_legacy_priv *mlme_priv,
+				struct pe_session *session)
+{
+	struct mac_context *mac = session->mac_ctx;
+	tDot11fIEhe_cap *he_config;
+	struct wlan_objmgr_psoc *psoc;
+	tDot11fIEhe_cap *mac_he_cap;
+	psoc = wlan_vdev_get_psoc(session->vdev);
+	if (!psoc) {
+		pe_err("Failed to get psoc");
+		return;
+	}
+
+	he_config = &mlme_priv->he_config;
+
+	if (!he_config->su_beamformee)
+		return;
+
+	if (wlan_reg_is_24ghz_ch_freq(session->curr_op_freq))
+		mac_he_cap = &mac->he_cap_2g;
+	else
+		mac_he_cap = &mac->he_cap_5g;
+
+	he_config->bfee_sts_lt_80 = mac_he_cap->bfee_sts_lt_80;
+	he_config->bfee_sts_gt_80 =
+		wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ? 0 :
+			((he_config->chan_width_2 || he_config->chan_width_3) ?
+			 mac_he_cap->bfee_sts_gt_80 : 0);
+}
+
 void lim_copy_bss_he_cap(struct pe_session *session)
 {
 	struct mlme_legacy_priv *mlme_priv;
@@ -7372,6 +7405,7 @@ void lim_copy_bss_he_cap(struct pe_session *session)
 	if (!mlme_priv)
 		return;
 	lim_revise_req_he_cap_per_band(mlme_priv, session);
+	lim_revise_req_he_bfee_per_band(mlme_priv, session);
 	qdf_mem_copy(&(session->he_config), &(mlme_priv->he_config),
 		     sizeof(session->he_config));
 }
@@ -7384,7 +7418,9 @@ void lim_copy_join_req_he_cap(struct pe_session *session)
 	if (!mlme_priv)
 		return;
 	if (!session->mac_ctx->usr_cfg_tx_bfee_nsts)
-		lim_revise_req_he_cap_per_band(mlme_priv, session);
+		lim_revise_req_he_bfee_per_band(mlme_priv, session);
+
+	lim_revise_req_he_cap_per_band(mlme_priv, session);
 	qdf_mem_copy(&(session->he_config), &(mlme_priv->he_config),
 		     sizeof(session->he_config));
 }
@@ -8551,21 +8587,15 @@ void lim_log_eht_op(struct mac_context *mac, tDot11fIEeht_op *eht_ops,
 }
 
 void lim_set_eht_caps(struct mac_context *mac, struct pe_session *session,
-		      uint8_t *ie_start, uint32_t num_bytes, uint8_t band)
+		      uint8_t *ie_start, uint32_t num_bytes)
 {
 	const uint8_t *ie = NULL;
-	uint8_t offset = 0;
-	uint8_t offset_1 = 0;
 	tDot11fIEeht_cap dot11_cap;
 	tDot11fIEhe_cap dot11_he_cap;
 	struct wlan_eht_cap_info *eht_cap;
-	bool is_band_2g = false;
 
-	if (band == CDS_BAND_2GHZ)
-		is_band_2g = true;
-
-	populate_dot11f_eht_caps_by_band(mac, is_band_2g, &dot11_cap);
-	populate_dot11f_he_caps_by_band(mac, is_band_2g, &dot11_he_cap);
+	populate_dot11f_eht_caps(mac, session, &dot11_cap);
+	populate_dot11f_he_caps(mac, session, &dot11_he_cap);
 	lim_log_eht_cap(mac, &dot11_cap);
 
 	ie = wlan_get_ext_ie_ptr_from_ext_id(EHT_CAP_OUI_TYPE,
