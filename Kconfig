@@ -1449,6 +1449,16 @@ config QCA_DP_TX_SW_FAST_COMP
 	  are not updated for frames completed in the fast path, and the fast
 	  path is disabled while enhanced stats are enabled.
 
+config WLAN_HDD_STA_INFO_NETDEV_STATS
+	bool "Report station info TX/RX counters from netdev stats only"
+	default n
+	help
+	  Keep the TX/RX bytes and packets in station info (iw link,
+	  iw station dump) as read from the interface netdev stats, and do
+	  not overwrite them with the DP peer tx_success/rcvd counters. Those
+	  peer counters are not updated by the TX fast completion and fast L2L
+	  RX paths, so without this option station info reports 0 there.
+
 config QCA_DP_OPTIMIZED_TX_DESC
 	bool "Optimized TX descriptor layout"
 	default n

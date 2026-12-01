@@ -8927,6 +8927,14 @@ static void wlan_hdd_update_rssi(struct wlan_hdd_link_info *link_info,
 	sinfo->filled |= HDD_INFO_SIGNAL;
 }
 
+#ifdef WLAN_HDD_STA_INFO_NETDEV_STATS
+static inline void
+wlan_hdd_update_peer_stats(struct hdd_context *hdd_ctx,
+			   struct wlan_hdd_link_info *link_info,
+			   struct station_info *sinfo)
+{
+}
+#else
 static void
 wlan_hdd_update_mlo_peer_stats(struct wlan_hdd_link_info *link_info,
 			       struct station_info *sinfo)
@@ -9012,6 +9020,22 @@ wlan_hdd_update_non_mlo_peer_stats(struct wlan_hdd_link_info *link_info,
 	qdf_mem_free(peer_stats);
 }
 
+static void
+wlan_hdd_update_peer_stats(struct hdd_context *hdd_ctx,
+			   struct wlan_hdd_link_info *link_info,
+			   struct station_info *sinfo)
+{
+	uint32_t tx_packets = sinfo->tx_packets;
+
+	if (wlan_hdd_is_per_link_stats_supported(hdd_ctx))
+		wlan_hdd_update_mlo_peer_stats(link_info, sinfo);
+	else
+		wlan_hdd_update_non_mlo_peer_stats(link_info, sinfo);
+	hdd_debug("TX packets dp_intf %d mlo adjusted %d",
+		  tx_packets, sinfo->tx_packets);
+}
+#endif /* WLAN_HDD_STA_INFO_NETDEV_STATS */
+
 static int wlan_hdd_update_rate_info(struct wlan_hdd_link_info *link_info,
 				     struct station_info *sinfo)
 {
@@ -9030,7 +9054,6 @@ static int wlan_hdd_update_rate_info(struct wlan_hdd_link_info *link_info,
 	uint8_t tx_nss = 1, rx_nss = 1, tx_dcm, rx_dcm;
 	qdf_net_dev_stats stats = {0};
 	struct hdd_stats *hdd_stats;
-	uint32_t tx_packets;
 
 	sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(link_info);
 	ucfg_mlme_stats_get_cfg_values(hdd_ctx->psoc,
@@ -9192,15 +9215,9 @@ static int wlan_hdd_update_rate_info(struct wlan_hdd_link_info *link_info,
 	sinfo->tx_bytes = stats.tx_bytes;
 	sinfo->rx_bytes = stats.rx_bytes;
 	sinfo->tx_packets = stats.tx_packets;
-	tx_packets = sinfo->tx_packets;
 	sinfo->rx_packets = stats.rx_packets;
 
-	if (wlan_hdd_is_per_link_stats_supported(hdd_ctx))
-		wlan_hdd_update_mlo_peer_stats(link_info, sinfo);
-	else
-		wlan_hdd_update_non_mlo_peer_stats(link_info, sinfo);
-	hdd_debug("TX packets dp_intf %d mlo adjusted %d",
-		  tx_packets, sinfo->tx_packets);
+	wlan_hdd_update_peer_stats(hdd_ctx, link_info, sinfo);
 
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_STATS_ID);
 
