@@ -69,6 +69,9 @@ _target_chipset_map = {
         "kiwi-v2",
         "kiwi-v2_cnss2",
     ],
+    "shikra_auto": [
+        "qcn7605",
+    ],
 }
 
 _chipset_hw_map = {
@@ -2817,7 +2820,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "//dataipa:include_headers",
             "//dataipa:{}_{}_ipam".format(target, variant),
         ]
-    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm":
+    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "shikra_auto":
         deps = deps + [
             "//vendor/qcom/opensource/dataipa:include_headers",
             "//vendor/qcom/opensource/dataipa:{}_{}_ipam".format(target, variant),
