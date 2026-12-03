@@ -526,12 +526,9 @@ update_alloc_idx:
 	return filled;
 }
 
-static int htt_rx_ring_size(struct htt_pdev_t *pdev)
+static int htt_rx_ring_size(struct htt_pdev_t *pdev, bool is_1x1)
 {
 	int size;
-	QDF_STATUS status;
-	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
-	uint8_t enable_mimo = WLAN_MIMO_CAP_MAX;
 
 	/*
 	 * It is expected that the host CPU will typically be able to service
@@ -563,17 +560,12 @@ static int htt_rx_ring_size(struct htt_pdev_t *pdev)
 
 	size = qdf_get_pwr2(size);
 
-	if (!soc) {
-		QDF_TRACE(QDF_MODULE_ID_HTT, QDF_TRACE_LEVEL_ERROR,
-		  "Unable to get 2x2 cap soc is NULL ring size:%u selected ", size);
-		return size;
-	}
+	if (is_1x1)
+		size = QDF_MIN(size, HTT_RX_RING_SIZE_1x1);
 
-	status = wlan_mlme_get_vht_mimo_cap((void *)soc->psoc, &enable_mimo);
-	if (QDF_IS_STATUS_SUCCESS(status))
-		size = enable_mimo ? size : QDF_MIN(size, HTT_RX_RING_SIZE_1x1);
 	QDF_TRACE(QDF_MODULE_ID_HTT, QDF_TRACE_LEVEL_INFO_LOW,
-		  "HTT RX refill ring size:%u selected for %s mode", size, enable_mimo ? "2x2" : "1x1");
+		  "HTT RX refill ring size:%u selected for %s mode",
+		  size, is_1x1 ? "1x1" : "2x2");
 
 	return size;
 }
@@ -1052,7 +1044,8 @@ htt_rx_offload_paddr_msdu_pop_ll(htt_pdev_handle pdev,
 #define RX_NUM_HASH_BUCKETS_MASK (RX_NUM_HASH_BUCKETS - 1)
 
 /* Number of hash entries allocated per bucket */
-#define RX_ENTRIES_SIZE 10
+#define RX_ENTRIES_SIZE     10
+#define RX_ENTRIES_SIZE_1x1  8
 
 #define RX_HASH_FUNCTION(a) \
 	((((a) >> 14) ^ ((a) >> 4)) & RX_NUM_HASH_BUCKETS_MASK)
@@ -1292,11 +1285,12 @@ qdf_nbuf_t htt_rx_hash_list_lookup(struct htt_pdev_t *pdev,
  * allocate a hash table of a certain pre-determined size and initialize all
  * the elements
  */
-static int htt_rx_hash_init(struct htt_pdev_t *pdev)
+static int htt_rx_hash_init(struct htt_pdev_t *pdev, bool is_1x1)
 {
 	int i, j;
 	int rc = 0;
 	void *allocation;
+	int entries_size = is_1x1 ? RX_ENTRIES_SIZE_1x1 : RX_ENTRIES_SIZE;
 
 	HTT_ASSERT2(QDF_IS_PWR2(RX_NUM_HASH_BUCKETS));
 
@@ -1315,7 +1309,7 @@ static int htt_rx_hash_init(struct htt_pdev_t *pdev)
 		qdf_spin_unlock_bh(&pdev->rx_ring.rx_hash_lock);
 		/* pre-allocate bucket and pool of entries for this bucket */
 		allocation = qdf_mem_malloc((sizeof(struct htt_rx_hash_bucket) +
-			(RX_ENTRIES_SIZE * sizeof(struct htt_rx_hash_entry))));
+			(entries_size * sizeof(struct htt_rx_hash_entry))));
 		qdf_spin_lock_bh(&pdev->rx_ring.rx_hash_lock);
 		pdev->rx_ring.hash_table[i] = allocation;
 
@@ -1347,7 +1341,7 @@ static int htt_rx_hash_init(struct htt_pdev_t *pdev)
 		}
 
 		/* initialize the free list with pre-allocated entries */
-		for (j = 0; j < RX_ENTRIES_SIZE; j++) {
+		for (j = 0; j < entries_size; j++) {
 			pdev->rx_ring.hash_table[i]->entries[j].fromlist = 1;
 			htt_list_add_tail(
 				&pdev->rx_ring.hash_table[i]->freepool,
@@ -1779,7 +1773,7 @@ static void *htt_rx_in_ord_mpdu_desc_list_next_ll(htt_pdev_handle pdev,
 #else
 
 static inline
-int htt_rx_hash_init(struct htt_pdev_t *pdev)
+int htt_rx_hash_init(struct htt_pdev_t *pdev, bool is_1x1)
 {
 	return 0;
 }
@@ -2143,8 +2137,15 @@ int htt_rx_attach(struct htt_pdev_t *pdev)
 {
 	qdf_dma_addr_t paddr;
 	uint32_t ring_elem_size = sizeof(target_paddr_t);
+	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
+	uint8_t enable_mimo = WLAN_MIMO_CAP_MAX;
+	bool is_1x1;
 
-	pdev->rx_ring.size = htt_rx_ring_size(pdev);
+	if (soc)
+		wlan_mlme_get_vht_mimo_cap((void *)soc->psoc, &enable_mimo);
+	is_1x1 = !enable_mimo;
+
+	pdev->rx_ring.size = htt_rx_ring_size(pdev, is_1x1);
 	HTT_ASSERT2(QDF_IS_PWR2(pdev->rx_ring.size));
 	pdev->rx_ring.size_mask = pdev->rx_ring.size - 1;
 
@@ -2159,7 +2160,7 @@ int htt_rx_attach(struct htt_pdev_t *pdev)
 	pdev->rx_ring.fill_level = htt_rx_ring_fill_level(pdev);
 
 	if (pdev->cfg.is_full_reorder_offload) {
-		if (htt_rx_hash_init(pdev))
+		if (htt_rx_hash_init(pdev, is_1x1))
 			goto fail1;
 
 		/* allocate the target index */
