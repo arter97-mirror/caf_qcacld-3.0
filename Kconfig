@@ -3124,6 +3124,11 @@ config HIF_LARGE_CE_RING_HISTORY
 	default 1024
 endif
 
+
+config ADRASTEA_LOW_MEM_PROFILE
+	bool "Enable low memory profile on adrastea"
+	default n
+
 config WLAN_TAS_SYSFS
 	bool "Enable TAS sysfs"
 	default n
