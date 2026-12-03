@@ -21635,7 +21635,7 @@ static QDF_STATUS hdd_qdf_print_init(void)
 		return status;
 	}
 
-	qdf_print_idx = qdf_print_ctrl_register(cinfo, NULL, NULL, "MCL_WLAN");
+	qdf_print_idx = qdf_print_ctrl_register(cinfo);
 	if (qdf_print_idx < 0) {
 		pr_err("Failed to register for qdf_print_ctrl\n");
 		return QDF_STATUS_E_FAILURE;
