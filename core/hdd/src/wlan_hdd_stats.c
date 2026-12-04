@@ -103,6 +103,9 @@
 #define HDD_INFO_RX_MPDUS             BIT_ULL(NL80211_STA_INFO_RX_MPDUS)
 #define HDD_INFO_FCS_ERROR_COUNT      BIT_ULL(NL80211_STA_INFO_FCS_ERROR_COUNT)
 #define HDD_INFO_RX_DROP_MISC           BIT_ULL(NL80211_STA_INFO_RX_DROP_MISC)
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#define HDD_INFO_PENDING_MPDU_MSDUS     BIT_ULL(NL80211_STA_INFO_PENDING_MPDU_MSDUS)
+#endif
 #endif /* kernel version less than 4.0.0 && no_backport */
 
 #define HDD_LINK_STATS_MAX		5
@@ -5796,6 +5799,29 @@ exit:
 	qdf_mem_free(peer_stats);
 }
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+/**
+ * hdd_fill_pending_mpdu_msdus_stats() - fill pending mpdu/msdus stats
+ * @info: kernel station_info struct to update
+ * @stats: summary stats to use as a source
+ *
+ * Return: None
+ */
+static void
+hdd_fill_pending_mpdu_msdus_stats(struct station_info *info,
+				   tCsrSummaryStatsInfo *stats)
+{
+	info->pending_mpdu_msdus = stats->pending_mpdu_msdus;
+	info->filled |= HDD_INFO_PENDING_MPDU_MSDUS;
+}
+#else
+static void
+hdd_fill_pending_mpdu_msdus_stats(struct station_info *info,
+				   tCsrSummaryStatsInfo *stats)
+{
+}
+#endif
+
 /**
  * wlan_hdd_fill_summary_stats() - populate station_info summary stats
  * @stats: summary stats to use as a source
@@ -5825,6 +5851,7 @@ static void wlan_hdd_fill_summary_stats(tCsrSummaryStatsInfo *stats,
 	}
 
 	info->rx_dropped_misc = stats->rx_error_cnt;
+	hdd_fill_pending_mpdu_msdus_stats(info, stats);
 
 	if (cds_dp_get_vdev_stats(vdev_id, &dp_stats)) {
 		orig_cnt = info->tx_retries;
