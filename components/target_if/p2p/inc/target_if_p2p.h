@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2018 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -137,7 +137,7 @@ QDF_STATUS target_if_p2p_set_ps(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS target_if_p2p_set_noa(struct wlan_objmgr_psoc *psoc,
 	uint32_t vdev_id, bool disable_noa);
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 /**
  * target_if_p2p_send_usd_params() - send USD parameter to WMI layer
  * @psoc: pointer to PSOC object
@@ -156,5 +156,27 @@ QDF_STATUS target_if_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc,
  * Return: true if USD supported by FW otherwise false
  */
 bool target_if_p2p_is_fw_support_usd(struct wlan_objmgr_psoc *psoc);
-#endif /* FEATURE_WLAN_SUPPORT_USD */
+#endif /* FEATURE_WLAN_SUPPORT_USD  || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+/**
+ * target_if_p2p_is_fw_support_wfd_r2() - return WFD R2 service capability
+ * from FW.
+ * @psoc: pointer to PSOC object
+ *
+ * Return: true if WFD R2 supported by FW otherwise false
+ */
+bool target_if_p2p_is_fw_support_wfd_r2(struct wlan_objmgr_psoc *psoc);
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+/**
+ * target_if_p2p_is_fw_support_pcc() - return PCC service capability
+ * from FW.
+ * @psoc: pointer to PSOC object
+ *
+ * Return: true if PCC supported by FW otherwise false
+ */
+bool target_if_p2p_is_fw_support_pcc(struct wlan_objmgr_psoc *psoc);
+#endif /* FEATURE_WLAN_SUPPORT_PCC */
 #endif /* _TARGET_IF_P2P_H_ */

@@ -420,6 +420,10 @@ config FEATURE_CONCURRENCY_MATRIX
 	bool "Enable FEATURE_CONCURRENCY_MATRIX"
 	default n
 
+config FEATURE_CQM_RSSI
+	bool "Enable FEATURE_CQM_RSSI"
+	default n
+
 config FEATURE_DELAYED_PEER_OBJ_DESTROY
 	bool "Enable FEATURE_DELAYED_PEER_OBJ_DESTROY"
 	default n
@@ -2532,6 +2536,14 @@ config FEATURE_WLAN_SUPPORT_USD
 	bool "enable FEATURE_WLAN_SUPPORT_USD"
 	default n
 
+config FEATURE_WLAN_SUPPORT_P2P_R2
+	bool "enable FEATURE_WLAN_SUPPORT_P2P_R2"
+	default n
+
+config FEATURE_WLAN_SUPPORT_PCC
+	bool "enable FEATURE_WLAN_SUPPORT_PCC"
+	default n
+
 config WLAN_SUPPORT_BCAST_TWT
 	bool "enable WLAN_SUPPORT_BCAST_TWT"
 	default n
@@ -3047,6 +3059,14 @@ config TARGET_DUMP_FOR_NON_QC_PLATFORM
 
 config DT_CPU_MASK_DP_INTR
 	bool "Enable DT_CPU_MASK_DP_INTR"
+	default n
+
+config FEATURE_WLAN_HOST_TXRX_STATS
+	bool "Enable FEATURE_WLAN_HOST_TXRX_STATS"
+	default n
+
+config FEATURE_IPA_RING_STATS
+	bool "Enable FEATURE_IPA_RING_STATS"
 	default n
 
 endif # QCA_CLD_WLAN

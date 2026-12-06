@@ -121,6 +121,7 @@
 #include <wlan_hdd_concurrency_matrix.h>
 #include <wlan_hdd_p2p_listen_offload.h>
 #include <wlan_hdd_rssi_monitor.h>
+#include <wlan_hdd_cqm.h>
 #include <wlan_hdd_sap_cond_chan_switch.h>
 #include <wlan_hdd_station_info.h>
 #include <wlan_hdd_tx_power.h>
@@ -232,12 +233,14 @@
 #include "wlan_dnw_ucfg_api.h"
 #include "wlan_hdd_tx_powerboost.h"
 #include "wlan_hdd_eht.h"
+#include "wlan_hdd_host_txrx_stats.h"
 
 /*
  * A value of 100 (milliseconds) can be sent to FW.
  * FW would enable Tx beamforming based on this.
  */
 #define TX_BFER_NDP_PERIODICITY 100
+#include "wlan_hdd_ipa_ring_stats.h"
 
 #define g_mode_rates_size (12)
 #define a_mode_rates_size (8)
@@ -5411,7 +5414,7 @@ static inline void wlan_hdd_set_ll_lt_sap_feature(struct wlan_objmgr_psoc *psoc,
 				  QCA_WLAN_VENDOR_FEATURE_ENHANCED_AUDIO_EXPERIENCE_OVER_WLAN);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 /**
  * wlan_hdd_set_usd_feature() - Set USD related features based on FW capability
  * @psoc: pointer to PSOC object
@@ -5435,7 +5438,53 @@ static inline void wlan_hdd_set_usd_feature(struct wlan_objmgr_psoc *psoc,
 					    uint8_t *feature_flags)
 {
 }
-#endif
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+/**
+ * wlan_hdd_set_wfd_r2_feature() - Set WFD R2 related features based on FW
+ * capability
+ * @psoc: pointer to PSOC object
+ * @feature_flags: pointer to the byte array of features.
+ *
+ * Return: None
+ **/
+static inline void wlan_hdd_set_wfd_r2_feature(struct wlan_objmgr_psoc *psoc,
+					       uint8_t *feature_flags)
+{
+	if (!ucfg_p2p_is_fw_support_wfd_r2(psoc)) {
+		hdd_debug("WFD R2 feature is not supported by FW");
+		return;
+	}
+
+	wlan_cfg80211_set_feature(feature_flags,
+				  QCA_WLAN_VENDOR_FEATURE_P2P_V2);
+}
+#else
+static inline void wlan_hdd_set_wfd_r2_feature(struct wlan_objmgr_psoc *psoc,
+					       uint8_t *feature_flags)
+{
+}
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+static inline void wlan_hdd_set_pcc_feature(struct wlan_objmgr_psoc *psoc,
+					    uint8_t *feature_flags)
+{
+	if (!ucfg_p2p_is_fw_support_pcc(psoc)) {
+		hdd_debug("PCC feature is not supported by FW");
+		return;
+	}
+
+	wlan_cfg80211_set_feature(feature_flags,
+				  QCA_WLAN_VENDOR_FEATURE_PCC_MODE);
+}
+#else
+static inline void wlan_hdd_set_pcc_feature(struct wlan_objmgr_psoc *psoc,
+					    uint8_t *feature_flags)
+{
+}
+#endif /* FEATURE_WLAN_SUPPORT_PCC */
 
 static inline void wlan_hdd_set_mrsno_feature(struct wlan_objmgr_psoc *psoc,
 					      uint8_t *feature_flags)
@@ -5474,12 +5523,13 @@ __wlan_hdd_cfg80211_get_features(struct wiphy *wiphy,
 	struct sk_buff *skb = NULL;
 	uint32_t dbs_capability = 0;
 	bool one_by_one_dbs, two_by_two_dbs;
-	bool value, twt_req, twt_res, twt_res_supp_ht_vht;
+	bool value, twt_req, twt_res_supp_ht_vht;
 	QDF_STATUS ret = QDF_STATUS_E_FAILURE;
 	QDF_STATUS status;
 	int ret_val;
 	uint8_t max_assoc_cnt = 0;
 	uint8_t max_str_link_count = 0;
+	uint8_t twt_res;
 
 	uint8_t feature_flags[(NUM_QCA_WLAN_VENDOR_FEATURES + 7) / 8] = {0};
 	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
@@ -5583,6 +5633,8 @@ __wlan_hdd_cfg80211_get_features(struct wiphy *wiphy,
 	wlan_hdd_set_ll_lt_sap_feature(hdd_ctx->psoc, feature_flags);
 	wlan_hdd_set_usd_feature(hdd_ctx->psoc, feature_flags);
 	wlan_hdd_set_mrsno_feature(hdd_ctx->psoc, feature_flags);
+	wlan_hdd_set_wfd_r2_feature(hdd_ctx->psoc, feature_flags);
+	wlan_hdd_set_pcc_feature(hdd_ctx->psoc, feature_flags);
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
 						       sizeof(feature_flags) +
@@ -25064,6 +25116,8 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 	FEATURE_RADAR_HISTORY_VENDOR_COMMANDS
 	FEATURE_AVOID_FREQ_EXT_VENDOR_COMMANDS
 	FEATURE_MDNS_OFFLOAD_VENDOR_COMMANDS
+	FEATURE_WLAN_HOST_TXRX_STATS_VENDOR_COMMANDS
+	FEATURE_IPA_RING_STATS_VENDOR_COMMANDS
 
 	FEATURE_GREEN_AP_LOW_LATENCY_PWR_SAVE_COMMANDS
 
@@ -36012,6 +36066,9 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.resume = wlan_hdd_cfg80211_resume_wlan,
 	.suspend = wlan_hdd_cfg80211_suspend_wlan,
 	.set_mac_acl = wlan_hdd_cfg80211_set_mac_acl,
+#ifdef FEATURE_CQM_RSSI
+	.set_cqm_rssi_config = wlan_hdd_cfg80211_set_cqm_rssi_config,
+#endif
 #ifdef WLAN_NL80211_TESTMODE
 	.testmode_cmd = wlan_hdd_cfg80211_testmode,
 #endif

@@ -1485,6 +1485,7 @@ policy_mgr_modify_dual_sap_band_pcl_filter(
 	qdf_freq_t user_config_freq = 0;
 	enum reg_wifi_band user_band, curr_band;
 	bool allow_scc = false;
+	bool multi_sap_allowed_on_same_band;
 
 	if (mode != PM_SAP_MODE)
 		return QDF_STATUS_SUCCESS;
@@ -1500,6 +1501,15 @@ policy_mgr_modify_dual_sap_band_pcl_filter(
 		return QDF_STATUS_SUCCESS;
 
 	policy_mgr_debug("dual sap present vdev_id %d", vdev_id);
+
+	/* check only when multi sap on same band is not supported */
+	policy_mgr_get_multi_sap_allowed_on_same_band(
+					psoc,
+					&multi_sap_allowed_on_same_band);
+
+	if (multi_sap_allowed_on_same_band)
+		return QDF_STATUS_SUCCESS;
+
 	user_config_freq =
 			policy_mgr_get_user_config_sap_freq(psoc,
 							    vdev_id);
@@ -1520,11 +1530,15 @@ policy_mgr_modify_dual_sap_band_pcl_filter(
 			continue;
 		/* remove 5 GHz freq in case of 6 GHz sap */
 		if (wlan_reg_is_6ghz_chan_freq(freq_list[0]) &&
-		    wlan_reg_is_5ghz_ch_freq(pcl_list_org[i]))
+		    wlan_reg_is_5ghz_ch_freq(pcl_list_org[i]) &&
+		    !policy_mgr_are_sbs_chan(psoc, freq_list[0],
+					     pcl_list_org[i]))
 			continue;
 		/* remove 6 GHZ freq in case of 5 GHz sap */
 		if (wlan_reg_is_5ghz_ch_freq(freq_list[0]) &&
-		    wlan_reg_is_6ghz_chan_freq(pcl_list_org[i]))
+		    wlan_reg_is_6ghz_chan_freq(pcl_list_org[i]) &&
+		    !policy_mgr_are_sbs_chan(psoc, freq_list[0],
+					     pcl_list_org[i]))
 			continue;
 		pcl_list_org[pcl_len] = pcl_list_org[i];
 		weight_list_org[pcl_len++] = weight_list_org[i];

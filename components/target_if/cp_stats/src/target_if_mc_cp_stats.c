@@ -44,6 +44,11 @@
 #ifdef WLAN_FEATURE_SON
 #include "son_api.h"
 #endif
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#define PDEV_EXTD_STAT_REQ WMI_REQUEST_PDEV_EXTD_STAT
+#else
+#define PDEV_EXTD_STAT_REQ 0
+#endif
 
 #if defined(WLAN_SUPPORT_TWT) && defined(WLAN_TWT_CONV_SUPPORTED)
 static QDF_STATUS
@@ -528,6 +533,8 @@ target_if_cp_stats_extract_pdev_extd_stats(struct wmi_unified *wmi_hdl,
 			pdev_extd_stats->rx_matched_11ax_msdu_cnt;
 		ev->pdev_extd_stats[i].rx_other_11ax_msdu_cnt =
 			pdev_extd_stats->rx_other_11ax_msdu_cnt;
+		ev->pdev_extd_stats[i].pending_mpdu_msdus =
+            		pdev_extd_stats->pending_mpdu_msdus;
 	}
 
 	qdf_mem_free(pdev_extd_stats);
@@ -1639,7 +1646,8 @@ static uint32_t get_stats_id(enum stats_req_type type)
 			WMI_REQUEST_PDEV_STAT |
 			WMI_REQUEST_PEER_EXTD2_STAT |
 			WMI_REQUEST_RSSI_PER_CHAIN_STAT |
-			WMI_REQUEST_PMF_BCN_PROTECT_STAT);
+			WMI_REQUEST_PMF_BCN_PROTECT_STAT|
+			PDEV_EXTD_STAT_REQ);
 	case TYPE_MIB_STATS:
 		return (WMI_REQUEST_MIB_STAT | WMI_REQUEST_MIB_EXTD_STAT);
 	}

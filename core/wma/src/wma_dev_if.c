@@ -4288,6 +4288,11 @@ void wma_hold_req_timer(void *data)
 			goto timer_destroy;
 		}
 
+		if (!mac) {
+			qdf_mem_free(tgt_req->user_data);
+			goto timer_destroy;
+		}
+
 		lim_send_sme_tdls_add_sta_rsp(mac, tgt_req->vdev_id,
 					      pAddStaParams->staMac,
 					      pAddStaParams->updateSta, NULL,
