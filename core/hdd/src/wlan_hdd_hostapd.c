@@ -4910,6 +4910,7 @@ uint32_t hdd_get_ap_6ghz_capable(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id)
 		capable |= CONN_6GHZ_FLAG_SECURITY_ALLOWED;
 
 	if ((keymgmt & (1 << WLAN_CRYPTO_KEY_MGMT_SAE |
+			1 << WLAN_CRYPTO_KEY_MGMT_IEEE8021X_SHA256 |
 			1 << WLAN_CRYPTO_KEY_MGMT_IEEE8021X_SUITE_B |
 			1 << WLAN_CRYPTO_KEY_MGMT_IEEE8021X_SUITE_B_192 |
 			1 << WLAN_CRYPTO_KEY_MGMT_OWE |
@@ -8972,9 +8973,10 @@ hdd_sap_nan_check_and_disable_unsupported_ndi(struct wlan_objmgr_psoc *psoc,
 void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 				      bool twt_responder, uint8_t vdev_id)
 {
-	bool twt_res_svc_cap, enable_twt, twt_res_cfg;
+	bool twt_res_svc_cap, enable_twt;
 	uint32_t reason;
 	enum QDF_OPMODE mode;
+	uint8_t twt_res_cfg;
 
 	enable_twt = ucfg_twt_cfg_is_twt_enabled(hdd_ctx->psoc);
 	ucfg_twt_get_responder(hdd_ctx->psoc, &twt_res_svc_cap);
@@ -8985,7 +8987,8 @@ void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 	 */
 	mode = wlan_get_opmode_from_vdev_id(hdd_ctx->pdev, vdev_id);
 	if (mode == QDF_P2P_GO_MODE &&
-	    !wlan_vdev_p2p_is_wfd_r2_mode(hdd_ctx->psoc, vdev_id)) {
+	    (!(wlan_vdev_p2p_is_wfd_r2_mode(hdd_ctx->psoc, vdev_id) ||
+	     wlan_vdev_p2p_is_pcc_mode(hdd_ctx->psoc, vdev_id)))) {
 		hdd_debug(" P2P GO is in R1 mode");
 		return;
 	}
@@ -9000,11 +9003,9 @@ void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 		hdd_debug("TWT responder already disable, skip");
 		return;
 	}
-	ucfg_twt_cfg_set_responder(hdd_ctx->psoc,
-				   QDF_MIN(twt_res_svc_cap,
-					   (enable_twt &&
-					    twt_responder &&
-					    twt_res_cfg)));
+
+	if (!twt_res_svc_cap || !enable_twt || !twt_responder)
+		ucfg_twt_cfg_set_responder(hdd_ctx->psoc, 0);
 
 	hdd_debug("cfg80211 TWT responder: %d, enable twt: %d, twt_res_cfg: %d",
 		  twt_responder, enable_twt, twt_res_cfg);
@@ -9039,7 +9040,8 @@ void wlan_hdd_configure_twt_responder(struct hdd_context *hdd_ctx,
 
 	mode = wlan_get_opmode_from_vdev_id(hdd_ctx->pdev, vdev_id);
 	if (mode == QDF_P2P_GO_MODE &&
-	    !wlan_vdev_p2p_is_wfd_r2_mode(hdd_ctx->psoc, vdev_id)) {
+	    (!(wlan_vdev_p2p_is_wfd_r2_mode(hdd_ctx->psoc, vdev_id) ||
+	     wlan_vdev_p2p_is_pcc_mode(hdd_ctx->psoc, vdev_id)))) {
 		hdd_debug(" P2P GO is in R1 mode");
 		return;
 	}

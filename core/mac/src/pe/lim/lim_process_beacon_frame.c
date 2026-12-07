@@ -574,6 +574,7 @@ lim_process_beacon_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 	uint8_t *frame;
 	const uint8_t *owe_transition_ie;
 	uint16_t frame_len;
+	uint32_t bcn_len;
 	uint8_t bpcc;
 	bool cu_flag = true;
 	QDF_STATUS status;
@@ -676,19 +677,28 @@ lim_process_beacon_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 
 		mac_ctx->lim.bss_rssi =
 			(int8_t)WMA_GET_RX_RSSI_NORMALIZED(rx_pkt_info);
-		session->bcnLen = WMA_GET_RX_MPDU_LEN(rx_pkt_info);
-		session->beacon = qdf_mem_malloc(session->bcnLen);
-		if (session->beacon)
+		bcn_len = WMA_GET_RX_MPDU_LEN(rx_pkt_info);
+		if (bcn_len < sizeof(struct wlan_frame_hdr) ||
+		    bcn_len > sizeof(struct wlan_frame_hdr) +
+			      MAX_MGMT_MPDU_LEN) {
+			pe_err("vdev:%d Drop beacon, invalid mpdu len %u",
+			       session->vdev_id, bcn_len);
+			qdf_mem_free(bcn_ptr);
+			return;
+		}
+
+		session->beacon = qdf_mem_malloc(bcn_len);
+		if (session->beacon) {
 			/*
 			 * Store the whole Beacon frame. This is sent to
 			 * csr/hdd in join cnf response.
 			 */
+			session->bcnLen = bcn_len;
 			qdf_mem_copy(session->beacon,
-				WMA_GET_RX_MAC_HEADER(rx_pkt_info),
-				session->bcnLen);
-		mgmt_txrx_frame_hex_dump((uint8_t *)mac_hdr,
-					 WMA_GET_RX_MPDU_LEN(rx_pkt_info),
-					 false);
+				     WMA_GET_RX_MAC_HEADER(rx_pkt_info),
+				     bcn_len);
+		}
+		mgmt_txrx_frame_hex_dump((uint8_t *)mac_hdr, bcn_len, false);
 		lim_check_and_announce_join_success(mac_ctx, bcn_ptr,
 				mac_hdr, session);
 	}

@@ -121,6 +121,7 @@
 #include <wlan_hdd_concurrency_matrix.h>
 #include <wlan_hdd_p2p_listen_offload.h>
 #include <wlan_hdd_rssi_monitor.h>
+#include <wlan_hdd_cqm.h>
 #include <wlan_hdd_sap_cond_chan_switch.h>
 #include <wlan_hdd_station_info.h>
 #include <wlan_hdd_tx_power.h>
@@ -232,12 +233,14 @@
 #include "wlan_dnw_ucfg_api.h"
 #include "wlan_hdd_tx_powerboost.h"
 #include "wlan_hdd_eht.h"
+#include "wlan_hdd_host_txrx_stats.h"
 
 /*
  * A value of 100 (milliseconds) can be sent to FW.
  * FW would enable Tx beamforming based on this.
  */
 #define TX_BFER_NDP_PERIODICITY 100
+#include "wlan_hdd_ipa_ring_stats.h"
 
 #define g_mode_rates_size (12)
 #define a_mode_rates_size (8)
@@ -2191,6 +2194,7 @@ static const struct nl80211_vendor_cmd_info wlan_hdd_cfg80211_vendor_events[] = 
 		.subcmd = QCA_NL80211_VENDOR_SUBCMD_IDLE_SHUTDOWN,
 	},
 	FEATURE_TX_POWER_BOOST_EVENTS
+	FEATURE_WOW_EVENTS
 };
 
 /**
@@ -5410,7 +5414,7 @@ static inline void wlan_hdd_set_ll_lt_sap_feature(struct wlan_objmgr_psoc *psoc,
 				  QCA_WLAN_VENDOR_FEATURE_ENHANCED_AUDIO_EXPERIENCE_OVER_WLAN);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 /**
  * wlan_hdd_set_usd_feature() - Set USD related features based on FW capability
  * @psoc: pointer to PSOC object
@@ -5434,7 +5438,53 @@ static inline void wlan_hdd_set_usd_feature(struct wlan_objmgr_psoc *psoc,
 					    uint8_t *feature_flags)
 {
 }
-#endif
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+/**
+ * wlan_hdd_set_wfd_r2_feature() - Set WFD R2 related features based on FW
+ * capability
+ * @psoc: pointer to PSOC object
+ * @feature_flags: pointer to the byte array of features.
+ *
+ * Return: None
+ **/
+static inline void wlan_hdd_set_wfd_r2_feature(struct wlan_objmgr_psoc *psoc,
+					       uint8_t *feature_flags)
+{
+	if (!ucfg_p2p_is_fw_support_wfd_r2(psoc)) {
+		hdd_debug("WFD R2 feature is not supported by FW");
+		return;
+	}
+
+	wlan_cfg80211_set_feature(feature_flags,
+				  QCA_WLAN_VENDOR_FEATURE_P2P_V2);
+}
+#else
+static inline void wlan_hdd_set_wfd_r2_feature(struct wlan_objmgr_psoc *psoc,
+					       uint8_t *feature_flags)
+{
+}
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+static inline void wlan_hdd_set_pcc_feature(struct wlan_objmgr_psoc *psoc,
+					    uint8_t *feature_flags)
+{
+	if (!ucfg_p2p_is_fw_support_pcc(psoc)) {
+		hdd_debug("PCC feature is not supported by FW");
+		return;
+	}
+
+	wlan_cfg80211_set_feature(feature_flags,
+				  QCA_WLAN_VENDOR_FEATURE_PCC_MODE);
+}
+#else
+static inline void wlan_hdd_set_pcc_feature(struct wlan_objmgr_psoc *psoc,
+					    uint8_t *feature_flags)
+{
+}
+#endif /* FEATURE_WLAN_SUPPORT_PCC */
 
 static inline void wlan_hdd_set_mrsno_feature(struct wlan_objmgr_psoc *psoc,
 					      uint8_t *feature_flags)
@@ -5473,12 +5523,13 @@ __wlan_hdd_cfg80211_get_features(struct wiphy *wiphy,
 	struct sk_buff *skb = NULL;
 	uint32_t dbs_capability = 0;
 	bool one_by_one_dbs, two_by_two_dbs;
-	bool value, twt_req, twt_res, twt_res_supp_ht_vht;
+	bool value, twt_req, twt_res_supp_ht_vht;
 	QDF_STATUS ret = QDF_STATUS_E_FAILURE;
 	QDF_STATUS status;
 	int ret_val;
 	uint8_t max_assoc_cnt = 0;
 	uint8_t max_str_link_count = 0;
+	uint8_t twt_res;
 
 	uint8_t feature_flags[(NUM_QCA_WLAN_VENDOR_FEATURES + 7) / 8] = {0};
 	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
@@ -5582,6 +5633,8 @@ __wlan_hdd_cfg80211_get_features(struct wiphy *wiphy,
 	wlan_hdd_set_ll_lt_sap_feature(hdd_ctx->psoc, feature_flags);
 	wlan_hdd_set_usd_feature(hdd_ctx->psoc, feature_flags);
 	wlan_hdd_set_mrsno_feature(hdd_ctx->psoc, feature_flags);
+	wlan_hdd_set_wfd_r2_feature(hdd_ctx->psoc, feature_flags);
+	wlan_hdd_set_pcc_feature(hdd_ctx->psoc, feature_flags);
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
 						       sizeof(feature_flags) +
@@ -24402,6 +24455,167 @@ static int wlan_hdd_cfg80211_async_get_station(struct wiphy *wiphy,
 	return errno;
 }
 
+#ifdef WLAN_WOW_IPA_SUSPEND_RESUME
+/*
+ * NLA attribute policy for QCA_NL80211_VENDOR_SUBCMD_WOW.
+ */
+const struct nla_policy
+wow_policy[QCA_WLAN_VENDOR_ATTR_WOW_MAX + 1] = {
+	[QCA_WLAN_VENDOR_ATTR_WOW_OPERATION] = {
+		.type = NLA_U8 },
+};
+
+int
+wlan_hdd_send_wow_event(struct hdd_adapter *adapter,
+			uint8_t operation,
+			int op_status)
+{
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	struct sk_buff *skb;
+	uint32_t buf_len;
+
+	/* NLA header + u8 OPERATION + u8 STATUS attributes */
+	buf_len = NLMSG_HDRLEN + nla_total_size(sizeof(uint8_t)) +
+		  nla_total_size(sizeof(uint8_t));
+
+	skb = cfg80211_vendor_event_alloc(hdd_ctx->wiphy,
+					  &adapter->wdev,
+					  buf_len,
+					  QCA_NL80211_VENDOR_SUBCMD_WOW_INDEX,
+					  GFP_KERNEL);
+	if (!skb) {
+		hdd_err("WoW event: skb alloc failed");
+		return -ENOMEM;
+	}
+
+	/*
+	 * Echo the operation back so the event is self-describing. This lets
+	 * userspace correlate each event with its request without relying on
+	 * ordering, which is required to handle back-to-back WoW requests.
+	 */
+	if (nla_put_u8(skb,
+		       QCA_WLAN_VENDOR_ATTR_WOW_OPERATION,
+		       operation)) {
+		hdd_err("WoW event: nla_put OPERATION failed");
+		kfree_skb(skb);
+		return -EINVAL;
+	}
+
+	if (nla_put_u8(skb,
+		       QCA_WLAN_VENDOR_ATTR_WOW_STATUS,
+		       op_status ? QCA_WLAN_WOW_STATUS_FAILURE :
+				   QCA_WLAN_WOW_STATUS_SUCCESS)) {
+		hdd_err("WoW event: nla_put STATUS failed");
+		kfree_skb(skb);
+		return -EINVAL;
+	}
+
+	cfg80211_vendor_event(skb, GFP_KERNEL);
+	hdd_debug("WoW event sent: operation=%u status=%d",
+		  operation, op_status);
+	return 0;
+}
+
+static int
+__wlan_hdd_cfg80211_wow_op(struct wiphy *wiphy,
+			   struct wireless_dev *wdev,
+			   const void *data,
+			   int data_len)
+{
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	struct net_device *dev = wdev->netdev;
+	struct hdd_adapter *adapter, *next_adapter = NULL;
+	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_WOW_MAX + 1];
+	uint8_t operation;
+	int ret;
+	int adapter_count = 0;
+	enum QDF_OPMODE only_mode = QDF_MAX_NO_OF_MODE;
+
+	hdd_enter_dev(dev);
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret)
+		return ret;
+
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	if (hdd_validate_adapter(adapter))
+		return -EINVAL;
+
+	/* Require exactly one STA interface for both suspend and resume */
+	hdd_for_each_adapter_dev_held_safe(hdd_ctx, adapter,
+					   next_adapter,
+					   NET_DEV_HOLD_SUSPEND_WLAN) {
+		adapter_count++;
+		only_mode = adapter->device_mode;
+		hdd_adapter_dev_put_debug(adapter,
+					  NET_DEV_HOLD_SUSPEND_WLAN);
+	}
+
+	if (adapter_count != 1 || only_mode != QDF_STA_MODE) {
+		hdd_err("WoW op: requires exactly one STA interface (iface_count=%d, mode=%d)",
+			adapter_count, only_mode);
+		return -EOPNOTSUPP;
+	}
+
+	/* Re-fetch the adapter pointer after the loop */
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+
+	/* Parse and validate NLA attributes */
+	if (wlan_cfg80211_nla_parse(tb, QCA_WLAN_VENDOR_ATTR_WOW_MAX,
+				    data, data_len, wow_policy)) {
+		hdd_err("WoW op: NLA parse failed");
+		return -EINVAL;
+	}
+
+	if (!tb[QCA_WLAN_VENDOR_ATTR_WOW_OPERATION]) {
+		hdd_err("WoW op: WOW_OPERATION attribute missing");
+		return -EINVAL;
+	}
+
+	operation = nla_get_u8(tb[QCA_WLAN_VENDOR_ATTR_WOW_OPERATION]);
+
+	switch (operation) {
+	case QCA_WLAN_WOW_OPERATION_PRE_SUSPEND:
+		hdd_debug("WoW op: PRE_SUSPEND received");
+		ret = hdd_pm_ipa_pipe_reset(hdd_ctx, true);
+		break;
+	case QCA_WLAN_WOW_OPERATION_POST_RESUME:
+		hdd_debug("WoW op: POST_RESUME received");
+		ret = hdd_pm_ipa_pipe_reset(hdd_ctx, false);
+		break;
+	default:
+		hdd_err("WoW op: invalid operation %u", operation);
+		return -EINVAL;
+	}
+
+	/* Notify userspace of operation result via vendor event */
+	if (wlan_hdd_send_wow_event(adapter, operation, ret))
+		hdd_warn("WoW op: failed to send vendor event");
+
+	hdd_exit();
+	return ret;
+}
+
+int
+wlan_hdd_cfg80211_wow_op(struct wiphy *wiphy,
+			 struct wireless_dev *wdev,
+			 const void *data,
+			 int data_len)
+{
+	struct osif_vdev_sync *vdev_sync;
+	int errno;
+
+	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_wow_op(wiphy, wdev,
+					   data, data_len);
+	osif_vdev_sync_op_stop(vdev_sync);
+	return errno;
+}
+#endif /* WLAN_WOW_IPA_SUSPEND_RESUME */
+
 const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 	{
 		.info.vendor_id = QCA_NL80211_VENDOR_ID,
@@ -24902,6 +25116,8 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 	FEATURE_RADAR_HISTORY_VENDOR_COMMANDS
 	FEATURE_AVOID_FREQ_EXT_VENDOR_COMMANDS
 	FEATURE_MDNS_OFFLOAD_VENDOR_COMMANDS
+	FEATURE_WLAN_HOST_TXRX_STATS_VENDOR_COMMANDS
+	FEATURE_IPA_RING_STATS_VENDOR_COMMANDS
 
 	FEATURE_GREEN_AP_LOW_LATENCY_PWR_SAVE_COMMANDS
 
@@ -24977,6 +25193,7 @@ const struct wiphy_vendor_command hdd_wiphy_vendor_commands[] = {
 				      QCA_WLAN_VENDOR_ATTR_CONNECT_EXT_MAX)
 	},
 	FEATURE_VENDOR_SUBCMD_CONFIG_TX_POWER_BOOST
+	FEATURE_WOW_VENDOR_COMMANDS
 };
 
 struct hdd_context *hdd_cfg80211_wiphy_alloc(void)
@@ -27315,6 +27532,7 @@ static int hdd_change_adapter_mode(struct hdd_adapter *adapter,
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
 	struct net_device *netdev = adapter->dev;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_hdd_link_info *link_info;
 
 	hdd_enter();
 
@@ -27324,8 +27542,15 @@ static int hdd_change_adapter_mode(struct hdd_adapter *adapter,
 		hdd_stop_adapter(hdd_ctx, adapter);
 		hdd_deinit_adapter(hdd_ctx, adapter, true);
 	}
-	memset(&adapter->deflink->session, 0,
-	       sizeof(adapter->deflink->session));
+	/*
+	 * Clear session for all link_info entries (not just deflink),
+	 * since MLO adapters (e.g. multi-link SAP) may have populated
+	 * session data on other link_info entries as well.
+	 * Leaving those uncleared can leak stale data across a
+	 * device_mode change.
+	 */
+	hdd_adapter_for_each_link_info(adapter, link_info)
+		memset(&link_info->session, 0, sizeof(link_info->session));
 	adapter->device_mode = new_mode;
 	hdd_set_station_ops(netdev);
 
@@ -35841,6 +36066,9 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.resume = wlan_hdd_cfg80211_resume_wlan,
 	.suspend = wlan_hdd_cfg80211_suspend_wlan,
 	.set_mac_acl = wlan_hdd_cfg80211_set_mac_acl,
+#ifdef FEATURE_CQM_RSSI
+	.set_cqm_rssi_config = wlan_hdd_cfg80211_set_cqm_rssi_config,
+#endif
 #ifdef WLAN_NL80211_TESTMODE
 	.testmode_cmd = wlan_hdd_cfg80211_testmode,
 #endif

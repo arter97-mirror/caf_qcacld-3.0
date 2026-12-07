@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -641,6 +641,12 @@ int wlan_son_deliver_rrm_rpt(struct wlan_objmgr_vdev *vdev,
 	qdf_mem_copy(rrm_info.data.rrm_data.macaddr,
 		     mac_addr,
 		     QDF_MAC_ADDR_SIZE);
+	if (!flen) {
+		son_err("RRM report frame too short");
+		wlan_objmgr_peer_release_ref(peer, WLAN_SON_ID);
+		return -EINVAL;
+	}
+
 	/* IEEE80211_ACTION_RM_TOKEN */
 	rrm_info.data.rrm_data.dialog_token = *frm;
 

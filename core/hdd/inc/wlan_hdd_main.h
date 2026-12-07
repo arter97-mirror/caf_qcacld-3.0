@@ -587,6 +587,7 @@ typedef enum {
 	NET_DEV_HOLD_GET_STA_CONNECTIONS = 64,
 	NET_DEV_HOLD_LOCAL_PKT_CAPTURE = 65,
 	NET_DEV_HOLD_SENT_FRAME_TO_USERSPACE = 66,
+	NET_DEV_HOLD_WOW_WAKEUP_NOTIFY = 67,
 
 	/* Keep it at the end */
 	NET_DEV_HOLD_ID_MAX
@@ -899,6 +900,8 @@ enum hdd_work_status {
  * @rssi: The signal strength (dbm)
  * @tx_rate: last used tx rate info
  * @rx_rate: last used rx rate info
+ * @fcs_count: Number of MPDUs received from this station with an FCS error
+ * @rx_mpdu_count: Number of MPDUs received from this station
  *
  * fw txrx status in HDD
  */
@@ -913,6 +916,8 @@ struct hdd_fw_txrx_stats {
 	int8_t rssi;
 	struct hdd_rate_info tx_rate;
 	struct hdd_rate_info rx_rate;
+	uint32_t fcs_count;
+	uint32_t rx_mpdu_count;
 };
 
 /**
@@ -1139,6 +1144,24 @@ enum chan_change_notify_type {
 	CHAN_SWITCH_COMPLETE_NOTIFY
 };
 
+#ifdef FEATURE_CQM_RSSI
+/**
+ * struct hdd_cqm_rssi_state - per-vdev adaptive-hysteresis RSSI CQM cache
+ * @request_id: request id of the last configuration sent to firmware,
+ *              incremented on every new configuration to detect/discard
+ *              stale breach events after a vdev-id reuse
+ * @rssi_threshold: last configured RSSI threshold in dBm
+ * @rssi_hysteresis: last configured hysteresis in dBm
+ * @enabled: whether RSSI CQM monitoring is currently enabled for this vdev
+ */
+struct hdd_cqm_rssi_state {
+	uint32_t request_id;
+	int32_t  rssi_threshold;
+	uint32_t rssi_hysteresis;
+	bool     enabled;
+};
+#endif /* FEATURE_CQM_RSSI */
+
 /**
  * struct freq_change_info - Frequency change notify
  * @freq: Frequency
@@ -1209,6 +1232,7 @@ struct hdd_monitor_ctx {
  * @link_flags: a bitmap of hdd_link_flags
  * @ch_chng_info: Channel change info
  * @sap_stop_bss_work: stop sap work
+ * @cqm_rssi_state: adaptive-hysteresis RSSI CQM configuration cache
  */
 struct wlan_hdd_link_info {
 	struct hdd_adapter *adapter;
@@ -1252,6 +1276,9 @@ struct wlan_hdd_link_info {
 	qdf_bitmap(link_flags, WLAN_LINK_FLAG_BITS_MAX);
 	struct freq_change_info ch_chng_info;
 	struct work_struct  sap_stop_bss_work;
+#ifdef FEATURE_CQM_RSSI
+	struct hdd_cqm_rssi_state cqm_rssi_state;
+#endif
 };
 
 /**
@@ -1628,7 +1655,7 @@ struct hdd_adapter {
 	struct get_station_client_info sta_client_info[GET_STA_MAX_HOST_CLIENT];
 	bool wlm_ll_conn_flag;
 	struct wlan_hdd_link_info *discon_link_info;
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_P2P_R2) || defined(FEATURE_WLAN_SUPPORT_PCC)
 	uint8_t wfd_mode;
 #endif
 	bool enable_active_apf_mode;
@@ -2269,6 +2296,7 @@ struct hdd_tx_powerboost {
  *			userspace application close/abort
  * @usd_adapter: adapter on which USD frames to be forwarded to userspace
  * @tx_pb: Tx powerboost context
+ * @ipa_pipe_reset: true when IPA pipes are currently disconnected
  */
 struct hdd_context {
 	struct wlan_objmgr_psoc *psoc;
@@ -2573,12 +2601,15 @@ struct hdd_context {
 	qdf_list_t hdd_hlp_data_list;
 	struct work_struct hlp_processing_work;
 	struct notifier_block get_sta_user_notif;
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 	struct hdd_adapter *usd_adapter;
 #endif
 #ifdef FEATURE_WLAN_TX_POWERBOOST
 	struct hdd_tx_powerboost tx_pb;
 #endif
+#ifdef WLAN_WOW_IPA_SUSPEND_RESUME
+	bool ipa_pipe_reset;
+#endif /* WLAN_WOW_IPA_SUSPEND_RESUME */
 };
 
 /**

@@ -420,6 +420,10 @@ config FEATURE_CONCURRENCY_MATRIX
 	bool "Enable FEATURE_CONCURRENCY_MATRIX"
 	default n
 
+config FEATURE_CQM_RSSI
+	bool "Enable FEATURE_CQM_RSSI"
+	default n
+
 config FEATURE_DELAYED_PEER_OBJ_DESTROY
 	bool "Enable FEATURE_DELAYED_PEER_OBJ_DESTROY"
 	default n
@@ -762,6 +766,11 @@ config IPA_WDS_EASYMESH
 	bool "Enable IPA WDS EASYMESH"
 	depends on IPA_OFFLOAD
 	depends on FEATURE_WDS
+	default n
+
+config WLAN_WOW_IPA_SUSPEND_RESUME
+	bool "Enable WoW suspend/resume IPA pipe control"
+	depends on IPA_OFFLOAD
 	default n
 
 config IPA_DISABLE_OVERRIDE
@@ -1317,6 +1326,11 @@ config WLAN_CONV_SPECTRAL_ENABLE
 
 config WLAN_CUSTOM_DSCP_UP_MAP
 	bool "Enable WLAN_CUSTOM_DSCP_UP_MAP"
+	default n
+
+config WLAN_DCS_CWIM_ENABLE
+	bool "Enable WLAN_DCS_CWIM_ENABLE"
+	depends on DCS
 	default n
 
 config WLAN_DEBUG_CRASH_INJECT
@@ -2028,6 +2042,11 @@ config WLAN_WOW_ITO
 	bool "Enable WLAN_WOW_ITO"
 	default n
 
+config WLAN_WOW_WAKEUP_NOTIFY
+	bool "Enable WoW wakeup reason sysfs notification"
+	depends on WLAN_SYSFS
+	default n
+
 config WLAN_WOWL_ADD_PTRN
 	bool "Enable WLAN_WOWL_ADD_PTRN"
 	default n
@@ -2515,6 +2534,14 @@ config DP_FEATURE_RX_BUFFER_RECYCLE
 
 config FEATURE_WLAN_SUPPORT_USD
 	bool "enable FEATURE_WLAN_SUPPORT_USD"
+	default n
+
+config FEATURE_WLAN_SUPPORT_P2P_R2
+	bool "enable FEATURE_WLAN_SUPPORT_P2P_R2"
+	default n
+
+config FEATURE_WLAN_SUPPORT_PCC
+	bool "enable FEATURE_WLAN_SUPPORT_PCC"
 	default n
 
 config WLAN_SUPPORT_BCAST_TWT
@@ -3032,6 +3059,14 @@ config TARGET_DUMP_FOR_NON_QC_PLATFORM
 
 config DT_CPU_MASK_DP_INTR
 	bool "Enable DT_CPU_MASK_DP_INTR"
+	default n
+
+config FEATURE_WLAN_HOST_TXRX_STATS
+	bool "Enable FEATURE_WLAN_HOST_TXRX_STATS"
+	default n
+
+config FEATURE_IPA_RING_STATS
+	bool "Enable FEATURE_IPA_RING_STATS"
 	default n
 
 endif # QCA_CLD_WLAN

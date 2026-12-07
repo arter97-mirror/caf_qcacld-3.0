@@ -3103,7 +3103,14 @@ static void cm_update_driver_assoc_ies(struct wlan_objmgr_psoc *psoc,
 
 	rrm_cap_ie_data = wlan_cm_get_rrm_cap_ie_data();
 
-	if (rso_cfg->assoc_ie.ptr) {
+	if (rso_cfg->assoc_ie.ptr &&
+	    rso_cfg->assoc_ie.len > sizeof(rso_mode_cfg->assoc_ie)) {
+		/* Do not truncate: a cut IE would be malformed for FW */
+		mlme_err("vdev:%d assoc IE len %u exceeds max %zu, dropping",
+			 vdev_id, rso_cfg->assoc_ie.len,
+			 sizeof(rso_mode_cfg->assoc_ie));
+		rso_mode_cfg->assoc_ie_length = 0;
+	} else if (rso_cfg->assoc_ie.ptr) {
 		/* Re-Assoc IE TLV parameters */
 		rso_mode_cfg->assoc_ie_length = rso_cfg->assoc_ie.len;
 		qdf_mem_copy(rso_mode_cfg->assoc_ie, rso_cfg->assoc_ie.ptr,
@@ -6326,6 +6333,12 @@ void cm_update_session_assoc_ie(struct wlan_objmgr_psoc *psoc,
 	struct rso_config *rso_cfg;
 	struct wlan_objmgr_vdev *vdev;
 
+	if (assoc_ie->len > MAX_ASSOC_IE_LENGTH) {
+		mlme_err("vdev:%d assoc IE len %u exceeds max %d",
+			 vdev_id, assoc_ie->len, MAX_ASSOC_IE_LENGTH);
+		return;
+	}
+
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
 						    WLAN_MLME_CM_ID);
 	if (!vdev) {
@@ -7570,9 +7583,10 @@ cm_roam_neigh_rpt_resp_event(struct wmi_neighbor_report_data *neigh_rpt,
 	wlan_diag_event.subtype = WLAN_CONN_DIAG_NBR_RPT_RESP_EVENT;
 	wlan_diag_event.version = DIAG_NBR_RPT_VERSION_3;
 	wlan_diag_event.token = neigh_rpt->resp_token;
-	wlan_diag_event.num_freq = neigh_rpt->num_freq;
+	wlan_diag_event.num_freq = QDF_MIN(neigh_rpt->num_freq,
+					   (uint8_t)MAX_ROAM_SCAN_CHAN);
 
-	for (i = 0; i < neigh_rpt->num_freq; i++)
+	for (i = 0; i < wlan_diag_event.num_freq; i++)
 		wlan_diag_event.freq[i] = neigh_rpt->freq[i];
 
 	wlan_diag_event.num_rpt = neigh_rpt->num_rpt;
@@ -7822,7 +7836,8 @@ cm_roam_mlo_setup_event(struct wlan_objmgr_vdev *vdev,
 	wlan_diag_event.diag_cmn.timestamp_us = qdf_get_time_of_the_day_us();
 	wlan_diag_event.version = DIAG_MLO_SETUP_VERSION_V3;
 
-	for (i = 0; i < link_info->num_links; i++) {
+	for (i = 0; i < link_info->num_links &&
+	     i < MAX_NUM_LINKS_PER_EVENT; i++) {
 		wlan_diag_event.mlo_cmn_info[i].link_id =
 				link_info->ml_info[i].link_id;
 		wlan_diag_event.mlo_cmn_info[i].vdev_id =

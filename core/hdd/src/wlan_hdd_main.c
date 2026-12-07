@@ -146,6 +146,7 @@
 #include "enet.h"
 #include <cdp_txrx_cmn_struct.h>
 #include "wlan_hdd_sysfs.h"
+#include "wlan_hdd_sysfs_wow_wake_reason.h"
 #include "wlan_disa_ucfg_api.h"
 #include "wlan_disa_obj_mgmt_api.h"
 #include "wlan_action_oui_ucfg_api.h"
@@ -161,6 +162,7 @@
 #include "wlan_cfg80211_interop_issues_ap.h"
 #include "wlan_tdls_cfg_api.h"
 #include <wlan_hdd_rssi_monitor.h>
+#include <wlan_hdd_cqm.h>
 #include "wlan_mlme_ucfg_api.h"
 #include "wlan_mlme_twt_ucfg_api.h"
 #include "wlan_fwol_ucfg_api.h"
@@ -8200,7 +8202,7 @@ hdd_vdev_configure_opmode_params(struct hdd_context *hdd_ctx,
 	hdd_vdev_configure_rtscts_enable(hdd_ctx, vdev);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
 /**
  * hdd_vdev_populate_wfd_mode - populate WFD mode in VDEV create params for
  * P2P GO only.
@@ -8225,7 +8227,7 @@ hdd_vdev_populate_wfd_mode(struct hdd_adapter *adapter,
 			   struct wlan_vdev_create_params *vdev_params)
 {
 }
-#endif
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
 
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(CFG80211_11BE_BASIC) && \
 	defined(WLAN_HDD_MULTI_VDEV_SINGLE_NDEV)
@@ -8567,6 +8569,7 @@ static char *net_dev_ref_debug_string_from_id(wlan_net_dev_ref_dbgid dbgid)
 		"NET_DEV_HOLD_ALLOW_NEW_INTF",
 		"NET_DEV_HOLD_GET_STA_CONNECTIONS",
 		"NET_DEV_HOLD_LOCAL_PKT_CAPTURE",
+		"NET_DEV_HOLD_WOW_WAKEUP_NOTIFY",
 		"NET_DEV_HOLD_ID_MAX"};
 	int32_t num_dbg_strings = QDF_ARRAY_SIZE(strings);
 
@@ -9976,7 +9979,7 @@ static void __hdd_close_adapter(struct hdd_context *hdd_ctx,
 	ucfg_dp_destroy_intf(hdd_ctx->psoc, &adapter_mac);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 /**
  * hdd_clear_usd_adapter() - set USD adapter to NULL, so that USD frames
  * can not be forwarded on USD adapter.
@@ -9996,7 +9999,7 @@ static inline void hdd_clear_usd_adapter(struct hdd_context *hdd_ctx,
 					 struct hdd_adapter *adapter)
 {
 }
-#endif
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
 
 void hdd_close_adapter(struct hdd_context *hdd_ctx,
 		       struct hdd_adapter *adapter,
@@ -18535,6 +18538,7 @@ int hdd_wlan_stop_modules(struct hdd_context *hdd_ctx, bool ftm_mode)
 	hdd_ctx->is_dual_mac_cfg_updated = false;
 	hdd_ctx->driver_status = DRIVER_MODULES_CLOSED;
 	hdd_ctx->is_fw_dbg_log_levels_configured = false;
+	hdd_ipa_pipe_reset_set(hdd_ctx, false);
 	wlan_hdd_deinit_port_id_info(hdd_ctx);
 	hdd_unregister_get_port_status_notifier(hdd_ctx);
 	hdd_debug("Wlan transitioned (now CLOSED)");
@@ -19302,6 +19306,64 @@ static QDF_STATUS hdd_send_pagefault_report_to_user(struct hdd_context *hdd_ctx,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_WOW_WAKEUP_NOTIFY
+static void hdd_wow_wakeup_notify_cb(struct wow_wakeup_notify_msg *notify,
+				     uint32_t vdev_id)
+{
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	struct wlan_hdd_link_info *link_info;
+	struct hdd_adapter *adapter;
+	struct qdf_mac_addr *mac_addr;
+	struct wow_wake_reason_uapi uapi = {0};
+
+	if (!notify)
+		return;
+
+	if (wlan_hdd_validate_context(hdd_ctx))
+		return;
+
+	link_info = hdd_get_link_info_by_vdev(hdd_ctx, vdev_id);
+	if (!link_info ||
+	    WLAN_HDD_ADAPTER_MAGIC != link_info->adapter->magic) {
+		hdd_err("Invalid adapter or adapter has invalid magic");
+		return;
+	}
+
+	/* hold a ref since this callback dereferences adapter asynchronously */
+	adapter = link_info->adapter;
+	hdd_adapter_dev_hold_debug(adapter, NET_DEV_HOLD_WOW_WAKEUP_NOTIFY);
+
+	mac_addr = hdd_adapter_get_link_mac_addr(link_info);
+	if (!mac_addr)
+		goto release_ref;
+
+	uapi.ts = notify->ts;
+	uapi.wake_reason = notify->wake_reason;
+
+	strscpy((char *)uapi.ifname, adapter->dev->name,
+		sizeof(uapi.ifname));
+	qdf_mem_copy(uapi.mac_addr, mac_addr->bytes,
+		     WOW_WAKE_REASON_MAC_ADDR_SIZE);
+
+	if (notify->pbm_len > 0) {
+		uapi.pbm_len = min_t(uint32_t, notify->pbm_len,
+				     WOW_WAKE_REASON_PBM_BUF_SIZE);
+		qdf_mem_copy(uapi.pbm_buffer, notify->pbm_buffer, uapi.pbm_len);
+	}
+
+	hdd_sysfs_wow_wake_reason_notify(&uapi);
+
+release_ref:
+	hdd_adapter_dev_put_debug(adapter, NET_DEV_HOLD_WOW_WAKEUP_NOTIFY);
+}
+#else
+static inline void
+hdd_wow_wakeup_notify_cb(struct wow_wakeup_notify_msg *notify,
+			 uint32_t vdev_id)
+{
+}
+#endif /* WLAN_WOW_WAKEUP_NOTIFY */
+
 static QDF_STATUS hdd_pagefault_action_cb(void *buf, uint32_t buf_len)
 {
 	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
@@ -19428,6 +19490,8 @@ int hdd_register_cb(struct hdd_context *hdd_ctx)
 
 	sme_register_pagefault_cb(mac_handle, hdd_pagefault_action_cb);
 
+	sme_register_wow_wakeup_cb(mac_handle, hdd_wow_wakeup_notify_cb);
+
 	sme_register_set_disconnect_cb(mac_handle,
 				       hdd_set_disconnect_link_info_cb);
 
@@ -19466,6 +19530,8 @@ void hdd_deregister_cb(struct hdd_context *hdd_ctx)
 	sme_deregister_sap_channel_bw_update_cb(mac_handle);
 
 	sme_deregister_ssr_on_pagefault_cb(mac_handle);
+
+	sme_deregister_wow_wakeup_cb(mac_handle);
 
 	sme_smem_oem_event_deinit(mac_handle);
 
@@ -20921,6 +20987,9 @@ struct osif_vdev_mgr_ops osif_vdev_mgrlegacy_ops = {
 	.osif_vdev_mgr_send_scan_done_complete_cb =
 					hdd_send_scan_done_complete_cb,
 	.osif_vdev_mgr_get_p2p_wdev_cb = hdd_get_p2p_wdev,
+#ifdef FEATURE_CQM_RSSI
+	.osif_vdev_mgr_cqm_rssi_breach_cb = hdd_cqm_rssi_breach_cb,
+#endif
 };
 
 static QDF_STATUS hdd_vdev_mgr_register_cb(void)

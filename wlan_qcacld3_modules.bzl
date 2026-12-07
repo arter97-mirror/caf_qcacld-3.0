@@ -69,6 +69,9 @@ _target_chipset_map = {
         "kiwi-v2",
         "kiwi-v2_cnss2",
     ],
+    "shikra_auto": [
+        "qcn7605",
+    ],
 }
 
 _chipset_hw_map = {
@@ -974,6 +977,11 @@ _conditional_srcs = {
     "CONFIG_FEATURE_CONCURRENCY_MATRIX": {
         True: [
             "core/hdd/src/wlan_hdd_concurrency_matrix.c",
+        ],
+    },
+    "CONFIG_FEATURE_CQM_RSSI": {
+        True: [
+            "core/hdd/src/wlan_hdd_cqm.c",
         ],
     },
     "CONFIG_FEATURE_DENYLIST_MGR": {
@@ -2445,6 +2453,11 @@ _conditional_srcs = {
             "core/hdd/src/wlan_hdd_sysfs_wow_ito.c",
         ],
     },
+    "CONFIG_WLAN_WOW_WAKEUP_NOTIFY": {
+        True: [
+            "core/hdd/src/wlan_hdd_sysfs_wow_wake_reason.c",
+        ],
+    },
     "CONFIG_WMI_BCN_OFFLOAD": {
         True: [
             "cmn/wmi/src/wmi_unified_bcn_api.c",
@@ -2807,7 +2820,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
             "//dataipa:include_headers",
             "//dataipa:{}_{}_ipam".format(target, variant),
         ]
-    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm":
+    elif target != "x1e80100" and target != "anorak" and target != "neo-la" and target != "seraph" and target != "autogvm" and target != "autoghgvm" and target != "shikra_auto":
         deps = deps + [
             "//vendor/qcom/opensource/dataipa:include_headers",
             "//vendor/qcom/opensource/dataipa:{}_{}_ipam".format(target, variant),

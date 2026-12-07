@@ -7620,8 +7620,9 @@ policy_mgr_is_mlo_sap_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 		 * it's a two SL SAP.
 		 * Otherwise, it's a two-link ML SAP.
 		 */
-		if (!qdf_is_macaddr_equal(&new_mld_addr,
-					  &existing_mld[num_existing_mld])) {
+		if (num_existing_mld &&
+			!qdf_is_macaddr_equal(&new_mld_addr,
+					  &existing_mld[num_existing_mld - 1])) {
 			policy_mgr_debug("Dual Sl SAP is present");
 			dual_sl_sap = true;
 		}

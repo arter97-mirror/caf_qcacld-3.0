@@ -1157,7 +1157,8 @@ static bool lim_check_wpa_rsn_ie(struct pe_session *session,
 		}
 
 	} else if (assoc_req->wpaPresent) {
-		if (!(assoc_req->wpa.length)) {
+		/* WPA IE data starts with a four-byte OUI and type. */
+		if (assoc_req->wpa.length < 4) {
 			pe_warn("Re/Assoc rejected from: "
 				QDF_MAC_ADDR_FMT,
 				QDF_MAC_ADDR_REF(sa));
@@ -2761,6 +2762,12 @@ static bool lim_check_multi_ap(struct mac_context *mac_ctx, tSirMacAddr sa,
 	if (!map_cap || map_cap & SIR_MULTI_AP_FRONTHAUL_BSS) {
 		pe_err("ignore multi-ap ie check map_cap :%u", map_cap);
 		return true;
+	}
+
+	if (frame_len < LIM_ASSOC_REQ_IE_OFFSET) {
+		pe_err("Invalid assoc req frame len %u for multi-ap check",
+		       frame_len);
+		return false;
 	}
 
 	multi_ap_ie = wlan_get_vendor_ie_ptr_from_oui(SIR_MAC_MULTI_AP_OUI,

@@ -357,7 +357,7 @@ uint32_t ucfg_policy_mgr_get_connection_count(struct wlan_objmgr_psoc *psoc)
 
 bool ucfg_policy_mgr_is_hw_sbs_capable(struct wlan_objmgr_psoc *psoc)
 {
-	return policy_mgr_is_hw_dbs_capable(psoc);
+	return policy_mgr_is_hw_sbs_capable(psoc);
 }
 
 bool ucfg_policy_mgr_get_vdev_same_freq_new_conn(struct wlan_objmgr_psoc *psoc,

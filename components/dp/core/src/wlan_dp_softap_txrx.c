@@ -949,7 +949,7 @@ drop_pkt:
 	qdf_nbuf_kfree(nbuf);
 drop_pkt_accounting:
 	qdf_net_stats_inc_tx_dropped(&dp_intf->stats);
-
+	++stats->per_cpu[cpu].tx_dropped;
 	return QDF_STATUS_E_FAILURE;
 }
 
