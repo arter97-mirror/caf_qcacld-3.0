@@ -9718,6 +9718,62 @@ wlan_hdd_get_sap_ch_params(struct hdd_context *hdd_ctx,
 	return QDF_STATUS_SUCCESS;
 }
 
+static void
+wlan_hdd_build_chandef(struct ieee80211_channel *ieee_chan,
+		       struct ch_params *ch_params_in,
+		       struct cfg80211_chan_def *new_chandef)
+{
+	struct ch_params ch_params = *ch_params_in;
+	enum nl80211_channel_type channel_type;
+
+	switch (ch_params.sec_ch_offset) {
+	case PHY_SINGLE_CHANNEL_CENTERED:
+		channel_type = NL80211_CHAN_HT20;
+		break;
+	case PHY_DOUBLE_CHANNEL_HIGH_PRIMARY:
+		channel_type = NL80211_CHAN_HT40MINUS;
+		break;
+	case PHY_DOUBLE_CHANNEL_LOW_PRIMARY:
+		channel_type = NL80211_CHAN_HT40PLUS;
+		break;
+	default:
+		channel_type = NL80211_CHAN_NO_HT;
+		break;
+	}
+	cfg80211_chandef_create(new_chandef, ieee_chan, channel_type);
+	switch (ch_params.ch_width) {
+	case CH_WIDTH_80MHZ:
+		new_chandef->width = NL80211_CHAN_WIDTH_80;
+		break;
+	case CH_WIDTH_80P80MHZ:
+		new_chandef->width = NL80211_CHAN_WIDTH_80P80;
+		if (ch_params.mhz_freq_seg1)
+			new_chandef->center_freq2 = ch_params.mhz_freq_seg1;
+		break;
+	case CH_WIDTH_160MHZ:
+		new_chandef->width = NL80211_CHAN_WIDTH_160;
+		break;
+	default:
+		break;
+	}
+
+	wlan_hdd_set_chandef_width(new_chandef, ch_params.ch_width);
+
+	if ((ch_params.ch_width == CH_WIDTH_80MHZ) ||
+	    (ch_params.ch_width == CH_WIDTH_80P80MHZ)) {
+		if (ch_params.mhz_freq_seg0)
+			new_chandef->center_freq1 = ch_params.mhz_freq_seg0;
+	} else if (ch_params.ch_width == CH_WIDTH_160MHZ ||
+		   wlan_hdd_is_chwidth_320mhz(ch_params.ch_width)) {
+		/* For 160/320MHz, nl80211 center_freq1 is the center of the
+		 * full span (mhz_freq_seg1), not the primary 80/160MHz
+		 * subchannel center (mhz_freq_seg0).
+		 */
+		if (ch_params.mhz_freq_seg1)
+			new_chandef->center_freq1 = ch_params.mhz_freq_seg1;
+	}
+}
+
 /**
  * wlan_hdd_is_ap_ap_force_scc_override() - force Same band SCC chan override
  * @link_info: Link info pointer in HDD adapter
@@ -9736,7 +9792,6 @@ wlan_hdd_is_ap_ap_force_scc_override(struct wlan_hdd_link_info *link_info,
 {
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(link_info->adapter);
 	struct ch_params ch_params = {0};
-	enum nl80211_channel_type channel_type;
 	uint8_t con_vdev_id = WLAN_INVALID_VDEV_ID;
 	uint32_t con_freq = 0;
 	struct ieee80211_channel *ieee_chan;
@@ -9793,57 +9848,124 @@ wlan_hdd_is_ap_ap_force_scc_override(struct wlan_hdd_link_info *link_info,
 	if (QDF_IS_STATUS_ERROR(status))
 		return false;
 
-	switch (ch_params.sec_ch_offset) {
-	case PHY_SINGLE_CHANNEL_CENTERED:
-		channel_type = NL80211_CHAN_HT20;
-		break;
-	case PHY_DOUBLE_CHANNEL_HIGH_PRIMARY:
-		channel_type = NL80211_CHAN_HT40MINUS;
-		break;
-	case PHY_DOUBLE_CHANNEL_LOW_PRIMARY:
-		channel_type = NL80211_CHAN_HT40PLUS;
-		break;
-	default:
-		channel_type = NL80211_CHAN_NO_HT;
-		break;
-	}
-	cfg80211_chandef_create(new_chandef, ieee_chan, channel_type);
-	switch (ch_params.ch_width) {
-	case CH_WIDTH_80MHZ:
-		new_chandef->width = NL80211_CHAN_WIDTH_80;
-		break;
-	case CH_WIDTH_80P80MHZ:
-		new_chandef->width = NL80211_CHAN_WIDTH_80P80;
-		if (ch_params.mhz_freq_seg1)
-			new_chandef->center_freq2 = ch_params.mhz_freq_seg1;
-		break;
-	case CH_WIDTH_160MHZ:
-		new_chandef->width = NL80211_CHAN_WIDTH_160;
-		break;
-	default:
-		break;
-	}
-
-	wlan_hdd_set_chandef_width(new_chandef, ch_params.ch_width);
-
-	if ((ch_params.ch_width == CH_WIDTH_80MHZ) ||
-	    (ch_params.ch_width == CH_WIDTH_80P80MHZ) ||
-	    (ch_params.ch_width == CH_WIDTH_160MHZ)) {
-		if (ch_params.mhz_freq_seg0)
-			new_chandef->center_freq1 = ch_params.mhz_freq_seg0;
-	} else if (wlan_hdd_is_chwidth_320mhz(ch_params.ch_width)) {
-		/* For 320MHz, nl80211 center_freq1 is the center of the full
-		 * 320MHz span (mhz_freq_seg1/ch_cfreq2), not the primary 160MHz
-		 * subchannel center (mhz_freq_seg0/ch_cfreq1).
-		 */
-		if (ch_params.mhz_freq_seg1)
-			new_chandef->center_freq1 = ch_params.mhz_freq_seg1;
-	}
+	wlan_hdd_build_chandef(ieee_chan, &ch_params, new_chandef);
 
 	hdd_debug("override AP freq %d to first AP(vdev_id %d) center_freq:%d width:%d freq1:%d freq2:%d ",
 		  freq, con_vdev_id, new_chandef->chan->center_freq,
 		  new_chandef->width, new_chandef->center_freq1,
 		  new_chandef->center_freq2);
+	return true;
+}
+
+#define HDD_DFS_SEG_BW_80P80_MHZ 80
+#define HDD_DFS_SUBCH_CENTER_OFFSET_MHZ (CDS_CHAN_SPACING_20MHZ / 2)
+
+/**
+ * wlan_hdd_is_chandef_dfs() - check if any 20MHz subchannel of chandef is DFS
+ * @pdev: pdev object
+ * @chandef: channel definition
+ *
+ * Return: true if the primary or any bonded subchannel is DFS
+ */
+static bool wlan_hdd_is_chandef_dfs(struct wlan_objmgr_pdev *pdev,
+				    struct cfg80211_chan_def *chandef)
+{
+	uint32_t seg_cfreq[2] = {chandef->center_freq1, chandef->center_freq2};
+	uint32_t seg_bw = wlan_reg_get_bw_value(
+				hdd_map_nl_chan_width(chandef->width));
+	uint32_t i, f, start;
+
+	if (chandef->width == NL80211_CHAN_WIDTH_80P80)
+		seg_bw = HDD_DFS_SEG_BW_80P80_MHZ;
+
+	if (wlan_reg_is_dfs_for_freq(pdev, chandef->chan->center_freq))
+		return true;
+
+	for (i = 0; i < QDF_ARRAY_SIZE(seg_cfreq); i++) {
+		if (!seg_cfreq[i])
+			continue;
+		start = seg_cfreq[i] - seg_bw / 2 + HDD_DFS_SUBCH_CENTER_OFFSET_MHZ;
+		for (f = start; f < seg_cfreq[i] + seg_bw / 2;
+		     f += CDS_CHAN_SPACING_20MHZ)
+			if (wlan_reg_is_dfs_for_freq(pdev, f))
+				return true;
+	}
+
+	return false;
+}
+
+/**
+ * wlan_hdd_sta_sap_dfs_scc_override() - override a DFS SAP channel to STA's
+ * @link_info: Link info pointer in HDD adapter
+ * @chandef: SAP starting channel
+ * @new_chandef: new override SAP channel
+ *
+ * A SAP/GO cannot start on a DFS channel in MCC with a connected STA. If the
+ * requested channel is rejected for that reason, move the SAP/GO to the
+ * STA's home channel so that it comes up in SCC instead of failing.
+ *
+ * Return: true if channel override
+ */
+static bool
+wlan_hdd_sta_sap_dfs_scc_override(struct wlan_hdd_link_info *link_info,
+				  struct cfg80211_chan_def *chandef,
+				  struct cfg80211_chan_def *new_chandef)
+{
+	struct hdd_adapter *adapter = link_info->adapter;
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	uint32_t sta_freq[MAX_NUMBER_OF_CONC_CONNECTIONS] = {0};
+	uint8_t sta_vdev_id[MAX_NUMBER_OF_CONC_CONNECTIONS];
+	struct ch_params ch_params = {0};
+	struct ieee80211_channel *ieee_chan;
+	enum policy_mgr_con_mode pm_mode;
+	enum hw_mode_bandwidth bw;
+	uint32_t ext_flags;
+	uint32_t freq = chandef->chan->center_freq;
+	uint32_t sta_cnt, i, sta_home_freq = 0;
+
+	if (!wlan_hdd_is_chandef_dfs(hdd_ctx->pdev, chandef))
+		return false;
+
+	bw = wlan_hdd_get_channel_bw(chandef->width);
+
+	sta_cnt = policy_mgr_get_mode_specific_conn_info(hdd_ctx->psoc,
+							 sta_freq, sta_vdev_id,
+							 PM_STA_MODE);
+	sta_cnt = QDF_MIN(sta_cnt, (uint32_t)MAX_NUMBER_OF_CONC_CONNECTIONS);
+	for (i = 0; i < sta_cnt; i++) {
+		if (!sta_freq[i] || WLAN_REG_IS_24GHZ_CH_FREQ(sta_freq[i]))
+			continue;
+		if (sta_freq[i] != freq) {
+			sta_home_freq = sta_freq[i];
+			break;
+		}
+	}
+	if (!sta_home_freq)
+		return false;
+
+	pm_mode = policy_mgr_qdf_opmode_to_pm_con_mode(hdd_ctx->psoc,
+						       adapter->device_mode,
+						       link_info->vdev_id);
+	ext_flags = policy_mgr_get_conc_ext_flags(link_info->vdev, false);
+	if (policy_mgr_allow_concurrency(hdd_ctx->psoc, pm_mode, freq, bw,
+					 ext_flags, link_info->vdev_id))
+		return false;
+
+	ieee_chan = ieee80211_get_channel(hdd_ctx->wiphy, sta_home_freq);
+	if (!ieee_chan)
+		return false;
+
+	ch_params.ch_width = hdd_map_nl_chan_width(chandef->width);
+	if (ch_params.ch_width == CH_WIDTH_80P80MHZ)
+		ch_params.ch_width = CH_WIDTH_80MHZ;
+	wlan_reg_set_channel_params_for_pwrmode(hdd_ctx->pdev, sta_home_freq, 0,
+						&ch_params,
+						REG_CURRENT_PWR_MODE);
+	wlan_hdd_build_chandef(ieee_chan, &ch_params, new_chandef);
+
+	hdd_nofl_info("%s vdev %d freq %d is MCC on DFS with STA freq %d, override to STA freq, width %d",
+		      qdf_opmode_str(adapter->device_mode), link_info->vdev_id,
+		      freq, sta_home_freq, new_chandef->width);
 	return true;
 }
 
@@ -10376,6 +10498,15 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 		channel_width = wlan_hdd_get_channel_bw(chandef->width);
 	}
 
+	if ((adapter->device_mode == QDF_SAP_MODE ||
+	     adapter->device_mode == QDF_P2P_GO_MODE) &&
+	    wlan_hdd_sta_sap_dfs_scc_override(link_info, chandef,
+					      &new_chandef)) {
+		chandef = &new_chandef;
+		freq = (qdf_freq_t)chandef->chan->center_freq;
+		channel_width = wlan_hdd_get_channel_bw(chandef->width);
+	}
+
 	if (adapter->device_mode == QDF_P2P_GO_MODE &&
 	    wlan_hdd_go_5ghz_mcc_160_bw_override(link_info,
 						 chandef, &new_chandef)) {
@@ -10523,7 +10654,8 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 			policy_mgr_get_conc_ext_flags(link_info->vdev,
 						      false),
 			link_info->vdev_id)) {
-		hdd_err("Connection failed due to concurrency check failure");
+		hdd_err("vdev %d: Connection failed due to concurrency check failure, mode %d freq %d bw %d",
+			link_info->vdev_id, intf_pm_mode, freq, channel_width);
 		return -EINVAL;
 	}
 
@@ -10659,7 +10791,7 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 		ucfg_ll_lt_sap_switch_bearer_for_p2p_go_start(
 					hdd_ctx->psoc,
 					adapter->deflink->vdev_id,
-					params->chandef.chan->center_freq,
+					chandef->chan->center_freq,
 					adapter->device_mode);
 
 		hdd_place_marker(adapter, "TRY TO START", NULL);
