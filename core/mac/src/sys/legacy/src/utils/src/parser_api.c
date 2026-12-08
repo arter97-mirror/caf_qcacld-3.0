@@ -4844,7 +4844,7 @@ sir_convert_reassoc_req_frame2_mlo_struct(uint8_t *pframe, uint32_t nframe,
 	}
 
 	status = util_find_mlie(pframe + WLAN_REASSOC_REQ_IES_OFFSET,
-				nframe - WLAN_ASSOC_REQ_IES_OFFSET,
+				nframe - WLAN_REASSOC_REQ_IES_OFFSET,
 				&ml_ie, &ml_ie_total_len);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
 		util_get_bvmlie_persta_partner_info(ml_ie,
@@ -12737,6 +12737,12 @@ sir_convert_mlo_probe_rsp_frame2_struct(uint8_t *ml_ie,
 
 	util_get_mlie_common_info_len(ml_ie, ml_ie_total_len,
 				      &mlo_ie_ptr->mlo_ie.common_info_length);
+
+	if (mlo_ie_ptr->mlo_ie.common_info_length > ml_ie_total_len) {
+		pe_err("common info length greater than mlie length %u %u",
+		       mlo_ie_ptr->mlo_ie.common_info_length, ml_ie_total_len);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	sta_prof = ml_ie + sizeof(struct wlan_ie_multilink) +
 		   mlo_ie_ptr->mlo_ie.common_info_length;
