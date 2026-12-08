@@ -2516,6 +2516,13 @@ uint8_t *lim_process_rmf_disconnect_frame(struct mac_context *mac,
 	mmie_len = (mgmtcipherset & (1 << WLAN_CRYPTO_CIPHER_AES_CMAC) ?
 		    cds_get_mmie_size() : cds_get_gmac_mmie_size());
 
+	if (deauth_disassoc_frame_len < mmie_len) {
+		pe_err("Frame len %d less than MMIE len %d",
+		       deauth_disassoc_frame_len, mmie_len);
+		*extracted_length = 0;
+		return NULL;
+	}
+
 	efrm = orig_ptr + deauth_disassoc_frame_len;
 	if (!mac->pmf_offload &&
 	    !wlan_crypto_is_mmie_valid(session->vdev, orig_ptr, efrm)) {
@@ -2715,6 +2722,12 @@ lim_gen_link_specific_assoc_rsp(struct mac_context *mac_ctx,
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	uint8_t idx = 0;
 	uint8_t link_id;
+
+	if (reassoc_rsp_len <= WLAN_MAC_HDR_LEN_3A) {
+		pe_err("MLO ROAM: Invalid Reassoc response length %u",
+		       reassoc_rsp_len);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	link_reassoc_rsp.ptr = qdf_mem_malloc(reassoc_rsp_len);
 	if (!link_reassoc_rsp.ptr)
