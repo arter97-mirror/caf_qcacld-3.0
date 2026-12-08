@@ -406,6 +406,21 @@ uint8_t ucfg_dp_get_def_link(struct wlan_objmgr_vdev *vdev);
  * Return: QDF_STATUS_SUCCESS on success, error code otherwise.
  */
 QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_dp_softap_fast_xmit() - Fast TX path for SFE-forwarded frames on SAP
+ * @nbuf: n/w buffer to transmit
+ * @vdev: vdev mapped to SAP DP interface
+ *
+ * Resolves the destination peer TXPT classify index and then hands the
+ * frame to ucfg_dp_fast_xmit().
+ *
+ * Return: QDF_STATUS_E_NOSUPPORT if the frame was not consumed and must
+ * take the regular xmit path, otherwise the ucfg_dp_fast_xmit() status
+ * (the frame is consumed).
+ */
+QDF_STATUS ucfg_dp_softap_fast_xmit(qdf_nbuf_t nbuf,
+				    struct wlan_objmgr_vdev *vdev);
 #endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
 
 /**

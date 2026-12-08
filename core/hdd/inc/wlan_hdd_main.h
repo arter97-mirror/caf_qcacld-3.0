@@ -3395,6 +3395,14 @@ hdd_adapter_get_next_active_link_info(struct hdd_adapter *adapter,
 struct wlan_hdd_link_info *
 wlan_hdd_get_link_info_from_objmgr(struct wlan_objmgr_vdev *vdev);
 
+/**
+ * hdd_get_sap_num_tx_queues() - Get number of TX queues for SAP/P2P-GO netdev
+ *
+ * Return: number of TX queues, capped to the DP descriptor pool count
+ * when QCA_OL_TX_MULTIQ_SUPPORT is enabled
+ */
+unsigned int hdd_get_sap_num_tx_queues(void);
+
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(CFG80211_11BE_BASIC) && \
 	defined(WLAN_HDD_MULTI_VDEV_SINGLE_NDEV)
 /**

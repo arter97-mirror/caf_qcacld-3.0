@@ -5551,7 +5551,8 @@ struct hdd_adapter *hdd_wlan_create_ap_dev(struct hdd_context *hdd_ctx,
 
 	dev = hdd_alloc_netdev_mqs(sizeof(struct hdd_adapter), iface_name,
 				   name_assign_type,
-				   ether_setup, NUM_TX_QUEUES, NUM_RX_QUEUES);
+				   ether_setup, hdd_get_sap_num_tx_queues(),
+				   NUM_RX_QUEUES);
 
 	if (!dev)
 		return NULL;

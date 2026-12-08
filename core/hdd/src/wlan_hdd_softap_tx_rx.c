@@ -181,6 +181,41 @@ void hdd_ipa_update_rx_mcbc_stats(struct hdd_adapter *adapter,
 }
 #endif
 
+/*
+ * SAP fast xmit uses skb->queue_mapping as the DP TX descriptor pool id, so it
+ * is only safe when the netdev queues are the per-CPU queues clamped to the
+ * DP pool count (see hdd_get_sap_num_tx_queues()). With WMM queues, the
+ * queue index can exceed the pool count.
+ */
+#if defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK) && defined(HDD_TX_PERCPU_QUEUE)
+static bool hdd_softap_try_fast_xmit(struct sk_buff *skb,
+				     struct net_device *dev)
+{
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	QDF_STATUS status;
+
+	if (!hdd_is_fast_xmit_pkt(skb))
+		return false;
+
+	status = ucfg_dp_softap_fast_xmit((qdf_nbuf_t)skb,
+					  adapter->deflink->vdev);
+	if (status == QDF_STATUS_E_NOSUPPORT)
+		return false;
+
+	if (QDF_IS_STATUS_SUCCESS(status)) {
+		netif_trans_update(dev);
+		wlan_hdd_sar_unsolicited_timer_start(adapter->hdd_ctx);
+	}
+	return true;
+}
+#else
+static inline bool hdd_softap_try_fast_xmit(struct sk_buff *skb,
+					    struct net_device *dev)
+{
+	return false;
+}
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK && HDD_TX_PERCPU_QUEUE */
+
 /**
  * __hdd_softap_hard_start_xmit() - Transmit a frame
  * @skb: pointer to OS packet (sk_buff)
@@ -206,11 +241,16 @@ static void __hdd_softap_hard_start_xmit(struct sk_buff *skb,
 	struct cdp_tx_exception_metadata tx_exc_param = {0};
 	bool exception;
 
+	hdd_classify_tx_pkt(adapter, skb);
+
+	if (hdd_softap_try_fast_xmit(skb, dev))
+		return;
+
 	osif_dp_mark_pkt_type(skb);
 	hdd_tx_latency_record_ingress_ts(adapter, skb);
 
 	/* Get TL AC corresponding to Qdisc queue index/AC. */
-	ac = hdd_qdisc_ac_to_tl_ac[skb->queue_mapping];
+	ac = hdd_wmm_get_tx_ac(skb, adapter->device_mode);
 	++stats->per_cpu[cpu].tx_classified_ac[ac];
 
 	exception = ucfg_dp_softap_init_tx_exc_metadata(adapter->deflink->vdev,
@@ -264,14 +304,16 @@ netdev_tx_t hdd_softap_wds_ext_start_xmit(struct sk_buff *skb,
 
 	osif_dp_mark_pkt_type(skb);
 
-	cpu = qdf_get_smp_processor_id();
-	ac = hdd_qdisc_ac_to_tl_ac[skb->queue_mapping];
-	++stats->per_cpu[cpu].tx_classified_ac[ac];
-
 	wds_ext = netdev_priv(net_dev);
 
 	parent_dev = wds_ext->parent_netdev;
 	adapter = netdev_priv(parent_netdev);
+
+	hdd_classify_tx_pkt(adapter, skb);
+
+	cpu = qdf_get_smp_processor_id();
+	ac = hdd_wmm_get_tx_ac(skb, adapter->device_mode);
+	++stats->per_cpu[cpu].tx_classified_ac[ac];
 
 	nbuf = (qdf_nbuf_t)skb;
 

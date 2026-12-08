@@ -209,6 +209,75 @@ extern const uint8_t hdd_qdisc_ac_to_tl_ac[];
 extern const uint8_t hdd_wmm_up_to_ac_map[];
 extern const uint8_t hdd_linux_up_to_ac_map[];
 
+/*
+ * HDD_TX_PERCPU_QUEUE - netdev TX queues are per-CPU queues (queue_mapping is
+ * a CPU index) instead of WMM AC queues. Needs hdd_select_queue(), which is
+ * only available on kernels >= 5.4.
+ */
+#if defined(QCA_OL_TX_MULTIQ_SUPPORT) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
+#define HDD_TX_PERCPU_QUEUE
+#endif
+
+/* Modes whose netdev TX queue is chosen by hdd_cpu_select_queue() */
+static inline bool hdd_opmode_uses_percpu_queue(enum QDF_OPMODE mode)
+{
+	return mode == QDF_STA_MODE || mode == QDF_SAP_MODE ||
+	       mode == QDF_P2P_GO_MODE;
+}
+
+#ifdef HDD_TX_PERCPU_QUEUE
+/**
+ * hdd_classify_tx_pkt() - Classify a TX packet and set skb->priority
+ * @adapter: adapter upon which the packet is being transmitted
+ * @skb: pointer to OS packet
+ *
+ * Does the DSCP-to-UP classification, FIM metadata update and TCP ack
+ * marking that the CPU based select_queue does not do. No-op for modes that
+ * still use hdd_wmm_select_queue().
+ *
+ * Return: None
+ */
+void hdd_classify_tx_pkt(struct hdd_adapter *adapter, struct sk_buff *skb);
+
+/*
+ * Per-CPU modes: queue_mapping is a CPU index and the AC comes from the
+ * classified UP. Other modes keep the queue_mapping based AC.
+ */
+static inline uint8_t hdd_wmm_get_tx_ac(struct sk_buff *skb,
+					enum QDF_OPMODE mode)
+{
+	if (hdd_opmode_uses_percpu_queue(mode))
+		return hdd_wmm_up_to_ac_map[skb->priority & 0x7];
+
+	return hdd_qdisc_ac_to_tl_ac[skb->queue_mapping];
+}
+
+static inline void hdd_wmm_set_tx_queue_by_up(struct sk_buff *skb, uint8_t up,
+					      enum QDF_OPMODE mode)
+{
+	if (!hdd_opmode_uses_percpu_queue(mode))
+		skb->queue_mapping = hdd_linux_up_to_ac_map[up];
+}
+#else
+static inline void hdd_classify_tx_pkt(struct hdd_adapter *adapter,
+				       struct sk_buff *skb)
+{
+}
+
+static inline uint8_t hdd_wmm_get_tx_ac(struct sk_buff *skb,
+					enum QDF_OPMODE mode)
+{
+	return hdd_qdisc_ac_to_tl_ac[skb->queue_mapping];
+}
+
+static inline void hdd_wmm_set_tx_queue_by_up(struct sk_buff *skb, uint8_t up,
+					      enum QDF_OPMODE mode)
+{
+	skb->queue_mapping = hdd_linux_up_to_ac_map[up];
+}
+#endif
+
 /**
  * hdd_wmmps_helper() - Function to set uapsd psb dynamically
  *

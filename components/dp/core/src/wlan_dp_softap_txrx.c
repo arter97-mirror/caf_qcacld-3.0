@@ -749,6 +749,31 @@ bool dp_softap_init_tx_exc_metadata(struct wlan_dp_link *dp_link,
 	return dp_softap_is_exception_path(dp_link, nbuf, tem);
 }
 
+#if defined(CONFIG_BORON) && defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK)
+QDF_STATUS dp_softap_fast_xmit_prepare(struct wlan_dp_link *dp_link,
+				       qdf_nbuf_t nbuf)
+{
+	struct cdp_peer_output_param peer_info = {0};
+	ol_txrx_soc_handle soc = cds_get_context(QDF_MODULE_ID_SOC);
+
+	if (qdf_unlikely(!soc || dp_link->dp_intf->sap_tx_block_mask))
+		return QDF_STATUS_E_NOSUPPORT;
+
+	cdp_peer_get_info_by_peer_addr(soc,
+				       qdf_nbuf_data(nbuf) +
+				       QDF_NBUF_DEST_MAC_OFFSET,
+				       dp_link->link_id, &peer_info);
+	if (qdf_unlikely(peer_info.state != OL_TXRX_PEER_STATE_AUTH ||
+			 !peer_info.txpt_classify_idx_valid ||
+			 peer_info.vdev_id != dp_link->link_id))
+		return QDF_STATUS_E_NOSUPPORT;
+
+	dp_set_peer_search_idx(nbuf, &peer_info);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 QDF_STATUS dp_softap_start_xmit(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link,
 				struct cdp_tx_exception_metadata *tx_exc_param,
 				bool exception)

@@ -1370,6 +1370,7 @@ config TX_MULTI_TCL
 
 config TX_MULTIQ_PER_AC
 	bool "Enable TX_MULTIQ_PER_AC"
+	depends on !QCA_OL_TX_MULTIQ_SUPPORT
 	default n
 
 config QCA_OL_TX_MULTIQ_SUPPORT
@@ -2362,6 +2363,7 @@ config WLAN_TWT_SAP_STA_COUNT
 
 config WLAN_TX_FLOW_CONTROL
 	bool "Enable WLAN_TX_FLOW_CONTROL"
+	depends on !QCA_OL_TX_MULTIQ_SUPPORT
 	default n
 
 config WLAN_TX_FLOW_CONTROL_LEGACY
@@ -2370,6 +2372,7 @@ config WLAN_TX_FLOW_CONTROL_LEGACY
 
 config WLAN_TX_FLOW_CONTROL_V2
 	bool "Enable tx flow control version:2"
+	depends on !QCA_OL_TX_MULTIQ_SUPPORT
 	default n
 
 config WLAN_TXRX_FW_ST_RST
@@ -3111,6 +3114,7 @@ endif
 
 config NDP_TX_BW_FLOW_CTRL
 	bool "Enable NDP_TX_BW_FLOW_CTRL"
+	depends on WLAN_TX_FLOW_CONTROL_V2
 	default n
 
 if CNSS_KIWI_V2

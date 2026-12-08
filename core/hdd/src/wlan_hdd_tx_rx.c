@@ -777,8 +777,7 @@ static bool hdd_try_fast_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	QDF_STATUS status;
 
-	if (!qdf_nbuf_fast_xmit((qdf_nbuf_t)skb) ||
-	    qdf_nbuf_pkt_type_is_mcast((qdf_nbuf_t)skb))
+	if (!hdd_is_fast_xmit_pkt(skb))
 		return false;
 
 	status = ucfg_dp_fast_xmit((qdf_nbuf_t)skb, adapter->deflink->vdev);
@@ -825,6 +824,8 @@ static void __hdd_hard_start_xmit(struct sk_buff *skb,
 	if (hdd_drop_tx_packet_on_ftm(skb))
 		return;
 
+	hdd_classify_tx_pkt(adapter, skb);
+
 	if (hdd_try_fast_xmit(skb, dev))
 		return;
 
@@ -838,7 +839,7 @@ static void __hdd_hard_start_xmit(struct sk_buff *skb,
 		osif_dp_ndp_set_peer_bw(skb);
 
 	/* Get TL AC corresponding to Qdisc queue index/AC. */
-	ac = hdd_qdisc_ac_to_tl_ac[skb->queue_mapping];
+	ac = hdd_wmm_get_tx_ac(skb, adapter->device_mode);
 
 	/*
 	 * user priority from IP header, which is already extracted and set from
@@ -913,7 +914,7 @@ static void __hdd_hard_start_xmit(struct sk_buff *skb,
 				break;
 		}
 		skb->priority = up;
-		skb->queue_mapping = hdd_linux_up_to_ac_map[up];
+		hdd_wmm_set_tx_queue_by_up(skb, up, adapter->device_mode);
 	}
 
 	/*

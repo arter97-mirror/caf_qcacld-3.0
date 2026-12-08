@@ -187,6 +187,26 @@ QDF_STATUS dp_softap_start_xmit(qdf_nbuf_t nbuf, struct wlan_dp_link *dp_link,
 				struct cdp_tx_exception_metadata *tx_exc_param,
 				bool exception);
 
+#if defined(CONFIG_BORON) && defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK)
+/**
+ * dp_softap_fast_xmit_prepare() - Resolve per-destination TXPT CI for SAP
+ * @dp_link: DP link handle
+ * @nbuf: unicast frame from the fast xmit path
+ *
+ * Return: QDF_STATUS_SUCCESS if the DA is an authorized peer on this vdev
+ * and the CI is stored in the nbuf CB, QDF_STATUS_E_NOSUPPORT if the frame
+ * must take the regular xmit path.
+ */
+QDF_STATUS dp_softap_fast_xmit_prepare(struct wlan_dp_link *dp_link,
+				       qdf_nbuf_t nbuf);
+#else
+static inline QDF_STATUS
+dp_softap_fast_xmit_prepare(struct wlan_dp_link *dp_link, qdf_nbuf_t nbuf)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
 #ifdef WLAN_FEATURE_FILS_SK_SAP
 /**
  * dp_softap_fils_hlp_rx() - Handle FILS HLP packet reception for SoftAP

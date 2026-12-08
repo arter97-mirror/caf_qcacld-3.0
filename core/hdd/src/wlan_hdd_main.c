@@ -8168,20 +8168,21 @@ hdd_set_multi_client_ll_support(struct hdd_adapter *adapter)
 }
 #endif
 
-#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+#ifdef HDD_TX_PERCPU_QUEUE
 /**
- * hdd_get_sta_num_tx_queues() - Get number of TX queues for STA mode
+ * hdd_get_num_tx_queues() - Get number of TX queues for a netdev
  *
  * In QCA_OL_TX_MULTIQ_SUPPORT mode, use one TX queue per CPU so that
  * each CPU can acquire its own netdev queue lock and run hard_start_xmit
  * concurrently. This enables per-CPU TCL ring selection in dp_tx_get_queue()
  * (ring_id = qdf_get_cpu()) without cross-CPU lock contention.
  *
- * num_tcl_data_rings must be >= num_online_cpus() for full benefit.
+ * The count is clamped to cdp_get_max_txdesc_pools() to avoid out-of-bounds
+ * descriptor pool access.
  *
- * Return: number of TX queues for STA netdev
+ * Return: number of TX queues for the netdev
  */
-static inline unsigned int hdd_get_sta_num_tx_queues(void)
+static inline unsigned int hdd_get_num_tx_queues(void)
 {
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	unsigned int max_pools;
@@ -8197,20 +8198,31 @@ static inline unsigned int hdd_get_sta_num_tx_queues(void)
 
 	return num_tx_queues;
 }
+
+#define hdd_get_sta_num_tx_queues() hdd_get_num_tx_queues()
+
+unsigned int hdd_get_sap_num_tx_queues(void)
+{
+	return hdd_get_num_tx_queues();
+}
 #else
 /**
- * hdd_get_sta_num_tx_queues() - Get number of TX queues for STA mode
+ * hdd_get_num_tx_queues() - Get number of TX queues for a netdev
  *
- * Without QCA_OL_TX_MULTIQ_SUPPORT, use the standard NDP TX queue count
- * which is based on WMM access categories.
- *
- * Return: number of TX queues for STA netdev
+ * Without QCA_OL_TX_MULTIQ_SUPPORT, or on kernels older than 5.4 whose
+ * hdd_select_queue() returns WMM queue indices, STA uses NDP_NUM_TX_QUEUES
+ * and SAP/P2P-GO uses NUM_TX_QUEUES (WMM-based).
  */
 static inline unsigned int hdd_get_sta_num_tx_queues(void)
 {
 	return NDP_NUM_TX_QUEUES;
 }
-#endif /* QCA_OL_TX_MULTIQ_SUPPORT */
+
+unsigned int hdd_get_sap_num_tx_queues(void)
+{
+	return NUM_TX_QUEUES;
+}
+#endif /* HDD_TX_PERCPU_QUEUE */
 
 /**
  * hdd_alloc_station_adapter() - allocate the station hdd adapter
@@ -8242,6 +8254,10 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 		break;
 	case QDF_NDI_MODE:
 		num_tx_queues = NDP_NUM_TX_QUEUES;
+		break;
+	case QDF_SAP_MODE:
+	case QDF_P2P_GO_MODE:
+		num_tx_queues = hdd_get_sap_num_tx_queues();
 		break;
 	case QDF_PASSTHRU_MODE:
 		num_tx_queues = 1;

@@ -1928,6 +1928,36 @@ bool ucfg_dp_softap_init_tx_exc_metadata(struct wlan_objmgr_vdev *vdev,
 	return dp_softap_init_tx_exc_metadata(dp_link, nbuf, tem);
 }
 
+#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+QDF_STATUS ucfg_dp_softap_fast_xmit(qdf_nbuf_t nbuf,
+				    struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_dp_link *dp_link;
+	struct wlan_dp_intf *dp_intf;
+	QDF_STATUS status;
+
+	dp_link = dp_get_vdev_priv_obj(vdev);
+	if (qdf_unlikely(!dp_link))
+		return QDF_STATUS_E_NOSUPPORT;
+
+	dp_intf = dp_link->dp_intf;
+	if (qdf_unlikely(!dp_intf))
+		return QDF_STATUS_E_NOSUPPORT;
+
+	/* Keep vdev detach waiting while the peer is looked up and TX runs */
+	qdf_atomic_inc(&dp_intf->num_active_task);
+	if (QDF_IS_STATUS_ERROR(dp_softap_fast_xmit_prepare(dp_link, nbuf))) {
+		qdf_atomic_dec(&dp_intf->num_active_task);
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	status = ucfg_dp_fast_xmit(nbuf, vdev);
+	qdf_atomic_dec(&dp_intf->num_active_task);
+
+	return status;
+}
+#endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
+
 QDF_STATUS
 ucfg_dp_softap_start_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev,
 			  struct cdp_tx_exception_metadata *tx_exc_param,

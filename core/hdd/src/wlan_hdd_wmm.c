@@ -2025,7 +2025,12 @@ void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
 			  bool *is_critical)
 {
 
-	hdd_wmm_classify_critical_pkt(skb, user_pri, is_critical);
+	/*
+	 * Fast xmit frames are SFE-forwarded unicast data, never EAPOL, ARP,
+	 * DHCP or ICMPv6 NS/NA, so skip the critical packet checks.
+	 */
+	if (!hdd_is_fast_xmit_pkt(skb))
+		hdd_wmm_classify_critical_pkt(skb, user_pri, is_critical);
 
 	if (false == *is_critical) {
 		ucfg_dp_fim_update_metadata((qdf_nbuf_t)skb,
@@ -2340,17 +2345,32 @@ uint16_t hdd_wmm_select_queue(struct net_device *dev,
 	return q_index;
 }
 
+#ifdef HDD_TX_PERCPU_QUEUE
+void hdd_classify_tx_pkt(struct hdd_adapter *adapter, struct sk_buff *skb)
+{
+	enum sme_qos_wmmuptype up = SME_QOS_WMM_UP_BE;
+	bool is_critical = false;
+
+	if (!hdd_opmode_uses_percpu_queue(adapter->device_mode))
+		return;
+
+	hdd_update_pkt_pure_ack_info(skb);
+	hdd_wmm_classify_pkt(adapter, skb, &up, &is_critical);
+	hdd_update_pkt_priority_with_inspection(skb, up);
+}
+#endif
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 
-#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+#ifdef HDD_TX_PERCPU_QUEUE
 /**
  * hdd_cpu_select_queue() - CPU-based TX queue selection for multi-queue
  * @dev: net_device pointer
  * @skb: socket buffer pointer
  *
- * Select the TX queue based on the current CPU ID so that each CPU
- * uses its own netdev queue and TCL ring, enabling parallel TX from
- * multiple CPUs.
+ * Select the TX queue by current CPU ID so that each CPU uses its own
+ * netdev queue and TCL ring. Packet classification is done in the xmit
+ * path by hdd_classify_tx_pkt().
  *
  * Return: TX queue index (qdf_get_cpu() % real_num_tx_queues)
  */
@@ -2365,14 +2385,14 @@ static uint16_t hdd_cpu_select_queue(struct net_device *dev,
 {
 	return hdd_wmm_select_queue(dev, skb);
 }
-#endif /* QCA_OL_TX_MULTIQ_SUPPORT */
+#endif /* HDD_TX_PERCPU_QUEUE */
 
 uint16_t hdd_select_queue(struct net_device *dev, struct sk_buff *skb,
 			  struct net_device *sb_dev)
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 
-	if (adapter->device_mode == QDF_STA_MODE)
+	if (hdd_opmode_uses_percpu_queue(adapter->device_mode))
 		return hdd_cpu_select_queue(dev, skb);
 	else
 		return hdd_wmm_select_queue(dev, skb);

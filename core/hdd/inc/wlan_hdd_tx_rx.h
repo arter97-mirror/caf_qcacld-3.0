@@ -467,4 +467,16 @@ void wlan_hdd_qos_null_tx_compl_cb(uint8_t vdev_id, uint32_t status,
 void hdd_icmp_ito_restore_timer_cb(void *context);
 #endif
 
+/**
+ * hdd_is_fast_xmit_pkt() - Check if the skb takes the fast xmit path
+ * @skb: pointer to OS packet
+ *
+ * Return: true for unicast frames marked for fast xmit
+ */
+static inline bool hdd_is_fast_xmit_pkt(struct sk_buff *skb)
+{
+	return qdf_nbuf_fast_xmit((qdf_nbuf_t)skb) &&
+	       !qdf_nbuf_pkt_type_is_mcast((qdf_nbuf_t)skb);
+}
+
 #endif /* end #if !defined(WLAN_HDD_TX_RX_H) */
