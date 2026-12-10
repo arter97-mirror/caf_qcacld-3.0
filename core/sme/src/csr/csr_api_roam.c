@@ -7872,6 +7872,60 @@ static void csr_set_sap_ser_params(struct wlan_serialization_command *cmd,
 	return;
 }
 
+void csr_free_start_bss_add_ie(struct add_ie_params *add_ie)
+{
+	if (!add_ie)
+		return;
+
+	qdf_mem_free(add_ie->probeRespData_buff);
+	qdf_mem_free(add_ie->assocRespData_buff);
+	qdf_mem_free(add_ie->probeRespBCNData_buff);
+	qdf_mem_zero(add_ie, sizeof(*add_ie));
+}
+
+static QDF_STATUS csr_copy_start_bss_add_ie(struct add_ie_params *dst,
+					    const struct add_ie_params *src)
+{
+	if (!dst || !src)
+		return QDF_STATUS_E_INVAL;
+
+	qdf_mem_zero(dst, sizeof(*dst));
+
+	if (src->probeRespDataLen && src->probeRespData_buff) {
+		dst->probeRespData_buff = qdf_mem_malloc(src->probeRespDataLen);
+		if (!dst->probeRespData_buff)
+			goto fail;
+		dst->probeRespDataLen = src->probeRespDataLen;
+		qdf_mem_copy(dst->probeRespData_buff, src->probeRespData_buff,
+			     dst->probeRespDataLen);
+	}
+
+	if (src->assocRespDataLen && src->assocRespData_buff) {
+		dst->assocRespData_buff = qdf_mem_malloc(src->assocRespDataLen);
+		if (!dst->assocRespData_buff)
+			goto fail;
+		dst->assocRespDataLen = src->assocRespDataLen;
+		qdf_mem_copy(dst->assocRespData_buff, src->assocRespData_buff,
+			     dst->assocRespDataLen);
+	}
+
+	if (src->probeRespBCNDataLen && src->probeRespBCNData_buff) {
+		dst->probeRespBCNData_buff =
+			qdf_mem_malloc(src->probeRespBCNDataLen);
+		if (!dst->probeRespBCNData_buff)
+			goto fail;
+		dst->probeRespBCNDataLen = src->probeRespBCNDataLen;
+		qdf_mem_copy(dst->probeRespBCNData_buff,
+			     src->probeRespBCNData_buff,
+			     dst->probeRespBCNDataLen);
+	}
+
+	return QDF_STATUS_SUCCESS;
+fail:
+	csr_free_start_bss_add_ie(dst);
+	return QDF_STATUS_E_NOMEM;
+}
+
 QDF_STATUS csr_bss_start(struct mac_context *mac, uint32_t vdev_id,
 			 struct start_bss_config *bss_config)
 {
@@ -7879,7 +7933,8 @@ QDF_STATUS csr_bss_start(struct mac_context *mac, uint32_t vdev_id,
 	struct wlan_objmgr_vdev *vdev;
 	struct start_bss_config *start_bss_cfg = NULL;
 	enum QDF_OPMODE persona;
-	enum wlan_serialization_status status;
+	QDF_STATUS copy_status;
+	enum wlan_serialization_status ser_status;
 	struct csr_roam_session *session;
 	struct validate_bss_data candidate;
 
@@ -7909,6 +7964,12 @@ QDF_STATUS csr_bss_start(struct mac_context *mac, uint32_t vdev_id,
 
 	qdf_mem_copy(start_bss_cfg, bss_config,
 		     sizeof(struct start_bss_config));
+	copy_status = csr_copy_start_bss_add_ie(&start_bss_cfg->add_ie_params,
+						&bss_config->add_ie_params);
+	if (QDF_IS_STATUS_ERROR(copy_status)) {
+		sme_err("Failed to copy SAP start BSS additional IEs");
+		goto error;
+	}
 	start_bss_cfg->cmd_id = csr_get_monotonous_number(mac);
 
 	session->cb_mode = start_bss_cfg->sec_ch_offset;
@@ -7926,21 +7987,23 @@ QDF_STATUS csr_bss_start(struct mac_context *mac, uint32_t vdev_id,
 	cmd.vdev = vdev;
 	csr_fill_cmd_timeout(&cmd);
 
-	status = wlan_vdev_mlme_ser_start_bss(&cmd);
-	switch (status) {
+	ser_status = wlan_vdev_mlme_ser_start_bss(&cmd);
+	switch (ser_status) {
 	case WLAN_SER_CMD_PENDING:
 	case WLAN_SER_CMD_ACTIVE:
 		break;
 	default:
-		sme_err("ser cmd status %d", status);
+		sme_err("ser cmd status %d", ser_status);
 		goto error;
 	}
 
 	return QDF_STATUS_SUCCESS;
 error:
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
-	if (start_bss_cfg)
+	if (start_bss_cfg) {
+		csr_free_start_bss_add_ie(&start_bss_cfg->add_ie_params);
 		qdf_mem_free(start_bss_cfg);
+	}
 
 	return QDF_STATUS_E_FAILURE;
 }

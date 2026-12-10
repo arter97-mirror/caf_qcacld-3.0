@@ -139,6 +139,11 @@ lim_process_deauth_frame(struct mac_context *mac, uint8_t *pRxPacketInfo,
 			return;
 		}
 
+		if (frameLen > MAX_MGMT_MPDU_LEN) {
+			pe_err("Invalid deauth frame length %u", frameLen);
+			return;
+		}
+
 		/* If the frame received is unprotected, forward it to the supplicant to initiate */
 		/* an SA query */
 

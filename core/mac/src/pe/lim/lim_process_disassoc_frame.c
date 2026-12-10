@@ -133,6 +133,11 @@ lim_process_disassoc_frame(struct mac_context *mac, uint8_t *pRxPacketInfo,
 			return;
 		}
 
+		if (frame_len > MAX_MGMT_MPDU_LEN) {
+			pe_err("Invalid disassoc frame length %u", frame_len);
+			return;
+		}
+
 		/* If the frame received is unprotected, forward it to the supplicant to initiate */
 		/* an SA query */
 		/* send the unprotected frame indication to SME */

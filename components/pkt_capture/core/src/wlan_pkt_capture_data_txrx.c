@@ -1573,8 +1573,9 @@ struct htt_tx_data_hdr_information *pkt_capture_tx_get_txcomplete_data_hdr(
 
 #ifndef WLAN_FEATURE_PKT_CAPTURE_V2
 void pkt_capture_offload_deliver_indication_handler(
-					void *msg, uint8_t vdev_id,
-					uint8_t *bssid, htt_pdev_handle pdev)
+					void *msg, uint32_t msg_len,
+					uint8_t vdev_id, uint8_t *bssid,
+					htt_pdev_handle pdev)
 {
 	int nbuf_len;
 	qdf_nbuf_t netbuf;
@@ -1585,13 +1586,20 @@ void pkt_capture_offload_deliver_indication_handler(
 	u_int8_t *buf = (u_int8_t *)msg;
 	struct htt_tx_data_hdr_information *txhdr;
 	struct htt_tx_offload_deliver_ind_hdr_t *offload_deliver_msg;
+	uint32_t hdr_len = sizeof(struct htt_tx_offload_deliver_ind_hdr_t);
 
 	offload_deliver_msg = (struct htt_tx_offload_deliver_ind_hdr_t *)msg;
 
 	txhdr = (struct htt_tx_data_hdr_information *)
 		(msg_word + 1);
 
+	/* Caller guarantees msg_len >= hdr_len */
 	nbuf_len = offload_deliver_msg->tx_mpdu_bytes;
+	if (nbuf_len > msg_len - hdr_len) {
+		pkt_capture_err("malformed offload deliver ind: mpdu len %d, msg len %u",
+				nbuf_len, msg_len);
+		return;
+	}
 
 	netbuf = qdf_nbuf_alloc(NULL,
 				roundup(nbuf_len + RESERVE_BYTES, 4),

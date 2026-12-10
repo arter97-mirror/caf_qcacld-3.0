@@ -4677,7 +4677,12 @@ void lim_send_sme_unprotected_mgmt_frame_ind(struct mac_context *mac, uint8_t fr
 {
 	struct scheduler_msg mmhMsg = {0};
 	tSirSmeUnprotMgmtFrameInd *pSirSmeMgmtFrame = NULL;
-	uint16_t length;
+	uint32_t length;
+
+	if (frameLen > (MAX_MGMT_MPDU_LEN + sizeof(tSirMacMgmtHdr))) {
+		pe_err("Invalid unprotected mgmt frame length %u", frameLen);
+		return;
+	}
 
 	length = sizeof(tSirSmeUnprotMgmtFrameInd) + frameLen;
 
