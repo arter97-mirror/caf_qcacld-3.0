@@ -1269,10 +1269,17 @@ void htt_t2h_msg_handler_fast(void *context, qdf_nbuf_t *cmpl_msdus,
 			struct ol_txrx_peer_t *peer;
 			uint8_t bssid[QDF_MAC_ADDR_SIZE];
 			uint32_t freq = 0;
+			uint32_t msg_len = qdf_nbuf_len(htt_t2h_msg);
 
 			if (!(ucfg_pkt_capture_get_pktcap_mode((void *)soc->psoc) &
 			      PKT_CAPTURE_MODE_DATA_ONLY))
 				break;
+
+			if (msg_len <
+			    sizeof(struct htt_tx_offload_deliver_ind_hdr_t)) {
+				qdf_print("invalid offload deliver ind len");
+				break;
+			}
 
 			offload_deliver_msg =
 			(struct htt_tx_offload_deliver_ind_hdr_t *)msg_word;
@@ -1320,6 +1327,7 @@ void htt_t2h_msg_handler_fast(void *context, qdf_nbuf_t *cmpl_msdus,
 			}
 			ucfg_pkt_capture_offload_deliver_indication_handler(
 							msg_word,
+							msg_len,
 							vdev_id, bssid, pdev);
 			break;
 		}
