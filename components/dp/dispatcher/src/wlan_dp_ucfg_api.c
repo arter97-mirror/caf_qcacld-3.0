@@ -1801,6 +1801,21 @@ void ucfg_dp_bbm_apply_independent_policy(struct wlan_objmgr_psoc *psoc,
 	dp_bbm_apply_independent_policy(psoc, params);
 }
 
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+void ucfg_dp_passthru_rx_irq_affinity(struct wlan_objmgr_psoc *psoc,
+				      bool enable)
+{
+	struct wlan_dp_psoc_context *dp_ctx = dp_psoc_get_priv(psoc);
+
+	if (!dp_ctx) {
+		dp_err("DP context not found");
+		return;
+	}
+
+	wlan_dp_passthru_rx_irq_affinity(dp_ctx, enable);
+}
+#endif /* WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY */
+
 void ucfg_dp_set_rx_mode_rps(bool enable)
 {
 	dp_set_rx_mode_rps(enable);

@@ -1815,20 +1815,46 @@ static void hdd_fill_station_info(struct hdd_adapter *adapter,
 				    qdf_system_time_after(
 				    oldest_disassoc_sta_ts,
 				    temp_sta_info->disassoc_ts))) {
+					/*
+					 * Release the ref on the previously
+					 * selected oldest before overwriting
+					 * the pointer.
+					 */
+					if (oldest_disassoc_sta_info)
+						hdd_put_sta_info_ref(
+							sta_list,
+							&oldest_disassoc_sta_info,
+							true,
+							STA_INFO_FILL_STATION_INFO);
 					oldest_disassoc_sta_ts =
 						temp_sta_info->disassoc_ts;
 					oldest_disassoc_sta_info =
 						temp_sta_info;
-				}
-				hdd_put_sta_info_ref(
+					/*
+					 * Do not release the ref here;
+					 * carry it out of the loop so
+					 * oldest_disassoc_sta_info stays
+					 * valid until hdd_sta_info_detach.
+					 */
+				} else {
+					hdd_put_sta_info_ref(
 						sta_list, &temp_sta_info,
 						true,
 						STA_INFO_FILL_STATION_INFO);
+				}
 			}
 
 			/* Remove the oldest and store the current */
-			hdd_sta_info_detach(&adapter->cache_sta_info_list,
-					    &oldest_disassoc_sta_info);
+			if (oldest_disassoc_sta_info) {
+				hdd_sta_info_detach(
+						&adapter->cache_sta_info_list,
+						&oldest_disassoc_sta_info);
+				hdd_put_sta_info_ref(
+						sta_list,
+						&oldest_disassoc_sta_info,
+						true,
+						STA_INFO_FILL_STATION_INFO);
+			}
 			hdd_sta_info_attach(&adapter->cache_sta_info_list,
 					    cache_sta_info);
 		}

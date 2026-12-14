@@ -539,6 +539,25 @@ void ucfg_dp_bbm_context_deinit(struct wlan_objmgr_psoc *psoc);
 void ucfg_dp_bbm_apply_independent_policy(struct wlan_objmgr_psoc *psoc,
 					  struct bbm_params *params);
 
+#ifdef WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY
+/**
+ * ucfg_dp_passthru_rx_irq_affinity() - Affine or restore the passthru RX IRQ
+ * @psoc: psoc handle
+ * @enable: true to affine the passthru RX IRQ to the configured CPUs, false to
+ *  restore the default affinity
+ *
+ * Return: None
+ */
+void ucfg_dp_passthru_rx_irq_affinity(struct wlan_objmgr_psoc *psoc,
+				      bool enable);
+#else
+static inline
+void ucfg_dp_passthru_rx_irq_affinity(struct wlan_objmgr_psoc *psoc,
+				      bool enable)
+{
+}
+#endif
+
 /**
  * ucfg_dp_periodic_sta_stats_start() - Start displaying periodic stats for STA
  * @vdev: Pointer to the vdev

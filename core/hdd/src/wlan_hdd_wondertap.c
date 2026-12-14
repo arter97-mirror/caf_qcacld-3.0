@@ -915,10 +915,10 @@ int wlan_hdd_wondertap_init(void **handle,
 		 params->tx_rate.preamble, params->tx_rate.bw,
 		 params->tx_rate.gi, params->tx_rate.nss,
 		 params->tx_rate.mcs);
-	hdd_info("Rate mask preamble:%d bw:%d nss:%d max_mcs:%d rate_adaptation:%d",
+	hdd_info("Rate mask preamble:%d bw:%d nss:%d max_mcs:%d rate_adaptation:%d ampdu:%d",
 		 params->tx_rate_mask.max_preamble, params->tx_rate_mask.max_bw,
 		 params->tx_rate_mask.max_nss, params->tx_rate_mask.max_mcs,
-		 params->rate_adaptation_enable);
+		 params->rate_adaptation_enable, params->ampdu_enable);
 
 	if (params->channel.bandwidth > WONDERTAP_RATE_BW_320 ||
 	    params->tx_rate.bw > WONDERTAP_RATE_BW_320 ||
@@ -1030,6 +1030,8 @@ int wlan_hdd_wondertap_init(void **handle,
 	wt_ctx->wt_adapter = adapter;
 	wt_ctx->magic = get_random_u32();
 	wt_ctx->max_wt_peers_allowed = WLAN_PASSTHRU_MAX_PEER;
+	wt_ctx->ampdu_enable = params->ampdu_enable;
+	wt_ctx->rate_adaptation_enable = params->rate_adaptation_enable;
 	p2p_dev_adapter = hdd_get_adapter(hdd_ctx, QDF_P2P_DEVICE_MODE);
 
 	if (p2p_dev_adapter &&
@@ -1038,6 +1040,12 @@ int wlan_hdd_wondertap_init(void **handle,
 		wt_ctx->max_wt_peers_allowed = wt_ctx->max_wt_peers_allowed - 1;
 
 	*handle = (void *)wt_ctx->magic;
+
+	/*
+	 * Affine the passthru RX IRQ before the BUS voting below, so that the
+	 * affinity updates triggered by the voting skip this IRQ.
+	 */
+	ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, true);
 
 	/*
 	 * Apply the PASSTHRU interface policy to set the
@@ -1138,6 +1146,7 @@ void wlan_hdd_wondertap_deinit(void *handle,
 	voting_params.policy_info.intf.intf_mode = QDF_PASSTHRU_MODE;
 	voting_params.policy_info.intf.set = 0;
 	ucfg_dp_bbm_apply_independent_policy(hdd_ctx->psoc, &voting_params);
+	ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, false);
 
 	ASSERT_RTNL();
 
@@ -1811,6 +1820,14 @@ wlan_hdd_wondertap_set_station_info(void *handle,
 		goto stop_op;
 	}
 
+	if (!g_wt_ctx->ampdu_enable || !g_wt_ctx->rate_adaptation_enable) {
+		hdd_debug("AMPDU/RA not enabled, reject station "
+			  QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(info->mac));
+		errno = -EOPNOTSUPP;
+		goto stop_op;
+	}
+
 	peer_tbl = g_wt_ctx->peer_tbl;
 	vdev_id  = wt_adapter->deflink->vdev_id;
 	qdf_mem_copy(peer_mac.bytes, info->mac, QDF_MAC_ADDR_SIZE);
@@ -2024,6 +2041,8 @@ void wlan_hdd_wondertap_unregister_ops(struct device *dev, bool force_cleanup)
 	if (force_cleanup && g_wt_ctx) {
 		hdd_ctx = g_wt_ctx->hdd_ctx;
 		adapter = g_wt_ctx->wt_adapter;
+
+		ucfg_dp_passthru_rx_irq_affinity(hdd_ctx->psoc, false);
 
 		wlan_hdd_netif_queue_control(adapter,
 				     WLAN_STOP_ALL_NETIF_QUEUE_N_CARRIER,

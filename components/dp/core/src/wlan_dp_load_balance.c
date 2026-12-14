@@ -89,6 +89,11 @@ void wlan_dp_lb_set_default_affinity(struct wlan_dp_psoc_context *dp_ctx)
 			continue;
 
 		grp_id = cdp_get_ext_grp_id_from_reo_num(dp_ctx->cdp_soc, i);
+		/* Leave the ext group that is affined for passthru */
+		if (grp_id >= 0 &&
+		    (wlan_dp_passthru_rx_grp_mask(dp_ctx) & BIT(grp_id)))
+			continue;
+
 		cpu = qdf_cpumask_first(&temp_mask);
 		hif_check_and_apply_irq_affinity(dp_ctx->hif_handle,
 						 grp_id, cpu);
@@ -139,6 +144,14 @@ wlan_dp_lb_irq_balance_handler(struct wlan_dp_psoc_context *dp_ctx,
 							 weightages[i].ring_id);
 		if (grp_id < 0) {
 			dp_err("failed to get grp id");
+			i++;
+			if (i >= MAX_REO_DEST_RINGS)
+				break;
+			continue;
+		}
+
+		/* Leave the ext group that is affined for passthru */
+		if (wlan_dp_passthru_rx_grp_mask(dp_ctx) & BIT(grp_id)) {
 			i++;
 			if (i >= MAX_REO_DEST_RINGS)
 				break;

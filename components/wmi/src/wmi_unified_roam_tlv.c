@@ -2451,6 +2451,14 @@ wmi_fill_roam_sync_buffer(wmi_unified_t wmi_handle,
 		 * key_ext carries key materials whose size
 		 * is greater than conventional 16bytes.
 		 */
+		if (key_ext->kck_len > MAX_KCK_LEN ||
+		    key_ext->kek_len > MAX_KEK_LENGTH) {
+			wmi_err("Invalid kck_len %d or kek_len %d",
+				key_ext->kck_len, key_ext->kek_len);
+			wlan_cm_free_roam_synch_frame_ind(rso_cfg);
+			return status;
+		}
+
 		kck_len = key_ext->kck_len ?
 				key_ext->kck_len : KCK_192BIT_KEY_LEN;
 		kek_len = key_ext->kek_len ?
@@ -3092,7 +3100,7 @@ extract_roam_scan_chan_list_tlv(wmi_unified_t wmi_handle,
 	data->chan_list = (uint32_t *)(data + 1);
 	data->vdev_id = fixed_param->vdev_id;
 	data->command_resp = fixed_param->command_response;
-	data->num_channels = param_buf->num_channel_list;
+	data->num_channels = num_ch;
 
 	for (i = 0; i < num_ch; i++)
 		data->chan_list[i] = param_buf->channel_list[i];
@@ -4333,6 +4341,12 @@ extract_roam_ml_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			src_link_info++;
 			parsed_tlv_count++;
 			continue;
+		}
+
+		if (dst->num_links >= WLAN_MAX_ML_BSS_LINKS) {
+			wmi_err("num_links %d exceeded max %d, dropping link",
+				dst->num_links, WLAN_MAX_ML_BSS_LINKS);
+			break;
 		}
 
 		dst->present = true;

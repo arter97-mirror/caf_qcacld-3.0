@@ -196,6 +196,22 @@ static bool lim_validate_he160_mcs_map(struct mac_context *mac_ctx,
 		(tx_he_mcs_map != HE_MCS_ALL_DISABLED));
 }
 
+static void lim_update_session_capabilities_for_dot11mode(
+				 struct pe_session *session,
+				 uint8_t dot11mode)
+{
+	if (!IS_DOT11_MODE_HE(dot11mode))
+		lim_reset_session_he_capable(session);
+
+	if (!IS_DOT11_MODE_EHT(dot11mode))
+		lim_update_session_eht_capable(session, false);
+
+	if (!IS_DOT11_MODE_VHT(dot11mode))
+		session->vhtCapability = 0;
+
+	session->dot11mode = dot11mode;
+}
+
 static void lim_check_is_he_mcs_valid(struct pe_session *session,
 				      tSirProbeRespBeacon *beacon_struct)
 {
@@ -210,11 +226,13 @@ static void lim_check_is_he_mcs_valid(struct pe_session *session,
 		if (((mcs_map >> (i * 2)) & 0x3) != 0x3)
 			return;
 	}
-	session->he_capable = false;
+
 	if (session->vhtCapability)
-		session->dot11mode = MLME_DOT11_MODE_11AC;
+		lim_update_session_capabilities_for_dot11mode(session,
+							      MLME_DOT11_MODE_11AC);
 	else
-		session->dot11mode = MLME_DOT11_MODE_11N;
+		lim_update_session_capabilities_for_dot11mode(session,
+							      MLME_DOT11_MODE_11N);
 	pe_err("vdev %d: Invalid LT80 MCS map 0x%x with NSS %d, falback to dot11mode %d",
 	       session->vdev_id, mcs_map, session->nss, session->dot11mode);
 }
@@ -350,7 +368,7 @@ void lim_extract_eht_op(struct pe_session *session,
 {
 	uint32_t max_eht_bw;
 
-	if (!session->eht_capable)
+	if (!session->he_capable || !session->eht_capable)
 		return;
 
 	if (!beacon_struct->eht_op.present)
@@ -398,7 +416,7 @@ void lim_extract_eht_op(struct pe_session *session,
 void lim_update_eht_bw_cap_mcs(struct pe_session *session,
 			       tSirProbeRespBeacon *beacon)
 {
-	if (!session->eht_capable)
+	if (!session->he_capable || !session->eht_capable)
 		return;
 
 	if ((session->opmode == QDF_STA_MODE ||
@@ -541,13 +559,14 @@ static void lim_check_peer_ldpc_and_update(struct pe_session *session,
 	    beacon_struct->he_cap.present &&
 	    lim_check_he_80_mcs11_supp(session, &beacon_struct->he_cap) &&
 	    !beacon_struct->he_cap.ldpc_coding) {
-		session->he_capable = false;
 		pe_err("LDPC check failed for HE operation");
 		if (session->vhtCapability) {
-			session->dot11mode = MLME_DOT11_MODE_11AC;
+			lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11AC);
 			pe_debug("Update dot11mode to 11ac");
 		} else {
-			session->dot11mode = MLME_DOT11_MODE_11N;
+			lim_update_session_capabilities_for_dot11mode(
+						 session, MLME_DOT11_MODE_11N);
 			pe_debug("Update dot11mode to 11N");
 		}
 	}
@@ -600,7 +619,7 @@ void lim_update_ch_width_for_p2p_client(struct mac_context *mac,
 		 session->ch_center_freq_seg0, session->ch_center_freq_seg1);
 }
 
-void lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
+QDF_STATUS lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
 			       uint16_t ie_len, uint8_t *qos_cap,
 			       uint8_t *uapsd, int8_t *local_constraint,
 			       struct pe_session *session,
@@ -623,7 +642,7 @@ void lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
 
 	beacon_struct = qdf_mem_malloc(sizeof(tSirProbeRespBeacon));
 	if (!beacon_struct)
-		return;
+		return QDF_STATUS_E_NOMEM;
 
 	*qos_cap = 0;
 	*uapsd = 0;
@@ -635,7 +654,7 @@ void lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
 	if (QDF_IS_STATUS_ERROR(status)) {
 		pe_err("sir_parse_beacon_ie failed to parse beacon");
 		qdf_mem_free(beacon_struct);
-		return;
+		return status;
 	}
 
 	mlme_vht_cap = &mac_ctx->mlme_cfg->vht_caps.vht_cap_info;
@@ -837,10 +856,18 @@ void lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
 	lim_check_is_he_mcs_valid(session, beacon_struct);
 	lim_check_peer_ldpc_and_update(session, beacon_struct);
 	lim_extract_he_op(session, beacon_struct);
+	lim_update_eht_bw_cap_mcs(session, beacon_struct);
 	lim_extract_eht_op(session, beacon_struct);
 	if (!mac_ctx->usr_eht_testbed_cfg)
 		lim_update_he_bw_cap_mcs(session, beacon_struct);
-	lim_update_eht_bw_cap_mcs(session, beacon_struct);
+
+	if (wlan_vdev_mlme_is_mlo_vdev(session->vdev) &&
+	    !IS_DOT11_MODE_EHT(session->dot11mode)) {
+		pe_err("vdev %d: MLO vdev has non-EHT dot11mode %d",
+		       session->vdev_id, session->dot11mode);
+		qdf_mem_free(beacon_struct);
+		return QDF_STATUS_E_INVAL;
+	}
 	/* Extract the UAPSD flag from WMM Parameter element */
 	if (beacon_struct->wmeEdcaPresent)
 		*uapsd = beacon_struct->edcaParams.qosInfo.uapsd;
@@ -888,7 +915,7 @@ void lim_extract_ap_capability(struct mac_context *mac_ctx, uint8_t *p_ie,
 	session->is_adaptive_11r_connection =
 			lim_extract_adaptive_11r_cap(p_ie, ie_len);
 	qdf_mem_free(beacon_struct);
-	return;
+	return QDF_STATUS_SUCCESS;
 } /****** end lim_extract_ap_capability() ******/
 
 /**
