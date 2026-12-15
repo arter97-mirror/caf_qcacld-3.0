@@ -832,12 +832,6 @@ static inline bool hdd_is_l2l_fast_xmit_pkt(struct sk_buff *skb)
 		return false;
 	}
 
-	if (qdf_nbuf_is_ipv4_tcp_pkt(skb)) {
-		hdd_debug_rl("L2L fast xmit rejected: ipv4 tcp pkt, da %pM",
-				 skb->data);
-		return false;
-	}
-
 	return true;
 }
 #else
