@@ -1720,7 +1720,8 @@ ucfg_dp_update_bss_peer_info_for_tdls_ctrl(struct wlan_objmgr_psoc *psoc,
 #endif /* CONFIG_BORON */
 
 #ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
-QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
+static QDF_STATUS dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev,
+			       bool ref_held)
 {
 	struct wlan_dp_link *dp_link;
 	struct wlan_dp_intf *dp_intf;
@@ -1767,14 +1768,17 @@ QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
 		dp_debug_rl("tx_fast not registered");
 		goto drop_counted;
 	}
-	qdf_atomic_inc(&dp_intf->num_active_task);
+	if (!ref_held)
+		qdf_atomic_inc(&dp_intf->num_active_task);
 	if (!dp_intf->txrx_ops.tx.tx_fast(soc, dp_link->link_id, nbuf)) {
-		qdf_atomic_dec(&dp_intf->num_active_task);
+		if (!ref_held)
+			qdf_atomic_dec(&dp_intf->num_active_task);
 		qdf_net_stats_add_tx_bytes(&dp_intf->stats, qdf_nbuf_len(nbuf));
 		qdf_net_stats_add_tx_pkts(&dp_intf->stats, 1);
 		return QDF_STATUS_SUCCESS;
 	}
-	qdf_atomic_dec(&dp_intf->num_active_task);
+	if (!ref_held)
+		qdf_atomic_dec(&dp_intf->num_active_task);
 
 	dp_debug_rl("Fast TX failed from adapter %u", dp_link->link_id);
 
@@ -1784,6 +1788,11 @@ drop_counted:
 drop:
 	qdf_nbuf_kfree(nbuf);
 	return QDF_STATUS_E_FAILURE;
+}
+
+QDF_STATUS ucfg_dp_fast_xmit(qdf_nbuf_t nbuf, struct wlan_objmgr_vdev *vdev)
+{
+	return dp_fast_xmit(nbuf, vdev, false);
 }
 #endif /* QCA_DP_NBUF_FAST_RECYCLE_CHECK */
 
@@ -1951,7 +1960,7 @@ QDF_STATUS ucfg_dp_softap_fast_xmit(qdf_nbuf_t nbuf,
 		return QDF_STATUS_E_NOSUPPORT;
 	}
 
-	status = ucfg_dp_fast_xmit(nbuf, vdev);
+	status = dp_fast_xmit(nbuf, vdev, true);
 	qdf_atomic_dec(&dp_intf->num_active_task);
 
 	return status;
