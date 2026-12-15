@@ -3347,6 +3347,9 @@ fail:
 	return status;
 }
 
+struct hdd_external_acs_timer_context
+			acs_timer_ctx[WLAN_UMAC_PSOC_MAX_VDEVS] = { { 0 } };
+
 /**
  * hdd_create_acs_timer(): Initialize vendor ACS timer
  * @adapter: pointer to SAP adapter struct
@@ -3357,25 +3360,21 @@ fail:
  */
 static int hdd_create_acs_timer(struct hdd_adapter *adapter)
 {
-	struct hdd_external_acs_timer_context *timer_context;
 	QDF_STATUS status;
+	uint8_t vdev_id = adapter->deflink->vdev_id;
 
 	if (adapter->deflink->session.ap.vendor_acs_timer_initialized)
 		return 0;
 
 	hdd_debug("Starting vendor app based ACS");
-	timer_context = qdf_mem_malloc(sizeof(*timer_context));
-	if (!timer_context)
-		return -ENOMEM;
-
-	timer_context->adapter = adapter;
+	acs_timer_ctx[vdev_id].vdev_id = vdev_id;
 
 	qdf_atomic_set_bit(VENDOR_ACS_RESPONSE_PENDING,
 			   adapter->deflink->link_flags);
 	status = qdf_mc_timer_init(
 		  &adapter->deflink->session.ap.vendor_acs_timer,
 		  QDF_TIMER_TYPE_SW,
-		  hdd_acs_response_timeout_handler, timer_context);
+		  hdd_acs_response_timeout_handler, &acs_timer_ctx[vdev_id]);
 	if (status != QDF_STATUS_SUCCESS) {
 		hdd_err("Failed to initialize acs response timeout timer");
 		return -EFAULT;

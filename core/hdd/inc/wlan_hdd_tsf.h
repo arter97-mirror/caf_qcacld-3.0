@@ -150,7 +150,7 @@ struct hdd_vdev_tsf {
 	uint64_t last_tsf_sync_soc_time;
 	uint64_t cur_target_global_tsf_time;
 	uint64_t last_target_global_tsf_time;
-	qdf_mc_timer_t host_capture_req_timer;
+	qdf_timer_t host_capture_req_timer;
 #ifdef QCA_GET_TSF_VIA_REG
 	int tsf_id;
 	int tsf_mac_id;
@@ -158,7 +158,7 @@ struct hdd_vdev_tsf {
 #endif
 #ifdef WLAN_FEATURE_TSF_PLUS
 	qdf_spinlock_t host_target_sync_lock;
-	qdf_mc_timer_t host_target_sync_timer;
+	qdf_timer_t host_target_sync_timer;
 #ifdef WLAN_FEATURE_TSF_ACCURACY
 	qdf_hrtimer_data_t host_trigger_gpio_timer;
 #endif

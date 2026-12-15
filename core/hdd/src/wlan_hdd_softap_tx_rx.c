@@ -103,8 +103,7 @@ void hdd_softap_tx_resume_timer_expired_handler(void *adapter_context)
 static void
 hdd_softap_tx_resume_false(struct hdd_adapter *adapter, bool tx_resume)
 {
-	QDF_STATUS status;
-	qdf_mc_timer_t *fc_timer;
+	qdf_timer_t *fc_timer;
 
 	if (true == tx_resume)
 		return;
@@ -114,15 +113,10 @@ hdd_softap_tx_resume_false(struct hdd_adapter *adapter, bool tx_resume)
 				     WLAN_DATA_FLOW_CONTROL);
 
 	fc_timer = &adapter->tx_flow_control_timer;
-	if (QDF_TIMER_STATE_STOPPED != qdf_mc_timer_get_current_state(fc_timer))
+	if (!qdf_timer_is_initialized(fc_timer))
 		return;
 
-	status = qdf_mc_timer_start(fc_timer,
-				    WLAN_SAP_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME);
-
-	if (QDF_IS_STATUS_ERROR(status))
-		hdd_err("Failed to start tx_flow_control_timer");
-	else
+	if (!qdf_timer_mod(fc_timer, WLAN_SAP_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME))
 		adapter->deflink->hdd_stats.tx_rx_stats.txflow_timer_cnt++;
 }
 
@@ -137,11 +131,9 @@ void hdd_softap_tx_resume_cb(void *adapter_context, bool tx_resume)
 
 	/* Resume TX  */
 	if (true == tx_resume) {
-		if (QDF_TIMER_STATE_STOPPED !=
-		    qdf_mc_timer_get_current_state(&adapter->
-						   tx_flow_control_timer)) {
-			qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
-		}
+		if (qdf_timer_is_initialized(&adapter->tx_flow_control_timer) &&
+		    qdf_timer_is_pending(&adapter->tx_flow_control_timer))
+			qdf_timer_stop(&adapter->tx_flow_control_timer);
 
 		hdd_debug("vdev %d Enabling queues", adapter->deflink->vdev_id);
 		wlan_hdd_netif_queue_control(adapter,

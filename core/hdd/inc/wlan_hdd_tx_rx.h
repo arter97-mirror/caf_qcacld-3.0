@@ -197,7 +197,7 @@ bool hdd_tx_flow_control_is_pause(void *adapter_context);
  * Return: none
  */
 void hdd_register_tx_flow_control(struct hdd_adapter *adapter,
-		qdf_mc_timer_callback_t timer_callback,
+		qdf_timer_func_t timer_callback,
 		ol_txrx_tx_flow_control_fp flow_control_fp,
 		ol_txrx_tx_flow_control_is_pause_fp flow_control_is_pause_fp);
 void hdd_deregister_tx_flow_control(struct hdd_adapter *adapter);
@@ -230,7 +230,7 @@ static inline bool hdd_tx_flow_control_is_pause(void *adapter_context)
 	return false;
 }
 static inline void hdd_register_tx_flow_control(struct hdd_adapter *adapter,
-		qdf_mc_timer_callback_t timer_callback,
+		qdf_timer_func_t timer_callback,
 		ol_txrx_tx_flow_control_fp flow_control_fp,
 		ol_txrx_tx_flow_control_is_pause_fp flow_control_is_pause)
 {
@@ -268,11 +268,11 @@ static inline void hdd_tx_resume_timer_expired_handler(void *adapter_context)
 
 #ifdef QCA_HL_NETDEV_FLOW_CONTROL
 void hdd_register_hl_netdev_fc_timer(struct hdd_adapter *adapter,
-				     qdf_mc_timer_callback_t timer_callback);
+				     qdf_timer_func_t timer_callback);
 void hdd_deregister_hl_netdev_fc_timer(struct hdd_adapter *adapter);
 #else
 static inline void hdd_register_hl_netdev_fc_timer(struct hdd_adapter *adapter,
-						   qdf_mc_timer_callback_t
+						   qdf_timer_func_t
 						   timer_callback)
 {}
 

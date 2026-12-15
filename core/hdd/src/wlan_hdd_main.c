@@ -783,17 +783,12 @@ void wlan_hdd_mod_fc_timer(struct hdd_adapter *adapter,
 
 	hdd_stats = &adapter->deflink->hdd_stats;
 	if (action == WLAN_WAKE_NON_PRIORITY_QUEUE) {
-		qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
+		qdf_timer_stop(&adapter->tx_flow_control_timer);
 		hdd_stats->tx_rx_stats.is_txflow_paused = false;
 		hdd_stats->tx_rx_stats.txflow_unpause_cnt++;
 	} else if (action == WLAN_STOP_NON_PRIORITY_QUEUE) {
-		QDF_STATUS status =
-		qdf_mc_timer_start(&adapter->tx_flow_control_timer,
-				   WLAN_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME);
-
-		if (!QDF_IS_STATUS_SUCCESS(status))
-			hdd_err("Failed to start tx_flow_control_timer");
-		else
+		if (!qdf_timer_mod(&adapter->tx_flow_control_timer,
+				   WLAN_HDD_TX_FLOW_CONTROL_OS_Q_BLOCK_TIME))
 			hdd_stats->tx_rx_stats.txflow_timer_cnt++;
 
 		hdd_stats->tx_rx_stats.txflow_pause_cnt++;
@@ -10936,11 +10931,10 @@ void hdd_set_netdev_flags(struct hdd_adapter *adapter)
 static void hdd_adapter_abort_tx_flow(struct hdd_adapter *adapter)
 {
 	if (adapter->deflink->hdd_stats.tx_rx_stats.is_txflow_paused &&
-	    QDF_TIMER_STATE_RUNNING ==
-		qdf_mc_timer_get_current_state(
-			&adapter->tx_flow_control_timer)) {
+	    qdf_timer_is_initialized(&adapter->tx_flow_control_timer) &&
+	    qdf_timer_is_pending(&adapter->tx_flow_control_timer)) {
 		hdd_tx_resume_timer_expired_handler(adapter);
-		qdf_mc_timer_stop(&adapter->tx_flow_control_timer);
+		qdf_timer_stop(&adapter->tx_flow_control_timer);
 	}
 }
 #else
@@ -14455,7 +14449,6 @@ QDF_STATUS hdd_switch_sap_chan_freq(struct wlan_hdd_link_info *link_info,
 
 int hdd_update_acs_timer_reason(struct hdd_adapter *adapter, uint8_t reason)
 {
-	struct hdd_external_acs_timer_context *timer_context;
 	int status;
 	QDF_STATUS qdf_status;
 	qdf_mc_timer_t *vendor_acs_timer;
@@ -14468,9 +14461,7 @@ int hdd_update_acs_timer_reason(struct hdd_adapter *adapter, uint8_t reason)
 	    qdf_mc_timer_get_current_state(vendor_acs_timer)) {
 		qdf_mc_timer_stop(vendor_acs_timer);
 	}
-	timer_context =
-		(struct hdd_external_acs_timer_context *)vendor_acs_timer->user_data;
-	timer_context->reason = reason;
+	acs_timer_ctx[adapter->deflink->vdev_id].reason = reason;
 	qdf_status =
 		qdf_mc_timer_start(vendor_acs_timer, WLAN_VENDOR_ACS_WAIT_TIME);
 	if (qdf_status != QDF_STATUS_SUCCESS) {
@@ -15037,7 +15028,18 @@ void hdd_acs_response_timeout_handler(void *context)
 		hdd_err("invalid timer context");
 		return;
 	}
-	adapter = timer_context->adapter;
+
+	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	if (wlan_hdd_validate_context(hdd_ctx))
+		return;
+
+	link_info = hdd_get_link_info_by_vdev(hdd_ctx, timer_context->vdev_id);
+	if (!link_info) {
+		hdd_err("invalid vdev_id %d", timer_context->vdev_id);
+		return;
+	}
+
+	adapter = link_info->adapter;
 	reason = timer_context->reason;
 
 	if (!adapter || adapter->magic != WLAN_HDD_ADAPTER_MAGIC) {
@@ -15045,11 +15047,6 @@ void hdd_acs_response_timeout_handler(void *context)
 		return;
 	}
 
-	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	if (wlan_hdd_validate_context(hdd_ctx))
-		return;
-
-	link_info = adapter->deflink;
 	if (!qdf_atomic_test_bit(VENDOR_ACS_RESPONSE_PENDING,
 				 link_info->link_flags))
 		return;
