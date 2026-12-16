@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2018,2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -407,11 +407,31 @@
 			CFG_VALUE_OR_DEFAULT, \
 			"Thermal mitigation throttle duty cycle level5")
 
+/*
+ * <ini>
+ * gThrottleDutyCycleLevel6 - Set Thermal mitigation throttle duty cycle level6
+ * @Min: 0
+ * @Max: 100
+ * @Default: 95
+ *
+ * This ini will apply the thermal throttle duty cycle value in FW
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_THROTTLE_DUTY_CYCLE_LEVEL6 CFG_INI_UINT( \
+			"gThrottleDutyCycleLevel6", \
+			0, \
+			100, \
+			95, \
+			CFG_VALUE_OR_DEFAULT, \
+			"Thermal mitigation throttle duty cycle level6")
+
 /* <ini>
  *gThermalSamplingTime - Configure the thermal mitigation sampling time in ms.
  *
  * @Min: 10
- * @Max: 100
+ * @Max: 5000
  * @Default: 100
  *
  * This ini will control the sampling time that the thermal mitigation in FW
@@ -426,7 +446,7 @@
 #define CFG_THERMAL_SAMPLING_TIME CFG_INI_UINT( \
 				"gThermalSamplingTime", \
 				10, \
-				100, \
+				5000, \
 				100, \
 				CFG_VALUE_OR_DEFAULT, \
 				"Thermal mitigation sampling time")
@@ -535,6 +555,43 @@
 					5, \
 					CFG_VALUE_OR_DEFAULT, \
 					"Thermal Stats Temperature Offset")
+
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+/*
+ * <ini>
+ * thermal_algo_type - Configure the thermal throttling algorithm type
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini selects the thermal throttling algorithm to be used by firmware.
+ * The valid values are defined by enum thermal_algo_type
+ * 0 - THERMAL_ALGO_TIMER_BASED: Timer based thermal throttling (Default)
+ * 1 - THERMAL_ALGO_UTIL_BASED: Utilization based thermal throttling
+ *
+ * Value 1 is applicable only if firmware advertises
+ * WMI_SERVICE_UTIL_BASED_THROTTLING service capability, else host falls
+ * back to timer based thermal throttling.
+ *
+ * Usage: External
+ *
+ * Supported features: Thermal Mitigation
+ *
+ * </ini>
+ */
+#define CFG_THERMAL_ALGO_TYPE CFG_INI_UINT( \
+				"thermal_algo_type", \
+				0, \
+				1, \
+				0, \
+				CFG_VALUE_OR_DEFAULT, \
+				"Thermal throttling algorithm type")
+
+#define CFG_THERMAL_ALGO_TYPE_ALL \
+	CFG(CFG_THERMAL_ALGO_TYPE)
+#else
+#define CFG_THERMAL_ALGO_TYPE_ALL
+#endif /* THERMAL_UTIL_THROTTLE_SUPPORT */
 
 /* <ini>
  *ddr_bwm_sampling_time - Configure the ddr bw mitigation sampling time in ms.
@@ -750,11 +807,13 @@
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL3) \
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL4) \
 	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL5) \
+	CFG(CFG_THROTTLE_DUTY_CYCLE_LEVEL6) \
 	CFG(CFG_THERMAL_SAMPLING_TIME) \
 	CFG(CFG_THERMAL_APPS_PRIORITY) \
 	CFG(CFG_THERMAL_WPPS_PRIOITY) \
 	CFG(CFG_THERMAL_MGMT_ACTION) \
 	CFG(CFG_THERMAL_STATS_TEMP_OFFSET) \
+	CFG_THERMAL_ALGO_TYPE_ALL \
 	CFG(CFG_DDR_BWM_SAMPLING_TIME) \
 	CFG(CFG_DDR_BW_MITIGATION_ENABLE) \
 	CFG(CFG_DDR_BWM_PRIORITY) \
