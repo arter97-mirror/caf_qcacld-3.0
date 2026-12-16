@@ -12014,7 +12014,8 @@ void hdd_set_netdev_flags(struct hdd_adapter *adapter)
 	if (enable_csum) {
 		adapter->dev->features |=
 			(NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM);
-		if (device_mode == QDF_STA_MODE &&
+		if ((device_mode == QDF_STA_MODE ||
+		     device_mode == QDF_SAP_MODE) &&
 		    cdp_get_dp_capabilities(soc, CDP_CFG_DP_OL_TX_CSUM))
 			adapter->dev->features |= NETIF_F_HW_CSUM;
 	}
