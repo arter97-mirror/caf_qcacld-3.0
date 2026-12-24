@@ -69,9 +69,10 @@ hdd_sysfs_apfmode_destroy(struct kobject *driver_kobject)
 {
 }
 
-static inline void
+static inline int
 hdd_sysfs_create_apfmode_interface(struct kobject *wifi_kobject)
 {
+	return 0;
 }
 
 static inline void
